@@ -1,0 +1,105 @@
+package cli
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"runtime"
+
+	"golang.org/x/term"
+
+	"nook/internal/domain/secret"
+)
+
+// SecretPrompter reads sensitive input interactively with terminal echo disabled.
+type SecretPrompter interface {
+	PromptSecret(prompt string) (*secret.Bytes, error)
+}
+
+// TerminalPrompter reads echo-disabled secrets from an interactive OS terminal file descriptor.
+type TerminalPrompter struct {
+	in     *os.File
+	errOut io.Writer
+}
+
+// NewTerminalPrompter constructs a TerminalPrompter writing prompts to errOut.
+func NewTerminalPrompter(in *os.File, errOut io.Writer) *TerminalPrompter {
+	return &TerminalPrompter{in: in, errOut: errOut}
+}
+
+// PromptSecret prints prompt to stderr and reads hidden input without terminal echo.
+func (p *TerminalPrompter) PromptSecret(prompt string) (*secret.Bytes, error) {
+	tty, closeTTY, err := p.resolveTerminalFile()
+	if err != nil {
+		return nil, err
+	}
+	defer closeTTY()
+
+	if p.errOut != nil && prompt != "" {
+		if _, err := fmt.Fprint(p.errOut, prompt); err != nil {
+			return nil, err
+		}
+	}
+	raw, err := term.ReadPassword(int(tty.Fd()))
+	if p.errOut != nil {
+		_, _ = fmt.Fprintln(p.errOut)
+	}
+	if err != nil {
+		clear(raw)
+		return nil, fmt.Errorf("read hidden terminal input: %w", err)
+	}
+	return secret.TakeBytes(raw), nil
+}
+
+func (p *TerminalPrompter) resolveTerminalFile() (*os.File, func(), error) {
+	if p != nil && p.in != nil && term.IsTerminal(int(p.in.Fd())) {
+		return p.in, func() {}, nil
+	}
+
+	ttyPath := "/dev/tty"
+	if runtime.GOOS == "windows" {
+		ttyPath = "CONIN$"
+	}
+	f, err := os.OpenFile(ttyPath, os.O_RDWR, 0)
+	if err == nil {
+		if term.IsTerminal(int(f.Fd())) {
+			return f, func() { _ = f.Close() }, nil
+		}
+		_ = f.Close()
+	}
+
+	return nil, nil, errors.New("standard input is not an interactive terminal; use --password-stdin")
+}
+
+// readSecretLine reads a single line from r (stripping only trailing \r?\n) into a zeroing secret.Bytes.
+func readSecretLine(r io.Reader) (*secret.Bytes, error) {
+	if r == nil {
+		return nil, errors.New("standard input is not available")
+	}
+	if br, ok := r.(*bufio.Reader); ok {
+		return readSecretLineBuffered(br)
+	}
+	return readSecretLineBuffered(bufio.NewReader(r))
+}
+
+func readSecretLineBuffered(br *bufio.Reader) (*secret.Bytes, error) {
+	line, err := br.ReadBytes('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		clear(line)
+		return nil, fmt.Errorf("read secret from stdin: %w", err)
+	}
+
+	trimmedLen := len(line)
+	if trimmedLen > 0 && line[trimmedLen-1] == '\n' {
+		trimmedLen--
+	}
+	if trimmedLen > 0 && line[trimmedLen-1] == '\r' {
+		trimmedLen--
+	}
+
+	// Wipe any trailing newline bytes in the slice capacity before shrinking.
+	clear(line[trimmedLen:])
+	return secret.TakeBytes(line[:trimmedLen]), nil
+}

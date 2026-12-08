@@ -1,0 +1,279 @@
+package sqlite_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"nook/internal/adapter/crypto"
+	"nook/internal/adapter/sqlite"
+	"nook/internal/domain/id"
+	"nook/internal/domain/secret"
+	"nook/internal/domain/vault"
+)
+
+func TestStore_CreatesWALVaultWithSchemaVersionAndPersistsHeaderAndKeySlot(t *testing.T) {
+	now := time.Date(2026, 12, 7, 17, 0, 0, 0, time.UTC)
+	vaultPath := filepath.Join(t.TempDir(), "nested", "dir", "vault.nook")
+
+	env := crypto.NewEnvelope(rand.Reader, crypto.WithArgon2Params(vault.Argon2Params{
+		MemoryKiB:   vault.MinArgon2MemoryKiB,
+		Iterations:  1,
+		Parallelism: 1,
+	}))
+	header, err := vault.NewHeader(now, rand.Reader)
+	if err != nil {
+		t.Fatalf("new header: %v", err)
+	}
+	vaultKey, err := vault.NewVaultKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("new vault key: %v", err)
+	}
+	defer vaultKey.Zero()
+	masterPw := secret.NewString("correct-horse-battery-staple")
+	defer masterPw.Zero()
+
+	slot, err := env.WrapMasterPasswordSlot(header, vaultKey, masterPw, "Master Password", now)
+	if err != nil {
+		t.Fatalf("wrap slot: %v", err)
+	}
+
+	store := sqlite.NewStore()
+	if err := store.CreateVault(context.Background(), vaultPath, header, []vault.KeySlot{slot}); err != nil {
+		t.Fatalf("CreateVault failed: %v", err)
+	}
+
+	readHeader, readSlots, err := store.ReadVaultMetadata(context.Background(), vaultPath)
+	if err != nil {
+		t.Fatalf("ReadVaultMetadata failed: %v", err)
+	}
+	if readHeader.ID != header.ID || readHeader.FormatVersion != header.FormatVersion || !readHeader.CreatedAt.Equal(header.CreatedAt) {
+		t.Fatalf("header mismatch: got %+v, want %+v", readHeader, header)
+	}
+	if len(readSlots) != 1 {
+		t.Fatalf("expected 1 persisted KeySlot, got %d", len(readSlots))
+	}
+	gotSlot := readSlots[0]
+	if gotSlot.ID != slot.ID || gotSlot.Kind != slot.Kind || gotSlot.Label != slot.Label {
+		t.Fatalf("slot metadata mismatch: got %+v, want %+v", gotSlot, slot)
+	}
+	if !bytes.Equal(gotSlot.WrappedKey, slot.WrappedKey) || !bytes.Equal(gotSlot.Argon2.Salt, slot.Argon2.Salt) {
+		t.Fatal("expected persisted wrapped key and Argon2 salt to round-trip losslessly")
+	}
+
+	unwrapped, err := env.UnwrapMasterPasswordSlot(readHeader, gotSlot, masterPw)
+	if err != nil {
+		t.Fatalf("unwrap persisted slot: %v", err)
+	}
+	defer unwrapped.Zero()
+	if !bytes.Equal(unwrapped.CloneBytes(), vaultKey.CloneBytes()) {
+		t.Fatal("expected persisted KeySlot to unwrap original 256-bit Vault Key")
+	}
+
+	db, err := sql.Open("sqlite", vaultPath)
+	if err != nil {
+		t.Fatalf("open sqlite db: %v", err)
+	}
+	defer func() {
+		_ = db.Close()
+	}()
+
+	var journalMode string
+	if err := db.QueryRow("PRAGMA journal_mode;").Scan(&journalMode); err != nil {
+		t.Fatalf("query journal_mode: %v", err)
+	}
+	if journalMode != "wal" {
+		t.Fatalf("expected WAL journal_mode, got %q", journalMode)
+	}
+
+	var userVersion int
+	if err := db.QueryRow("PRAGMA user_version;").Scan(&userVersion); err != nil {
+		t.Fatalf("query user_version: %v", err)
+	}
+	if userVersion != sqlite.SchemaVersion {
+		t.Fatalf("expected PRAGMA user_version=%d, got %d", sqlite.SchemaVersion, userVersion)
+	}
+}
+
+func TestStore_RefusesToOverwriteExistingVaultFile(t *testing.T) {
+	vaultPath := filepath.Join(t.TempDir(), "existing.nook")
+	originalBytes := []byte("important-preexisting-file-contents")
+	if err := os.WriteFile(vaultPath, originalBytes, 0o600); err != nil {
+		t.Fatalf("seed existing file: %v", err)
+	}
+
+	now := time.Now().UTC()
+	header, _ := vault.NewHeader(now, rand.Reader)
+	params := vault.DefaultArgon2Params()
+	params.Salt = make([]byte, vault.DefaultSaltLength)
+	slot, _ := vault.NewMasterPasswordSlot(header.ID, "Master Password", params, []byte("ciphertext"), now, rand.Reader)
+
+	store := sqlite.NewStore()
+	err := store.CreateVault(context.Background(), vaultPath, header, []vault.KeySlot{slot})
+	if !errors.Is(err, vault.ErrVaultAlreadyExists) {
+		t.Fatalf("expected ErrVaultAlreadyExists, got %v", err)
+	}
+
+	afterBytes, err := os.ReadFile(vaultPath)
+	if err != nil {
+		t.Fatalf("read existing file: %v", err)
+	}
+	if !bytes.Equal(afterBytes, originalBytes) {
+		t.Fatal("expected existing file contents to remain completely untouched")
+	}
+}
+
+func TestStoreAndSession_AddReplaceListAndRemoveKeySlotsWithLockoutGuard(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 8, 14, 15, 0, 0, time.UTC)
+	vaultPath := filepath.Join(t.TempDir(), "slots.nook")
+
+	env := crypto.NewEnvelope(rand.Reader, crypto.WithArgon2Params(vault.Argon2Params{
+		MemoryKiB:   vault.MinArgon2MemoryKiB,
+		Iterations:  1,
+		Parallelism: 1,
+	}))
+	header, _ := vault.NewHeader(now, rand.Reader)
+	vaultKey, _ := vault.NewVaultKey(rand.Reader)
+	defer vaultKey.Zero()
+
+	pw1 := secret.NewString("master-pw-1")
+	defer pw1.Zero()
+	slot1, err := env.WrapMasterPasswordSlot(header, vaultKey, pw1, "Master Password", now)
+	if err != nil {
+		t.Fatalf("wrap slot1: %v", err)
+	}
+
+	store := sqlite.NewStore()
+	if err := store.CreateVault(ctx, vaultPath, header, []vault.KeySlot{slot1}); err != nil {
+		t.Fatalf("CreateVault: %v", err)
+	}
+
+	cipher, _ := env.NewEntryCipher(header, vaultKey)
+	sess, err := store.OpenSession(ctx, vaultPath, cipher)
+	if err != nil {
+		t.Fatalf("OpenSession: %v", err)
+	}
+	defer func() { _ = sess.Close() }()
+
+	// Cannot remove the sole KeySlot via Session.RemoveKeySlot.
+	if err := sess.RemoveKeySlot(ctx, slot1.ID); !errors.Is(err, vault.ErrLastKeySlot) {
+		t.Fatalf("expected ErrLastKeySlot removing sole slot, got %v", err)
+	}
+
+	// Replace Master Password slot with a new password; verify old slot is replaced cleanly.
+	pw2 := secret.NewString("master-pw-2")
+	defer pw2.Zero()
+	rotatedSlot, err := env.WrapMasterPasswordSlot(header, vaultKey, pw2, "Master Password", now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("wrap rotatedSlot: %v", err)
+	}
+	if err := store.ReplaceMasterPasswordSlot(ctx, vaultPath, rotatedSlot); err != nil {
+		t.Fatalf("ReplaceMasterPasswordSlot: %v", err)
+	}
+
+	// Add a second backup slot, verify Session.ListKeySlots returns both, then remove the backup slot.
+	pwBackup := secret.NewString("backup-pw")
+	defer pwBackup.Zero()
+	backupSlot, err := env.WrapMasterPasswordSlot(header, vaultKey, pwBackup, "Backup Slot", now.Add(2*time.Minute))
+	if err != nil {
+		t.Fatalf("wrap backupSlot: %v", err)
+	}
+	if err := store.AddKeySlot(ctx, vaultPath, backupSlot); err != nil {
+		t.Fatalf("AddKeySlot: %v", err)
+	}
+
+	listed, err := sess.ListKeySlots(ctx)
+	if err != nil || len(listed) != 2 {
+		t.Fatalf("expected 2 KeySlots, got len=%d err=%v", len(listed), err)
+	}
+	if listed[0].ID != rotatedSlot.ID || listed[1].ID != backupSlot.ID {
+		t.Fatalf("unexpected listed KeySlots: %+v", listed)
+	}
+
+	if err := sess.RemoveKeySlot(ctx, backupSlot.ID); err != nil {
+		t.Fatalf("RemoveKeySlot backupSlot failed: %v", err)
+	}
+	afterRemove, err := sess.ListKeySlots(ctx)
+	if err != nil || len(afterRemove) != 1 || afterRemove[0].ID != rotatedSlot.ID {
+		t.Fatalf("expected only rotatedSlot remaining, got %+v err=%v", afterRemove, err)
+	}
+}
+
+func TestStore_PersistsPasskeySlotAndPreservesItDuringPasswordRotation(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 8, 15, 10, 0, 0, time.UTC)
+	vaultPath := filepath.Join(t.TempDir(), "passkey.nook")
+
+	env := crypto.NewEnvelope(rand.Reader, crypto.WithArgon2Params(vault.Argon2Params{
+		MemoryKiB:   vault.MinArgon2MemoryKiB,
+		Iterations:  1,
+		Parallelism: 1,
+	}))
+	header, _ := vault.NewHeader(now, rand.Reader)
+	vaultKey, _ := vault.NewVaultKey(rand.Reader)
+	defer vaultKey.Zero()
+
+	pwSlot, err := env.WrapMasterPasswordSlot(header, vaultKey, secret.NewString("pw-1"), "Master Password", now)
+	if err != nil {
+		t.Fatalf("wrap pwSlot: %v", err)
+	}
+
+	pkSlotID, _ := id.NewV7(now.Add(time.Millisecond), rand.Reader)
+	salt := bytes.Repeat([]byte{0x42}, vault.PasskeySaltLength)
+	prf := secret.NewBytes(bytes.Repeat([]byte{0x99}, vault.PasskeySaltLength))
+	defer prf.Zero()
+
+	pkSlot, err := env.WrapPasskeySlot(header, vaultKey, pkSlotID, "YubiKey 5C", vault.PasskeyParams{
+		RPID:         vault.DefaultPasskeyRPID,
+		CredentialID: []byte("yubi-cred-id-001"),
+		Salt:         salt,
+	}, prf, now.Add(time.Millisecond))
+	if err != nil {
+		t.Fatalf("wrap pkSlot: %v", err)
+	}
+
+	store := sqlite.NewStore()
+	if err := store.CreateVault(ctx, vaultPath, header, []vault.KeySlot{pwSlot}); err != nil {
+		t.Fatalf("CreateVault: %v", err)
+	}
+	if err := store.AddKeySlot(ctx, vaultPath, pkSlot); err != nil {
+		t.Fatalf("AddKeySlot Passkey: %v", err)
+	}
+
+	// Rotating Master Password must leave the Passkey KeySlot intact!
+	rotatedPwSlot, _ := env.WrapMasterPasswordSlot(header, vaultKey, secret.NewString("pw-2"), "Master Password", now.Add(time.Minute))
+	if err := store.ReplaceMasterPasswordSlot(ctx, vaultPath, rotatedPwSlot); err != nil {
+		t.Fatalf("ReplaceMasterPasswordSlot: %v", err)
+	}
+
+	readHeader, readSlots, err := store.ReadVaultMetadata(ctx, vaultPath)
+	if err != nil || len(readSlots) != 2 {
+		t.Fatalf("expected 2 KeySlots (Passkey + rotated Master Password), got len=%d err=%v", len(readSlots), err)
+	}
+
+	var persistedPK vault.KeySlot
+	for _, s := range readSlots {
+		if s.Kind == vault.SlotKindPasskey {
+			persistedPK = s
+		}
+	}
+	unwrapped, err := env.UnwrapPasskeySlot(readHeader, persistedPK, prf)
+	if err != nil {
+		t.Fatalf("UnwrapPasskeySlot from SQLite failed: %v", err)
+	}
+	defer unwrapped.Zero()
+	if !bytes.Equal(unwrapped.CloneBytes(), vaultKey.CloneBytes()) {
+		t.Fatal("expected persisted Passkey KeySlot to unwrap exact 256-bit Vault Key")
+	}
+}
+
+

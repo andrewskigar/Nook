@@ -1,0 +1,196 @@
+package entry_test
+
+import (
+	"crypto/rand"
+	"errors"
+	"reflect"
+	"testing"
+	"time"
+
+	"nook/internal/domain/entry"
+	"nook/internal/domain/id"
+	"nook/internal/domain/secret"
+)
+
+func TestNewEntry_ValidatesMetadataNormalizesTagsAndDefaultsActive(t *testing.T) {
+	now := time.Date(2026, 12, 7, 19, 0, 0, 0, time.UTC)
+	eid, _ := id.NewV7(now, rand.Reader)
+
+	login, err := secret.NewLogin(secret.NewString("s3cr3t!"), "work account")
+	if err != nil {
+		t.Fatalf("NewLogin: %v", err)
+	}
+	defer login.Zero()
+
+	if _, err := entry.New(entry.NewParams{
+		ID:     eid,
+		Title:  "   ",
+		Secret: login,
+		Now:    now,
+	}); !errors.Is(err, entry.ErrEmptyTitle) {
+		t.Fatalf("expected ErrEmptyTitle, got %v", err)
+	}
+
+	e, err := entry.New(entry.NewParams{
+		ID:         eid,
+		Title:      "  GitHub  ",
+		Username:   "  andrew@work.dev ",
+		PrimaryURL: " https://github.com ",
+		Tags:       []string{" Work ", "git", "work", "", "  DevOps  "},
+		Secret:     login,
+		Now:        now,
+	})
+	if err != nil {
+		t.Fatalf("entry.New failed: %v", err)
+	}
+	defer e.Zero()
+
+	if e.Metadata.Status != entry.StatusActive {
+		t.Fatalf("expected initial status %q, got %q", entry.StatusActive, e.Metadata.Status)
+	}
+	if e.Metadata.Title != "GitHub" || e.Metadata.Username != "andrew@work.dev" || e.Metadata.PrimaryURL != "https://github.com" {
+		t.Fatalf("expected trimmed metadata fields, got %+v", e.Metadata)
+	}
+	wantTags := []string{"devops", "git", "work"}
+	if !reflect.DeepEqual(e.Metadata.Tags, wantTags) {
+		t.Fatalf("expected normalized tags %v, got %v", wantTags, e.Metadata.Tags)
+	}
+	if e.Metadata.Kind != secret.KindLogin {
+		t.Fatalf("expected metadata kind %q, got %q", secret.KindLogin, e.Metadata.Kind)
+	}
+}
+
+func TestResolveMetadataSelector_FullUUIDPrefixTitleAndDisambiguation(t *testing.T) {
+	t1 := time.Date(2026, 12, 7, 19, 0, 0, 0, time.UTC)
+	id1, _ := id.Parse("0193a111-2222-7333-8444-555566667777")
+	id2, _ := id.Parse("0193a111-2222-7999-8aaa-bbbbccccdddd")
+	id3, _ := id.Parse("0193b999-8888-7777-8666-111122223333")
+
+	items := []entry.Metadata{
+		{ID: id1, Title: "GitHub", Kind: secret.KindLogin, Username: "personal@example.com", Status: entry.StatusActive, CreatedAt: t1, UpdatedAt: t1},
+		{ID: id2, Title: "GitHub", Kind: secret.KindLogin, Username: "work@corp.com", Status: entry.StatusActive, CreatedAt: t1, UpdatedAt: t1},
+		{ID: id3, Title: "GitLab", Kind: secret.KindLogin, Username: "andrew", Status: entry.StatusActive, CreatedAt: t1, UpdatedAt: t1},
+	}
+
+	// 1. Exact full UUID match
+	got, err := entry.ResolveMetadataSelector(items, id2.String())
+	if err != nil || got.ID != id2 {
+		t.Fatalf("expected exact UUID match id2, got %+v, err=%v", got, err)
+	}
+
+	// 2. Case-insensitive unique Title match
+	got, err = entry.ResolveMetadataSelector(items, "gitlab")
+	if err != nil || got.ID != id3 {
+		t.Fatalf("expected case-insensitive title match id3, got %+v, err=%v", got, err)
+	}
+
+	// 3. Unique ShortID / UUID prefix match (even when sharing first 13 timestamp chars!)
+	got, err = entry.ResolveMetadataSelector(items, id1.String()[:18])
+	if err != nil || got.ID != id1 {
+		t.Fatalf("expected 18-char ShortID prefix match id1, got %+v, err=%v", got, err)
+	}
+
+	// 4. Duplicate Title produces AmbiguousSelectorError with matching candidates
+	_, err = entry.ResolveMetadataSelector(items, "github")
+	var ambErr *entry.AmbiguousSelectorError
+	if !errors.As(err, &ambErr) {
+		t.Fatalf("expected *entry.AmbiguousSelectorError for duplicate title, got %v", err)
+	}
+	if len(ambErr.Matches) != 2 {
+		t.Fatalf("expected 2 disambiguation matches, got %d", len(ambErr.Matches))
+	}
+
+	// 5. Shared short prefix produces AmbiguousSelectorError
+	_, err = entry.ResolveMetadataSelector(items, "0193a111")
+	if !errors.As(err, &ambErr) || len(ambErr.Matches) != 2 {
+		t.Fatalf("expected *entry.AmbiguousSelectorError with 2 matches for shared prefix, got %v", err)
+	}
+
+	// 6. Non-existent selector returns ErrEntryNotFound
+	if _, err := entry.ResolveMetadataSelector(items, "bitbucket"); !errors.Is(err, entry.ErrEntryNotFound) {
+		t.Fatalf("expected ErrEntryNotFound, got %v", err)
+	}
+}
+
+func TestEntry_UpdatePartialFieldsPasswordRotationAndActiveOnlyInvariant(t *testing.T) {
+	t0 := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	eid, _ := id.NewV7(t0, rand.Reader)
+	login, _ := secret.NewLogin(secret.NewString("initial-pw"), "initial-notes")
+
+	e, err := entry.New(entry.NewParams{
+		ID:         eid,
+		Title:      "GitHub",
+		Username:   "old-user",
+		PrimaryURL: "https://github.com",
+		Tags:       []string{"dev"},
+		Secret:     login,
+		Now:        t0,
+	})
+	if err != nil {
+		t.Fatalf("entry.New: %v", err)
+	}
+	defer e.Zero()
+
+	// 1. Metadata-only update advances UpdatedAt without adding to Password History.
+	t1 := t0.Add(10 * time.Minute)
+	newUser := "  new-user@corp.com "
+	newTags := []string{"Work", "Git"}
+	if err := e.Update(entry.UpdateParams{
+		Username: &newUser,
+		Tags:     &newTags,
+		Now:      t1,
+	}); err != nil {
+		t.Fatalf("Metadata-only Update failed: %v", err)
+	}
+	if e.Metadata.Username != "new-user@corp.com" || !reflect.DeepEqual(e.Metadata.Tags, []string{"git", "work"}) {
+		t.Fatalf("unexpected updated metadata: %+v", e.Metadata)
+	}
+	if !e.Metadata.UpdatedAt.Equal(t1) || !e.Metadata.CreatedAt.Equal(t0) {
+		t.Fatalf("unexpected timestamps: created=%v updated=%v", e.Metadata.CreatedAt, e.Metadata.UpdatedAt)
+	}
+	if len(e.Secret.(*secret.Login).History) != 0 {
+		t.Fatal("expected empty Password History after metadata-only update")
+	}
+
+	// 2. Empty Title update fails atomically without mutating other fields.
+	emptyTitle := "   "
+	attemptedNotes := "should-not-apply"
+	if err := e.Update(entry.UpdateParams{
+		Title: &emptyTitle,
+		Notes: &attemptedNotes,
+		Now:   t1.Add(time.Minute),
+	}); !errors.Is(err, entry.ErrEmptyTitle) {
+		t.Fatalf("expected ErrEmptyTitle, got %v", err)
+	}
+	if e.Secret.(*secret.Login).Notes != "initial-notes" {
+		t.Fatalf("expected failed Update to be atomic, got notes=%q", e.Secret.(*secret.Login).Notes)
+	}
+
+	// 3. Password & Notes update rotates old password into Password History.
+	t2 := t1.Add(20 * time.Minute)
+	updatedNotes := "rotated recovery note"
+	if err := e.Update(entry.UpdateParams{
+		Notes:       &updatedNotes,
+		NewPassword: secret.NewString("rotated-pw-2"),
+		Now:         t2,
+	}); err != nil {
+		t.Fatalf("Password Update failed: %v", err)
+	}
+	gotLogin := e.Secret.(*secret.Login)
+	if gotLogin.Password.UnsafeString() != "rotated-pw-2" || gotLogin.Notes != "rotated recovery note" {
+		t.Fatalf("unexpected updated login: pw=%q notes=%q", gotLogin.Password.UnsafeString(), gotLogin.Notes)
+	}
+	if len(gotLogin.History) != 1 || gotLogin.History[0].Password.UnsafeString() != "initial-pw" || !gotLogin.History[0].RotatedAt.Equal(t2) {
+		t.Fatalf("unexpected Password History: %+v", gotLogin.History)
+	}
+
+	// 4. Non-Active Entries (Archived or Trashed) reject Update with ErrEntryNotActive.
+	for _, st := range []entry.Status{entry.StatusArchived, entry.StatusTrashed} {
+		e.Metadata.Status = st
+		newTitle := "Blocked Title"
+		if err := e.Update(entry.UpdateParams{Title: &newTitle, Now: t2.Add(time.Minute)}); !errors.Is(err, entry.ErrEntryNotActive) {
+			t.Fatalf("expected ErrEntryNotActive for status %q, got %v", st, err)
+		}
+	}
+}
+

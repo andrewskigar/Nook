@@ -1,0 +1,73 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"os"
+	"os/signal"
+
+	"nook/internal/adapter/cli"
+	"nook/internal/adapter/clipboard"
+	"nook/internal/adapter/crypto"
+	"nook/internal/adapter/passkey"
+	"nook/internal/adapter/sqlite"
+	"nook/internal/app"
+	"nook/internal/domain/secret"
+	"nook/internal/domain/vault"
+)
+
+func main() {
+	os.Exit(run())
+}
+
+func run() int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+
+	store := sqlite.NewStore()
+	envelope := crypto.NewEnvelope(rand.Reader)
+	passkeys := passkey.NewOSProvider()
+	clock := app.SystemClock{}
+
+	openSession := func(ctx context.Context, path string, header vault.Header, vaultKey *secret.Bytes) (app.VaultSession, error) {
+		cipher, err := envelope.NewEntryCipher(header, vaultKey)
+		if err != nil {
+			return nil, err
+		}
+		return store.OpenSession(ctx, path, cipher)
+	}
+
+	actions := app.Actions{
+		GeneratePassword:     app.NewGeneratePassword(rand.Reader),
+		InitVault:            app.NewInitVault(store, envelope, rand.Reader, clock, app.WithInitPasskey(envelope, passkeys)),
+		UnlockVault:          app.NewUnlockVault(store, envelope, openSession, app.WithUnlockPasskey(envelope, passkeys)),
+		AddEntry:             app.NewAddEntry(rand.Reader, clock),
+		GetEntry:             app.NewGetEntry(),
+		ListEntries:          app.NewListEntries(),
+		UpdateEntry:          app.NewUpdateEntry(rand.Reader, clock),
+		ArchiveEntry:         app.NewArchiveEntry(clock),
+		DeleteEntry:          app.NewDeleteEntry(clock),
+		RestoreEntry:         app.NewRestoreEntry(clock),
+		PurgeEntries:         app.NewPurgeEntries(),
+		ListKeySlots:         app.NewListKeySlots(),
+		AddPasskeySlot:       app.NewAddPasskeySlot(store, store, envelope, envelope, envelope, passkeys, rand.Reader, clock),
+		ChangeMasterPassword: app.NewChangeMasterPassword(store, store, envelope, envelope, clock, app.WithChangePasswordPasskey(envelope, passkeys)),
+		RemoveKeySlot:        app.NewRemoveKeySlot(),
+	}
+
+	err := cli.Execute(ctx, os.Args[1:], cli.Dependencies{
+		Actions:   actions,
+		Clipboard: clipboard.NewOS(),
+		Prompter:  cli.NewTerminalPrompter(os.Stdin, os.Stderr),
+		Getenv:    os.Getenv,
+		In:        os.Stdin,
+		Out:       os.Stdout,
+		Err:       os.Stderr,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		return 1
+	}
+	return 0
+}

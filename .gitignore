@@ -1,0 +1,25 @@
+# Compiled binaries and build artifacts
+/bin/
+/dist/
+/nook
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binaries and coverage profiles
+*.test
+*.out
+coverage.*
+
+# Nook encrypted Vault files and SQLite WAL sidecars (never commit Vaults)
+*.nook
+*.nook-wal
+*.nook-shm
+*.nook-journal
+
+# Local environment overrides and editor metadata
+.env
+.DS_Store
+Thumbs.db
