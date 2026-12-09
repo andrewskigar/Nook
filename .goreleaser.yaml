@@ -1,0 +1,59 @@
+# GoReleaser v2 configuration. Triggered by .github/workflows/release.yml on `v*` tags.
+# Local dry run: goreleaser release --snapshot --clean
+version: 2
+
+project_name: nook
+
+builds:
+  - id: nook
+    main: ./cmd/nook
+    binary: nook
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, windows, darwin]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: nook
+    # Unversioned names keep https://github.com/andrewskigar/nook/releases/latest/download/<asset>
+    # stable, so the landing page can link straight to the newest build.
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - LICENSE
+      - README.md
+      - SECURITY.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+changelog:
+  use: github
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^ci:"
+      - "^chore:"
+
+release:
+  # v0.x and -rc/-beta tags are marked as pre-releases automatically.
+  prerelease: auto
+  footer: |
+    ### Verify your download
+
+    ```bash
+    sha256sum --check --ignore-missing checksums.txt
+    ```
+
+    macOS binaries are not notarized. After extracting, run `xattr -d com.apple.quarantine ./nook`.

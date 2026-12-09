@@ -25,6 +25,8 @@ type Dependencies struct {
 	In        io.Reader
 	Out       io.Writer
 	Err       io.Writer
+	// Version is reported by `nook --version`; empty disables the flag.
+	Version string
 }
 
 type rootOptions struct {
@@ -67,6 +69,7 @@ func newRootCommand(deps Dependencies) *cobra.Command {
 		Short:         "Nook local-first encrypted password manager",
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		Version:       deps.Version,
 	}
 
 	pf := root.PersistentFlags()

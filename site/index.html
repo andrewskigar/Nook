@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>nook: a local-first password manager for your terminal</title>
+  <meta name="description" content="nook keeps passwords, API tokens, SSH keys and notes in one encrypted file on your machine. No account, no cloud. Unlock with a Master Password or Windows Hello.">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0e0f11">
+  <meta property="og:title" content="nook: your secrets stay home">
+  <meta property="og:description" content="A local-first, offline password manager CLI. One encrypted file, no account, no cloud.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://andrewskigar.github.io/nook/">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="assets/style.css">
+  <script src="assets/main.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="wrap header-row">
+      <a class="brand" href="./" aria-label="nook home">
+        <img src="assets/logo.svg" alt="nook" width="101" height="26">
+      </a>
+      <nav aria-label="Primary">
+        <ul class="nav">
+          <li><a href="#features">Features</a></li>
+          <li><a href="#security">Security</a></li>
+          <li><a href="#install">Install</a></li>
+          <li><a href="https://github.com/andrewskigar/nook" rel="noopener">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Hero: the doorway -->
+    <section class="hero wrap" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="badge">v0.x preview</span> Open-source · MIT · Go</p>
+        <h1 id="hero-title">Your secrets<br>stay home.</h1>
+        <p class="lede">
+          nook keeps passwords, API tokens, SSH keys and notes in one encrypted file on your machine.
+          No account, no cloud, no sync server. Unlock it with your Master Password or Windows&nbsp;Hello.
+        </p>
+
+        <div class="cta">
+          <a class="button primary" id="download" href="https://github.com/andrewskigar/nook/releases/latest">
+            <span id="download-label">Download latest release</span>
+          </a>
+          <a class="button ghost" href="#install">All platforms</a>
+        </div>
+
+        <div class="copyable inline-cmd">
+          <pre><code id="cmd-go-hero">go install github.com/andrewskigar/nook/cmd/nook@latest</code></pre>
+          <span class="copy">
+            <button type="button" class="copy-button" command="--copy" commandfor="cmd-go-hero" aria-label="Copy go install command"><span class="icon" aria-hidden="true"></span></button>
+            <span class="tip" role="status"></span>
+          </span>
+        </div>
+        <p class="platforms">Windows · macOS · Linux &nbsp;/&nbsp; amd64 &amp; arm64 &nbsp;/&nbsp; single static binary</p>
+      </div>
+
+      <div class="doorway" aria-hidden="true">
+        <div class="arch">
+          <div class="glow"></div>
+          <div class="terminal">
+            <div class="term-bar"><i></i><i></i><i></i><span>~ nook</span></div>
+            <pre class="term-body"><span class="l"><b>$</b> nook add GitHub -u andrew@example.com -g</span>
+<span class="l o">Added Login Entry "GitHub" (ID: 01a25a89-e6aa-77d1)</span>
+<span class="l"><b>$</b> nook list</span>
+<span class="l o"><em>TITLE         KIND     USERNAME</em></span>
+<span class="l o">GitHub        login    andrew@example.com</span>
+<span class="l o">Prod Bastion  ssh-key  ubuntu</span>
+<span class="l"><b>$</b> nook get GitHub</span>
+<span class="l o">Username: andrew@example.com</span>
+<span class="l o">Password: <mark>••••••••</mark></span>
+<span class="l"><b>$</b> nook get GitHub --clip</span>
+<span class="l o">Copied password for "GitHub" to clipboard.</span>
+<span class="l"><b>$</b> <span class="cursor"></span></span></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features -->
+    <section id="features" class="section wrap" aria-labelledby="features-title">
+      <header class="section-head">
+        <h2 id="features-title">Built for people who live in a terminal.</h2>
+        <p>Everything a password manager needs, nothing that phones home.</p>
+      </header>
+
+      <ul class="features">
+        <li>
+          <code class="tag">vault.nook</code>
+          <h3>One encrypted file</h3>
+          <p>Your whole vault is a single file you can back up, copy to a USB stick, or delete. nook never opens a network connection.</p>
+        </li>
+        <li>
+          <code class="tag">nook -k</code>
+          <h3>Unlock with a Passkey</h3>
+          <p>Use Windows Hello or a FIDO2 security key instead of typing your Master Password. Windows only for now; macOS and Linux are planned.</p>
+        </li>
+        <li>
+          <code class="tag">--kind</code>
+          <h3>Four kinds of secret</h3>
+          <p>Logins, Secure Notes, API Tokens with scopes and expiry dates, and SSH Keys, including built-in Ed25519 key generation.</p>
+        </li>
+        <li>
+          <code class="tag">nook list</code>
+          <h3>Browse without decrypting</h3>
+          <p>Listing and searching read only titles, usernames and tags. Passwords stay encrypted until you ask for one by name.</p>
+        </li>
+        <li>
+          <code class="tag">nook generate</code>
+          <h3>Generator built in</h3>
+          <p>Random passwords or EFF word passphrases like <span class="mono">sharper-starry-perfume-stick</span>, with or without a vault.</p>
+        </li>
+        <li>
+          <code class="tag">--clip</code>
+          <h3>Nothing in shell history</h3>
+          <p>Secrets are never passed as flags. Output is masked by default, and <span class="mono">--clip</span> copies straight to the clipboard.</p>
+        </li>
+      </ul>
+    </section>
+
+    <!-- Security -->
+    <section id="security" class="section wrap" aria-labelledby="security-title">
+      <header class="section-head">
+        <h2 id="security-title">How your vault is locked.</h2>
+        <p>Standard, well-reviewed cryptography. No custom ciphers, no secrets in the clear on disk.</p>
+      </header>
+
+      <div class="security">
+        <ol class="chain" aria-label="Key hierarchy, from what you know to what is stored">
+          <li class="chain-step">
+            <span class="chain-k">You unlock with</span>
+            <span class="chain-v">Master Password <small>or</small> Passkey</span>
+          </li>
+          <li class="chain-step">
+            <span class="chain-k">which opens a</span>
+            <span class="chain-v">Key Slot</span>
+          </li>
+          <li class="chain-step">
+            <span class="chain-k">which unwraps the</span>
+            <span class="chain-v accent">256-bit Vault Key</span>
+          </li>
+          <li class="chain-step split">
+            <span class="chain-k">which derives separate keys for</span>
+            <span class="chain-v">Entry Metadata <small>and</small> Secrets</span>
+          </li>
+        </ol>
+
+        <dl class="specs">
+          <div><dt>Key derivation</dt><dd>Argon2id <span>64 MiB · t=3 · p=4</span></dd></div>
+          <div><dt>Encryption</dt><dd>XChaCha20-Poly1305 <span>authenticated, per entry</span></dd></div>
+          <div><dt>Subkeys</dt><dd>HKDF-SHA256 <span>metadata and secrets split</span></dd></div>
+          <div><dt>Passkey</dt><dd>WebAuthn PRF / hmac-secret <span>Windows</span></dd></div>
+          <div><dt>Password change</dt><dd>Re-wraps one 32-byte key <span>entries untouched</span></dd></div>
+          <div><dt>Storage</dt><dd>SQLite, pure Go <span>opaque ciphertext only</span></dd></div>
+        </dl>
+      </div>
+
+      <p class="read-more">
+        Read the <a href="https://github.com/andrewskigar/nook/blob/main/SECURITY.md">security policy and threat model</a>
+        or the <a href="https://github.com/andrewskigar/nook/tree/main/docs/adr">architecture decision records</a>.
+      </p>
+    </section>
+
+    <!-- Install -->
+    <section id="install" class="section wrap" aria-labelledby="install-title">
+      <header class="section-head">
+        <h2 id="install-title">Install.</h2>
+        <p>Prebuilt binaries for every platform, or build it yourself with Go&nbsp;1.27+. No C compiler needed.</p>
+      </header>
+
+      <div class="tabs">
+        <div class="tablist" role="tablist" aria-label="Operating system">
+          <button type="button" role="tab" id="tab-windows" aria-selected="true">Windows</button>
+          <button type="button" role="tab" id="tab-macos" aria-selected="false" tabindex="-1">macOS</button>
+          <button type="button" role="tab" id="tab-linux" aria-selected="false" tabindex="-1">Linux</button>
+          <button type="button" role="tab" id="tab-go" aria-selected="false" tabindex="-1">Go</button>
+        </div>
+
+        <div role="tabpanel" id="panel-windows" aria-labelledby="tab-windows">
+          <div class="panel">
+            <p>In PowerShell. Use <span class="mono">nook_windows_arm64.zip</span> on ARM devices.</p>
+            <div class="copyable">
+              <pre class="ps"><code id="cmd-win"><span class="l">Invoke-WebRequest https://github.com/andrewskigar/nook/releases/latest/download/nook_windows_amd64.zip -OutFile nook.zip</span>
+<span class="l">Expand-Archive nook.zip -DestinationPath "$env:LOCALAPPDATA\Programs\nook"</span>
+<span class="l">&amp; "$env:LOCALAPPDATA\Programs\nook\nook.exe" --version</span></code></pre>
+              <span class="copy">
+                <button type="button" class="copy-button" command="--copy" commandfor="cmd-win" aria-label="Copy Windows install commands"><span class="icon" aria-hidden="true"></span></button>
+                <span class="tip" role="status"></span>
+              </span>
+            </div>
+            <p class="hint">Add <span class="mono">%LOCALAPPDATA%\Programs\nook</span> to your <span class="mono">PATH</span> to run <span class="mono">nook</span> from anywhere.</p>
+          </div>
+        </div>
+
+        <div role="tabpanel" id="panel-macos" aria-labelledby="tab-macos" hidden>
+          <div class="panel">
+            <p>Apple silicon shown. Use <span class="mono">nook_darwin_amd64.tar.gz</span> on Intel Macs.</p>
+            <div class="copyable">
+              <pre class="sh"><code id="cmd-mac"><span class="l">curl -LO https://github.com/andrewskigar/nook/releases/latest/download/nook_darwin_arm64.tar.gz</span>
+<span class="l">tar -xzf nook_darwin_arm64.tar.gz nook</span>
+<span class="l">xattr -d com.apple.quarantine ./nook</span>
+<span class="l">sudo mv nook /usr/local/bin/</span></code></pre>
+              <span class="copy">
+                <button type="button" class="copy-button" command="--copy" commandfor="cmd-mac" aria-label="Copy macOS install commands"><span class="icon" aria-hidden="true"></span></button>
+                <span class="tip" role="status"></span>
+              </span>
+            </div>
+            <p class="hint">The binary isn't notarized yet, so <span class="mono">xattr</span> clears the Gatekeeper quarantine flag.</p>
+          </div>
+        </div>
+
+        <div role="tabpanel" id="panel-linux" aria-labelledby="tab-linux" hidden>
+          <div class="panel">
+            <p>Use <span class="mono">nook_linux_arm64.tar.gz</span> on ARM machines.</p>
+            <div class="copyable">
+              <pre class="sh"><code id="cmd-linux"><span class="l">curl -LO https://github.com/andrewskigar/nook/releases/latest/download/nook_linux_amd64.tar.gz</span>
+<span class="l">tar -xzf nook_linux_amd64.tar.gz nook</span>
+<span class="l">sudo install -m 0755 nook /usr/local/bin/nook</span></code></pre>
+              <span class="copy">
+                <button type="button" class="copy-button" command="--copy" commandfor="cmd-linux" aria-label="Copy Linux install commands"><span class="icon" aria-hidden="true"></span></button>
+                <span class="tip" role="status"></span>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div role="tabpanel" id="panel-go" aria-labelledby="tab-go" hidden>
+          <div class="panel">
+            <p>Requires Go 1.27 or newer. Builds a pure-Go binary with no cgo.</p>
+            <div class="copyable">
+              <pre class="sh"><code id="cmd-go"><span class="l">CGO_ENABLED=0 go install github.com/andrewskigar/nook/cmd/nook@latest</span></code></pre>
+              <span class="copy">
+                <button type="button" class="copy-button" command="--copy" commandfor="cmd-go" aria-label="Copy go install command"><span class="icon" aria-hidden="true"></span></button>
+                <span class="tip" role="status"></span>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="verify">
+        <h3>Verify your download</h3>
+        <p>
+          Every release publishes a <span class="mono">checksums.txt</span> with SHA-256 hashes. After downloading it next to your archive, run
+          <span class="mono">sha256sum --check --ignore-missing checksums.txt</span> on Linux and macOS, or compare
+          <span class="mono">Get-FileHash nook.zip</span> against it on Windows.
+        </p>
+      </div>
+
+      <div class="first-run">
+        <h3>First run</h3>
+        <div class="copyable">
+          <pre class="sh"><code id="cmd-first"><span class="l">nook init</span>
+<span class="l">nook add "GitHub" -u you@example.com --url https://github.com -g</span>
+<span class="l">nook get "GitHub" --clip</span></code></pre>
+          <span class="copy">
+            <button type="button" class="copy-button" command="--copy" commandfor="cmd-first" aria-label="Copy first run commands"><span class="icon" aria-hidden="true"></span></button>
+            <span class="tip" role="status"></span>
+          </span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <img src="assets/logo.svg" alt="nook" width="78" height="20">
+      <ul class="footer-links">
+        <li><a href="https://github.com/andrewskigar/nook">Source</a></li>
+        <li><a href="https://github.com/andrewskigar/nook/releases">Releases</a></li>
+        <li><a href="https://github.com/andrewskigar/nook/blob/main/SECURITY.md">Security</a></li>
+        <li><a href="https://github.com/andrewskigar/nook/blob/main/LICENSE">MIT License</a></li>
+      </ul>
+      <p class="fine">This page loads nothing from third parties. No analytics, no cookies.</p>
+    </div>
+  </footer>
+</body>
+</html>

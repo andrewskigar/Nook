@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"runtime/debug"
 
 	"github.com/andrewskigar/nook/internal/adapter/cli"
 	"github.com/andrewskigar/nook/internal/adapter/clipboard"
@@ -16,6 +17,20 @@ import (
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
 )
+
+// version is stamped at release time via -ldflags "-X main.version=...".
+var version = "dev"
+
+// resolveVersion prefers the ldflags stamp and falls back to the module version recorded by `go install`.
+func resolveVersion() string {
+	if version != "dev" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return version
+}
 
 func main() {
 	os.Exit(run())
@@ -65,6 +80,7 @@ func run() int {
 		In:        os.Stdin,
 		Out:       os.Stdout,
 		Err:       os.Stderr,
+		Version:   resolveVersion(),
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)

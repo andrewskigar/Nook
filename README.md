@@ -3,6 +3,8 @@
 [![CI](https://github.com/andrewskigar/nook/actions/workflows/ci.yml/badge.svg)](https://github.com/andrewskigar/nook/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
+**Website:** <https://andrewskigar.github.io/nook/>
+
 **Nook** is a local-first, zero-`cgo` password manager written in **Go 1.27**, built with Domain-Driven Design (DDD), Hexagonal Architecture (Ports & Adapters), and single-purpose Usecase Actions wired through explicit Go struct composition.
 
 It protects secrets offline inside a single portable SQLite-backed **Vault** using **Multi-Slot Envelope Encryption** (`Argon2id` + `HKDF-SHA256` + `XChaCha20-Poly1305`), unlocks via either a **Master Password** or a hardware/platform **Passkey** (FIDO2 `hmac-secret` / WebAuthn PRF), and isolates **Entry Metadata** from **Secret** ciphertexts so listing and searching never decrypt Secrets into memory.
@@ -123,7 +125,11 @@ stateDiagram-v2
 ```text
 nook/
 ├── .github/workflows/ci.yml          # Cross-OS pure-Go CI, go vet, golangci-lint & Domain import guard
+├── .github/workflows/release.yml     # GoReleaser binaries + checksums on `v*` tags
+├── .github/workflows/pages.yml       # Deploys site/ to GitHub Pages
+├── .goreleaser.yaml                  # Release build matrix & unversioned archive names
 ├── .golangci.yml                     # golangci-lint v2 & gofmt configuration
+├── site/                             # Static landing page (zero third-party requests)
 ├── CONTEXT.md                        # Canonical domain glossary (ubiquitous language)
 ├── LICENSE                           # MIT License
 ├── SECURITY.md                       # Threat model & private vulnerability reporting policy
@@ -152,7 +158,11 @@ nook/
 
 ## Build & Installation
 
-Requires **Go 1.27+**. No C compiler (`cgo`) is required.
+### Download a prebuilt binary
+
+Grab the archive for your platform from [GitHub Releases](https://github.com/andrewskigar/nook/releases/latest) (Windows, macOS, Linux × amd64/arm64) and verify it against `checksums.txt`. See the [website](https://andrewskigar.github.io/nook/#install) for copy-paste install commands.
+
+Requires **Go 1.27+** to build from source. No C compiler (`cgo`) is required.
 
 ### Install via `go install`
 
@@ -290,6 +300,7 @@ go list -f "{{.ImportPath}}: {{.Imports}}" ./internal/domain/...
 
 - [Domain Glossary (`CONTEXT.md`)](./CONTEXT.md)
 - [Security Policy (`SECURITY.md`)](./SECURITY.md)
+- [Releasing (`docs/RELEASING.md`)](./docs/RELEASING.md)
 - [ADR-0001: Multi-slot envelope encryption and split entry ciphertexts](./docs/adr/0001-multi-slot-envelope-and-split-entry-encryption.md)
 - [ADR-0002: Pure-Go SQLite storing opaque AEAD ciphertext blobs](./docs/adr/0002-pure-go-sqlite-ciphertext-store.md)
 - [ADR-0003: Isolate OpenSSH key parsing and generation behind an application port](./docs/adr/0003-port-isolated-ssh-key-parsing-and-generation.md)
