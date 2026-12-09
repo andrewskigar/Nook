@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -183,6 +184,7 @@ func TestInitCommand_UsesDefaultOSApplicationPathWhenNoOverrideIsSet(t *testing.
 	deps, store, _ := newInitTestDeps("default-path-secret\n", &out, &errOut, nil, map[string]string{
 		"LOCALAPPDATA":  fakeAppData,
 		"XDG_DATA_HOME": fakeAppData,
+		"HOME":          fakeAppData,
 	})
 
 	if err := cli.Execute(context.Background(), []string{"init", "--password-stdin"}, deps); err != nil {
@@ -190,6 +192,9 @@ func TestInitCommand_UsesDefaultOSApplicationPathWhenNoOverrideIsSet(t *testing.
 	}
 
 	expectedPath := filepath.Join(fakeAppData, "nook", "vault.nook")
+	if runtime.GOOS == "darwin" {
+		expectedPath = filepath.Join(fakeAppData, "Library", "Application Support", "nook", "vault.nook")
+	}
 	if _, _, err := store.ReadVaultMetadata(context.Background(), expectedPath); err != nil {
 		t.Fatalf("expected Vault created at default OS path %s: %v", expectedPath, err)
 	}
