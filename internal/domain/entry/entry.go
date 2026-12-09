@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"nook/internal/domain/id"
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/id"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 // Status represents an Entry's lifecycle state inside a Vault.
@@ -24,11 +24,11 @@ const (
 )
 
 var (
-	ErrEmptyTitle     = errors.New("entry title cannot be empty")
-	ErrInvalidStatus  = errors.New("invalid entry lifecycle status")
-	ErrMissingSecret  = errors.New("entry secret is required")
-	ErrEmptySelector  = errors.New("entry selector is required")
-	ErrEntryNotFound  = errors.New("entry not found")
+	ErrEmptyTitle                            = errors.New("entry title cannot be empty")
+	ErrInvalidStatus                         = errors.New("invalid entry lifecycle status")
+	ErrMissingSecret                         = errors.New("entry secret is required")
+	ErrEmptySelector                         = errors.New("entry selector is required")
+	ErrEntryNotFound                         = errors.New("entry not found")
 	ErrEntryNotActive                        = errors.New("only active entries can be updated")
 	ErrKindMismatch                          = errors.New("update fields do not match entry secret kind")
 	ErrSecureNoteDisallowsCredentialMetadata = errors.New("secure note cannot have a username or primary URL")

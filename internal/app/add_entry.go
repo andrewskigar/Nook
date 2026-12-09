@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"nook/internal/domain/entry"
-	"nook/internal/domain/id"
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/id"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 // AddEntry is the Usecase Action that creates and persists a new Active Entry inside an unlocked VaultSession.

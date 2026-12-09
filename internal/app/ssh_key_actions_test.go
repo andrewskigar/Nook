@@ -16,10 +16,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"nook/internal/adapter/crypto"
-	"nook/internal/app"
-	"nook/internal/domain/entry"
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/adapter/crypto"
+	"github.com/andrewskigar/nook/internal/app"
+	"github.com/andrewskigar/nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteOpacity(t *testing.T) {

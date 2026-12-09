@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"nook/internal/adapter/cli"
+	"github.com/andrewskigar/nook/internal/adapter/cli"
 )
 
 func TestUpdateAndGetHistoryCommands_PartialUpdatesPasswordRotationAndMaskedHistory(t *testing.T) {

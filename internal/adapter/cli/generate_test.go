@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"nook/internal/adapter/cli"
-	"nook/internal/app"
+	"github.com/andrewskigar/nook/internal/adapter/cli"
+	"github.com/andrewskigar/nook/internal/app"
 )
 
 type fakeClipboard struct {

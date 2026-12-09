@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"nook/internal/adapter/cli"
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/adapter/cli"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 func TestListCommand_EmptyStateTabularOutputFilteringAndMetadataOnlyJSON(t *testing.T) {

@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"nook/internal/domain/id"
-	"nook/internal/domain/secret"
-	"nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/id"
+	"github.com/andrewskigar/nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 func TestNewVaultKeyAndHeaderAndMasterPasswordValidation(t *testing.T) {
@@ -156,5 +156,3 @@ func TestPasskeySlot_ValidationAndDefaults(t *testing.T) {
 		t.Fatalf("unexpected Passkey KeySlot: %+v", slot)
 	}
 }
-
-

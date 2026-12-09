@@ -10,8 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"nook/internal/app"
-	"nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/app"
+	"github.com/andrewskigar/nook/internal/domain/entry"
 )
 
 type transitionFlags struct {

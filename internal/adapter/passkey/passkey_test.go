@@ -6,9 +6,9 @@ import (
 	"runtime"
 	"testing"
 
-	"nook/internal/adapter/passkey"
-	"nook/internal/app"
-	"nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/adapter/passkey"
+	"github.com/andrewskigar/nook/internal/app"
+	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 func TestOSProvider_APIVersionAndValidationBoundary(t *testing.T) {

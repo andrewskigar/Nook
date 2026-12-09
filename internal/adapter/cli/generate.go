@@ -8,8 +8,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"nook/internal/app"
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/app"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 type policyFlags struct {

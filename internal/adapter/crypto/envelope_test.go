@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"nook/internal/adapter/crypto"
-	"nook/internal/domain/id"
-	"nook/internal/domain/secret"
-	"nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/adapter/crypto"
+	"github.com/andrewskigar/nook/internal/domain/id"
+	"github.com/andrewskigar/nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 func fastTestArgon2() vault.Argon2Params {
@@ -154,4 +154,3 @@ func TestEnvelope_WrapAndUnwrapPasskeySlotAndRejectWrongPRFSecret(t *testing.T) 
 		t.Fatalf("expected ErrAuthenticationFailed when CredentialID AAD is modified, got %v", err)
 	}
 }
-

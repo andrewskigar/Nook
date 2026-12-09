@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/entry"
 )
 
 // DeleteEntry is the Usecase Action that transitions an Active or Archived Entry to Trashed without destroying its encrypted record.

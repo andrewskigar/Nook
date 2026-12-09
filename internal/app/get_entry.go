@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/entry"
 )
 
 // GetEntry is the Usecase Action that resolves a single Entry by UUIDv7, prefix, or Title and decrypts its Secret.

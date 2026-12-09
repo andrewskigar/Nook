@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"nook/internal/domain/id"
-	"nook/internal/domain/secret"
-	"nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/id"
+	"github.com/andrewskigar/nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 // VaultCreator is the narrow persistence port required by InitVault.

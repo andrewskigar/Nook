@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"nook/internal/domain/entry"
-	"nook/internal/domain/id"
+	"github.com/andrewskigar/nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/id"
 )
 
 // ErrPurgeAborted reports that the user declined interactive Purge confirmation.

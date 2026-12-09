@@ -1,5 +1,8 @@
 # Nook
 
+[![CI](https://github.com/andrewskigar/nook/actions/workflows/ci.yml/badge.svg)](https://github.com/andrewskigar/nook/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+
 **Nook** is a local-first, zero-`cgo` password manager written in **Go 1.27**, built with Domain-Driven Design (DDD), Hexagonal Architecture (Ports & Adapters), and single-purpose Usecase Actions wired through explicit Go struct composition.
 
 It protects secrets offline inside a single portable SQLite-backed **Vault** using **Multi-Slot Envelope Encryption** (`Argon2id` + `HKDF-SHA256` + `XChaCha20-Poly1305`), unlocks via either a **Master Password** or a hardware/platform **Passkey** (FIDO2 `hmac-secret` / WebAuthn PRF), and isolates **Entry Metadata** from **Secret** ciphertexts so listing and searching never decrypt Secrets into memory.
@@ -119,7 +122,11 @@ stateDiagram-v2
 
 ```text
 nook/
+├── .github/workflows/ci.yml          # Cross-OS pure-Go CI, go vet, golangci-lint & Domain import guard
+├── .golangci.yml                     # golangci-lint v2 & gofmt configuration
 ├── CONTEXT.md                        # Canonical domain glossary (ubiquitous language)
+├── LICENSE                           # MIT License
+├── SECURITY.md                       # Threat model & private vulnerability reporting policy
 ├── docs/adr/                         # Architecture Decision Records
 │   ├── 0001-multi-slot-envelope-and-split-entry-encryption.md
 │   ├── 0002-pure-go-sqlite-ciphertext-store.md
@@ -146,6 +153,14 @@ nook/
 ## Build & Installation
 
 Requires **Go 1.27+**. No C compiler (`cgo`) is required.
+
+### Install via `go install`
+
+```bash
+CGO_ENABLED=0 go install github.com/andrewskigar/nook/cmd/nook@latest
+```
+
+### Build from Source
 
 ```powershell
 # PowerShell (Windows)
@@ -274,6 +289,11 @@ go list -f "{{.ImportPath}}: {{.Imports}}" ./internal/domain/...
 ## Documentation
 
 - [Domain Glossary (`CONTEXT.md`)](./CONTEXT.md)
+- [Security Policy (`SECURITY.md`)](./SECURITY.md)
 - [ADR-0001: Multi-slot envelope encryption and split entry ciphertexts](./docs/adr/0001-multi-slot-envelope-and-split-entry-encryption.md)
 - [ADR-0002: Pure-Go SQLite storing opaque AEAD ciphertext blobs](./docs/adr/0002-pure-go-sqlite-ciphertext-store.md)
 - [ADR-0003: Isolate OpenSSH key parsing and generation behind an application port](./docs/adr/0003-port-isolated-ssh-key-parsing-and-generation.md)
+
+## License
+
+Released under the [MIT License](./LICENSE).

@@ -7,8 +7,8 @@ import (
 	"os"
 	"strings"
 
-	"nook/internal/app"
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/app"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 const unlockEnvVar = "NOOK_UNLOCK"

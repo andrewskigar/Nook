@@ -9,9 +9,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"nook/internal/app"
-	"nook/internal/domain/entry"
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/app"
+	"github.com/andrewskigar/nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 type updateFlags struct {

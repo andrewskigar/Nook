@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"nook/internal/domain/entry"
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 // ErrNoUpdateFields reports that an UpdateEntry request did not specify any field to modify.

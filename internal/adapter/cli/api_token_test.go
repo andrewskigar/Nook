@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"nook/internal/adapter/cli"
+	"github.com/andrewskigar/nook/internal/adapter/cli"
 )
 
 type cliManualClock struct {

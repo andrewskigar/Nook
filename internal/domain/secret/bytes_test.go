@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 func TestBytes_ZeroWipesBackingMemory(t *testing.T) {
@@ -44,4 +44,3 @@ func TestBytes_ClonesInputRedactsFormattingAndHandlesNilSafely(t *testing.T) {
 		t.Fatal("expected nil *Bytes to behave safely as empty/zeroed")
 	}
 }
-

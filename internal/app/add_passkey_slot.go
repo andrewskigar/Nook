@@ -5,8 +5,8 @@ import (
 	"errors"
 	"strings"
 
-	"nook/internal/domain/secret"
-	"nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 // AddPasskeySlot is the Usecase Action that unlocks a Vault's 256-bit Vault Key and enrolls a new Passkey Key Slot.

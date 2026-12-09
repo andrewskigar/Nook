@@ -8,8 +8,8 @@ import (
 	"os"
 	"time"
 
-	"nook/internal/domain/id"
-	"nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/id"
+	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 type sqlQueryer interface {

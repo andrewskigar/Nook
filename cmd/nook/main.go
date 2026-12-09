@@ -7,14 +7,14 @@ import (
 	"os"
 	"os/signal"
 
-	"nook/internal/adapter/cli"
-	"nook/internal/adapter/clipboard"
-	"nook/internal/adapter/crypto"
-	"nook/internal/adapter/passkey"
-	"nook/internal/adapter/sqlite"
-	"nook/internal/app"
-	"nook/internal/domain/secret"
-	"nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/adapter/cli"
+	"github.com/andrewskigar/nook/internal/adapter/clipboard"
+	"github.com/andrewskigar/nook/internal/adapter/crypto"
+	"github.com/andrewskigar/nook/internal/adapter/passkey"
+	"github.com/andrewskigar/nook/internal/adapter/sqlite"
+	"github.com/andrewskigar/nook/internal/app"
+	"github.com/andrewskigar/nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 func main() {

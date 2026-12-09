@@ -5,8 +5,8 @@ import (
 	"errors"
 	"strings"
 
-	"nook/internal/domain/secret"
-	"nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 // MasterPasswordSlotReplacer atomically swaps the Vault's Master Password Key Slot without rewriting Entry ciphertexts.

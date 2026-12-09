@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"nook/internal/adapter/cli"
-	"nook/internal/app"
-	"nook/internal/domain/secret"
-	"nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/adapter/cli"
+	"github.com/andrewskigar/nook/internal/app"
+	"github.com/andrewskigar/nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 func TestKeyCommands_ListChangePasswordRemoveAndLockoutGuard(t *testing.T) {

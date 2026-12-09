@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"nook/internal/adapter/crypto"
-	"nook/internal/adapter/sqlite"
-	"nook/internal/domain/entry"
-	"nook/internal/domain/id"
-	"nook/internal/domain/secret"
-	"nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/adapter/crypto"
+	"github.com/andrewskigar/nook/internal/adapter/sqlite"
+	"github.com/andrewskigar/nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/id"
+	"github.com/andrewskigar/nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 func TestSession_SaveListMetadataWithoutDecryptingSecretsAndLoadSecret(t *testing.T) {
@@ -209,4 +209,3 @@ func TestSession_SaveMetadataPreservesSecretAndDeleteEntriesRemovesRows(t *testi
 		t.Fatalf("expected only id2 remaining, got %+v", afterMetas)
 	}
 }
-

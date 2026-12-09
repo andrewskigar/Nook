@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 func TestPasswordPolicy_DefaultCharacterGeneration(t *testing.T) {
@@ -146,6 +146,3 @@ func TestPasswordPolicy_RejectsInvalidPolicyInputs(t *testing.T) {
 		t.Fatalf("expected ErrInvalidPolicyKind on zero-value PasswordPolicy, got %v", err)
 	}
 }
-
-
-

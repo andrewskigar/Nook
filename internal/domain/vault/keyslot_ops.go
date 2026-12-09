@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"nook/internal/domain/id"
+	"github.com/andrewskigar/nook/internal/domain/id"
 )
 
 const (

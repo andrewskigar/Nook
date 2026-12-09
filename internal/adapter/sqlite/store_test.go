@@ -13,11 +13,11 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"nook/internal/adapter/crypto"
-	"nook/internal/adapter/sqlite"
-	"nook/internal/domain/id"
-	"nook/internal/domain/secret"
-	"nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/adapter/crypto"
+	"github.com/andrewskigar/nook/internal/adapter/sqlite"
+	"github.com/andrewskigar/nook/internal/domain/id"
+	"github.com/andrewskigar/nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 func TestStore_CreatesWALVaultWithSchemaVersionAndPersistsHeaderAndKeySlot(t *testing.T) {
@@ -275,5 +275,3 @@ func TestStore_PersistsPasskeySlotAndPreservesItDuringPasswordRotation(t *testin
 		t.Fatal("expected persisted Passkey KeySlot to unwrap exact 256-bit Vault Key")
 	}
 }
-
-

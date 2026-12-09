@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"nook/internal/app"
-	"nook/internal/domain/entry"
-	"nook/internal/domain/id"
-	"nook/internal/domain/secret"
-	"nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/app"
+	"github.com/andrewskigar/nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/id"
+	"github.com/andrewskigar/nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 type manualClock struct {
@@ -165,12 +165,12 @@ func (s *sessionStub) LoadSecret(_ context.Context, _ id.UUID) (secret.Value, er
 	s.loadCalled = true
 	return nil, errors.New("LoadSecret must not be called on kind mismatch")
 }
-func (s *sessionStub) SaveEntry(_ context.Context, _ *entry.Entry) error  { return nil }
-func (s *sessionStub) SaveMetadata(_ context.Context, _ entry.Metadata) error { return nil }
-func (s *sessionStub) DeleteEntries(_ context.Context, _ []id.UUID) error { return nil }
-func (s *sessionStub) ListKeySlots(_ context.Context) ([]vault.KeySlot, error)  { return nil, nil }
-func (s *sessionStub) RemoveKeySlot(_ context.Context, _ id.UUID) error         { return nil }
-func (s *sessionStub) Close() error                                             { return nil }
+func (s *sessionStub) SaveEntry(_ context.Context, _ *entry.Entry) error       { return nil }
+func (s *sessionStub) SaveMetadata(_ context.Context, _ entry.Metadata) error  { return nil }
+func (s *sessionStub) DeleteEntries(_ context.Context, _ []id.UUID) error      { return nil }
+func (s *sessionStub) ListKeySlots(_ context.Context) ([]vault.KeySlot, error) { return nil, nil }
+func (s *sessionStub) RemoveKeySlot(_ context.Context, _ id.UUID) error        { return nil }
+func (s *sessionStub) Close() error                                            { return nil }
 
 func TestUpdateEntry_RejectsMismatchedKindBeforeDecryptingSecretAndZeroesBuffers(t *testing.T) {
 	t0 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)

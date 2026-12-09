@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/term"
 
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 // SecretPrompter reads sensitive input interactively with terminal echo disabled.

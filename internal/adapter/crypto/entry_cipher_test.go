@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"nook/internal/adapter/crypto"
-	"nook/internal/domain/entry"
-	"nook/internal/domain/id"
-	"nook/internal/domain/secret"
-	"nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/adapter/crypto"
+	"github.com/andrewskigar/nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/id"
+	"github.com/andrewskigar/nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 func TestEntryCipher_SplitSubkeysRoundTripAndNoPlaintextLeak(t *testing.T) {

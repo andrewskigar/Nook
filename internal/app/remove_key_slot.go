@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 // ErrKeySlotRemovalAborted reports that the user declined interactive Key Slot removal confirmation.

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"nook/internal/app"
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/app"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 func TestGeneratePassword_GeneratesDefaultCharacterPasswordAndPassphrase(t *testing.T) {

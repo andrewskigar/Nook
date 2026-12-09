@@ -4,9 +4,9 @@ import (
 	"testing"
 	"time"
 
-	"nook/internal/domain/entry"
-	"nook/internal/domain/id"
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/id"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 func TestFilterMetadata_DefaultsToActiveAndFiltersByTagAndSearch(t *testing.T) {

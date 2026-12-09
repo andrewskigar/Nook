@@ -13,9 +13,9 @@ import (
 	"syscall"
 	"unsafe"
 
-	"nook/internal/app"
-	"nook/internal/domain/secret"
-	"nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/app"
+	"github.com/andrewskigar/nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 const (
@@ -30,10 +30,10 @@ const (
 	webAuthnMakeCredOptionsVersion8     = 8
 	webAuthnGetAssertionOptionsVersion6 = 6
 
-	webAuthnUserVerificationRequired      = 1
-	webAuthnAttestationConveyanceNone     = 1
-	webAuthnAuthenticatorAttachmentAny    = 0
-	webAuthnDefaultTimeoutMilliseconds    = 60000
+	webAuthnUserVerificationRequired   = 1
+	webAuthnAttestationConveyanceNone  = 1
+	webAuthnAuthenticatorAttachmentAny = 0
+	webAuthnDefaultTimeoutMilliseconds = 60000
 
 	coseAlgES256 = -7
 	coseAlgEdDSA = -8

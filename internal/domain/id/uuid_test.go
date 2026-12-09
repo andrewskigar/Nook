@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"nook/internal/domain/id"
+	"github.com/andrewskigar/nook/internal/domain/id"
 )
 
 func TestUUID_NewV7OrderingAndRoundTripParse(t *testing.T) {

@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"nook/internal/domain/entry"
-	"nook/internal/domain/id"
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/id"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 func TestNewEntry_ValidatesMetadataNormalizesTagsAndDefaultsActive(t *testing.T) {
@@ -470,4 +470,3 @@ func TestSSHKeyEntry_UpdateNotesAloneOrReplaceKeyMaterialInPlace(t *testing.T) {
 		t.Fatalf("unexpected SSHKey after replacement: fp=%q pass=%q", gotSSH.Fingerprint, gotSSH.Passphrase.UnsafeString())
 	}
 }
-

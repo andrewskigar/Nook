@@ -5,8 +5,8 @@ package passkey
 import (
 	"context"
 
-	"nook/internal/app"
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/app"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 func apiVersionOS() uint32 {

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 // Filter specifies domain criteria for listing and searching Entry Metadata without accessing Secrets.

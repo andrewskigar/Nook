@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"nook/internal/adapter/cli"
-	"nook/internal/app"
-	"nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/adapter/cli"
+	"github.com/andrewskigar/nook/internal/app"
+	"github.com/andrewskigar/nook/internal/domain/entry"
 )
 
 func TestLifecycleCommands_ArchiveDeleteRestorePurgeAndListFilters(t *testing.T) {

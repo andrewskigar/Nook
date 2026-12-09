@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/entry"
 )
 
 // ArchiveEntry is the Usecase Action that transitions an Active Entry to Archived without decrypting its Secret.

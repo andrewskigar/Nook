@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/entry"
 )
 
 // RestoreEntry is the Usecase Action that transitions an Archived or Trashed Entry back to Active.

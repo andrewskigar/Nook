@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"nook/internal/app"
+	"github.com/andrewskigar/nook/internal/app"
 )
 
 // Clipboard is the narrow port used by CLI commands that copy secrets to the OS clipboard.

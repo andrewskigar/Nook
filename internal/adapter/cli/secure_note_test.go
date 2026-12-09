@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"nook/internal/adapter/cli"
+	"github.com/andrewskigar/nook/internal/adapter/cli"
 )
 
 func TestSecureNoteCLI_FromFileSecretStdinInteractiveGetMaskingAndUpdate(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 func TestSSHKey_ValidationInPlaceReplacementAndZeroing(t *testing.T) {

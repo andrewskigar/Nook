@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"os"
 
-	"nook/internal/domain/entry"
-	"nook/internal/domain/id"
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/id"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 var ErrSessionClosed = errors.New("vault session is closed")

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 func TestLogin_ValidationAndZeroingWipesPasswordAndHistory(t *testing.T) {
@@ -109,11 +109,11 @@ func TestLogin_RotatePasswordCapsHistoryAtFiveSkipsIdenticalAndZeroesEvicted(t *
 
 func TestParseKind_AcceptsCanonicalKindsAndRejectsUnknown(t *testing.T) {
 	cases := map[string]secret.Kind{
-		"login":         secret.KindLogin,
-		"  LOGIN  ":     secret.KindLogin,
-		"secure-note":   secret.KindSecureNote,
-		"api-token":     secret.KindAPIToken,
-		"ssh-key":       secret.KindSSHKey,
+		"login":       secret.KindLogin,
+		"  LOGIN  ":   secret.KindLogin,
+		"secure-note": secret.KindSecureNote,
+		"api-token":   secret.KindAPIToken,
+		"ssh-key":     secret.KindSSHKey,
 	}
 	for raw, want := range cases {
 		got, err := secret.ParseKind(raw)
@@ -131,4 +131,3 @@ func TestParseKind_AcceptsCanonicalKindsAndRejectsUnknown(t *testing.T) {
 		}
 	}
 }
-

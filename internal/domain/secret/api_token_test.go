@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 func TestAPIToken_ValidationCasePreservingScopesExpiryAndRotationHistory(t *testing.T) {

@@ -13,13 +13,13 @@ import (
 	"strings"
 	"testing"
 
-	"nook/internal/adapter/cli"
-	"nook/internal/adapter/crypto"
-	"nook/internal/adapter/sqlite"
-	"nook/internal/app"
-	"nook/internal/domain/entry"
-	"nook/internal/domain/secret"
-	"nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/adapter/cli"
+	"github.com/andrewskigar/nook/internal/adapter/crypto"
+	"github.com/andrewskigar/nook/internal/adapter/sqlite"
+	"github.com/andrewskigar/nook/internal/app"
+	"github.com/andrewskigar/nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 type cliFakePasskeyProvider struct {

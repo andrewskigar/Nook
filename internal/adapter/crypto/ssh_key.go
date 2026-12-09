@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 // GenerateEd25519 creates a fresh Ed25519 OpenSSH private key PEM (unencrypted when passphrase is nil/empty,

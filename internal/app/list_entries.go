@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/entry"
 )
 
 // ListEntries is the Usecase Action that lists and filters Entry Metadata without decrypting any Secret ciphertexts.

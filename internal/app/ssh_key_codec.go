@@ -1,6 +1,6 @@
 package app
 
-import "nook/internal/domain/secret"
+import "github.com/andrewskigar/nook/internal/domain/secret"
 
 // SSHKeyCodec is the narrow consumer-defined port isolating OpenSSH private key generation, PEM validation,
 // passphrase verification, and public-key/fingerprint derivation from the pure-Go Domain core (ADR-0003).

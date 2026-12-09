@@ -1,4 +1,4 @@
-module nook
+module github.com/andrewskigar/nook
 
 go 1.27.4
 

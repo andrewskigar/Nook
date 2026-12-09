@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"nook/internal/adapter/cli"
-	"nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/adapter/cli"
+	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 func TestPasskeyCommands_InitWithPasskeyAddPasskeyFlagAndEnvUnlockAcrossCommands(t *testing.T) {

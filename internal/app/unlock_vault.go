@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"strings"
 
-	"nook/internal/domain/entry"
-	"nook/internal/domain/id"
-	"nook/internal/domain/secret"
-	"nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/id"
+	"github.com/andrewskigar/nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 // ErrInvalidUnlockCredential reports that no enrolled Key Slot accepted the supplied unlock credential.

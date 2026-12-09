@@ -16,8 +16,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"nook/internal/adapter/cli"
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/adapter/cli"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 func TestSSHKeyCLI_GenerateImportPassphraseCouplingSafePublicClipboardAndUpdate(t *testing.T) {

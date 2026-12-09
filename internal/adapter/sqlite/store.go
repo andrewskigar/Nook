@@ -13,8 +13,8 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"nook/internal/domain/id"
-	"nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/id"
+	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 // SchemaVersion is the SQLite PRAGMA user_version for v1 Nook Vault files.

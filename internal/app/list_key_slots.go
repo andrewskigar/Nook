@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 // ListKeySlots is the Usecase Action that lists enrolled Key Slot summaries on an unlocked Vault without exposing salts or wrapped keys.

@@ -3,7 +3,7 @@ package app
 import (
 	"context"
 
-	"nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 // EntropySource is the narrow consumer-defined port providing cryptographic randomness.

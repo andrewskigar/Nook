@@ -19,7 +19,8 @@ coverage.*
 *.nook-shm
 *.nook-journal
 
-# Local environment overrides and editor metadata
+# Local environment overrides, planning scratchpads, and editor metadata
+.scratch/
 .env
 .DS_Store
 Thumbs.db
