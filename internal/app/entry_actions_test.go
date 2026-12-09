@@ -55,7 +55,7 @@ func newEntryTestHarness(t *testing.T, now time.Time) entryTestHarness {
 		vaultPath: vaultPath,
 		init:      initAct,
 		unlock:    app.NewUnlockVault(store, env, openSession),
-		add:       app.NewAddEntry(rand.Reader, clock),
+		add:       app.NewAddEntry(rand.Reader, clock, app.WithAddEntrySSHCodec(env)),
 		get:       app.NewGetEntry(),
 	}
 }
@@ -89,8 +89,10 @@ func TestUnlockAddAndGetEntry_RoundTripInlineGenerationAndWrongPasswordRejection
 		Username:   "andrew",
 		PrimaryURL: "https://gitlab.com",
 		Tags:       []string{"Dev", "Code"},
-		Password:   secret.TakeBytes(rawPw),
-		Notes:      "personal token backup",
+		Login: &app.AddLoginInput{
+			Password: secret.TakeBytes(rawPw),
+			Notes:    "personal token backup",
+		},
 	})
 	if err != nil {
 		t.Fatalf("AddEntry explicit failed: %v", err)
@@ -101,12 +103,15 @@ func TestUnlockAddAndGetEntry_RoundTripInlineGenerationAndWrongPasswordRejection
 		}
 	}
 
-	// 2. Add Entry with inline PasswordPolicy generation.
+	// 2. Add Entry with inline PasswordPolicy generation and explicit KindLogin.
 	genPolicy := secret.DefaultPassphrasePolicy()
 	added2, err := h.add.Execute(ctx, sess, app.AddEntryInput{
-		Title:          "AWS Production",
-		Username:       "admin@corp.example",
-		GeneratePolicy: &genPolicy,
+		Kind:     secret.KindLogin,
+		Title:    "AWS Production",
+		Username: "admin@corp.example",
+		Login: &app.AddLoginInput{
+			GeneratePolicy: &genPolicy,
+		},
 	})
 	if err != nil {
 		t.Fatalf("AddEntry generated failed: %v", err)
@@ -154,7 +159,7 @@ func TestGetEntry_DuplicateTitleDisambiguatesWithoutDecryptingSecretsAndDetectsT
 	e1, err := h.add.Execute(ctx, sess, app.AddEntryInput{
 		Title:    "GitHub",
 		Username: "personal@example.com",
-		Password: secret.NewString("pw-personal"),
+		Login:    &app.AddLoginInput{Password: secret.NewString("pw-personal")},
 	})
 	if err != nil {
 		t.Fatalf("add GitHub 1: %v", err)
@@ -162,7 +167,7 @@ func TestGetEntry_DuplicateTitleDisambiguatesWithoutDecryptingSecretsAndDetectsT
 	e2, err := h.add.Execute(ctx, sess, app.AddEntryInput{
 		Title:    "GitHub",
 		Username: "work@corp.com",
-		Password: secret.NewString("pw-work"),
+		Login:    &app.AddLoginInput{Password: secret.NewString("pw-work")},
 	})
 	if err != nil {
 		t.Fatalf("add GitHub 2: %v", err)
@@ -210,5 +215,48 @@ func TestGetEntry_DuplicateTitleDisambiguatesWithoutDecryptingSecretsAndDetectsT
 	}
 	if _, err := h.get.Execute(ctx, sess, app.GetEntryInput{Selector: e2.Metadata.ID.String()}); !errors.Is(err, crypto.ErrAuthenticationFailed) {
 		t.Fatalf("expected ErrAuthenticationFailed when secret_ciphertext is swapped across Entry IDs, got %v", err)
+	}
+}
+
+func TestAddEntry_RejectsUnknownKindAndMismatchedKindInputsWhileZeroingSecrets(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	h := newEntryTestHarness(t, now)
+
+	sess, err := h.unlock.Execute(ctx, app.UnlockVaultInput{
+		Path:           h.vaultPath,
+		MasterPassword: secret.NewString("master-secret-123"),
+	})
+	if err != nil {
+		t.Fatalf("UnlockVault: %v", err)
+	}
+	defer func() { _ = sess.Close() }()
+
+	raw1 := []byte("secret-1")
+	if _, err := h.add.Execute(ctx, sess, app.AddEntryInput{
+		Kind:  secret.Kind("totp"),
+		Title: "Bad Kind",
+		Login: &app.AddLoginInput{Password: secret.TakeBytes(raw1)},
+	}); !errors.Is(err, secret.ErrUnsupportedKind) {
+		t.Fatalf("expected ErrUnsupportedKind, got %v", err)
+	}
+	for i, b := range raw1 {
+		if b != 0 {
+			t.Fatalf("expected raw1 byte %d wiped on error, got %d", i, b)
+		}
+	}
+
+	raw2 := []byte("secret-2")
+	if _, err := h.add.Execute(ctx, sess, app.AddEntryInput{
+		Kind:  secret.KindSecureNote,
+		Title: "Mismatched Note",
+		Login: &app.AddLoginInput{Password: secret.TakeBytes(raw2)},
+	}); !errors.Is(err, entry.ErrKindMismatch) {
+		t.Fatalf("expected ErrKindMismatch when Login input is passed for secure-note, got %v", err)
+	}
+	for i, b := range raw2 {
+		if b != 0 {
+			t.Fatalf("expected raw2 byte %d wiped on mismatch error, got %d", i, b)
+		}
 	}
 }

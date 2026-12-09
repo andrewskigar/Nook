@@ -116,7 +116,7 @@ func TestPasskeyActions_InitWithPasskeyMultiPasskeySelectionRevocationLockoutAnd
 	if _, err := addEntryAct.Execute(ctx, pwSess, app.AddEntryInput{
 		Title:    "GitHub",
 		Username: "andrew",
-		Password: secret.NewString("shared-vault-secret-99"),
+		Login:    &app.AddLoginInput{Password: secret.NewString("shared-vault-secret-99")},
 	}); err != nil {
 		t.Fatalf("AddEntry: %v", err)
 	}

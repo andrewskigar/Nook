@@ -31,9 +31,9 @@ func TestEntryCipher_SplitSubkeysRoundTripAndNoPlaintextLeak(t *testing.T) {
 
 	eid, _ := id.NewV7(now, rand.Reader)
 	login, _ := secret.NewLogin(secret.NewString("super-secret-pw-99"), "recovery-code-xyz")
-	login.History = []secret.PasswordHistoryEntry{
+	login.History = []secret.RotationHistoryEntry{
 		{
-			Password:  secret.NewString("older-pw-88"),
+			Value:     secret.NewString("older-pw-88"),
 			RotatedAt: now.Add(-24 * time.Hour),
 		},
 	}
@@ -87,7 +87,7 @@ func TestEntryCipher_SplitSubkeysRoundTripAndNoPlaintextLeak(t *testing.T) {
 	if gotLogin.Password.UnsafeString() != "super-secret-pw-99" || gotLogin.Notes != "recovery-code-xyz" {
 		t.Fatalf("unexpected decrypted login: password=%q notes=%q", gotLogin.Password.UnsafeString(), gotLogin.Notes)
 	}
-	if len(gotLogin.History) != 1 || gotLogin.History[0].Password.UnsafeString() != "older-pw-88" {
+	if len(gotLogin.History) != 1 || gotLogin.History[0].Value.UnsafeString() != "older-pw-88" {
 		t.Fatalf("unexpected decrypted history: %+v", gotLogin.History)
 	}
 }
@@ -140,5 +140,53 @@ func TestEntryCipher_RejectsCrossEntrySwapCrossBlobKindSwapTamperAndPostZeroUse(
 	cipher.Zero()
 	if _, err := cipher.OpenSecret(id1, secretBlob); !errors.Is(err, crypto.ErrCipherClosed) {
 		t.Fatalf("expected ErrCipherClosed after Zero(), got %v", err)
+	}
+}
+
+func TestEntryCipher_SSHKeyRehydratesDirectlyWithoutReParsingEncryptedPEMOnRead(t *testing.T) {
+	now := time.Date(2026, 12, 8, 18, 0, 0, 0, time.UTC)
+	env := crypto.NewEnvelope(rand.Reader)
+	header, _ := vault.NewHeader(now, rand.Reader)
+	vaultKey, _ := vault.NewVaultKey(rand.Reader)
+	defer vaultKey.Zero()
+
+	cipher, err := env.NewEntryCipher(header, vaultKey)
+	if err != nil {
+		t.Fatalf("NewEntryCipher: %v", err)
+	}
+	defer cipher.Zero()
+
+	eid, _ := id.NewV7(now, rand.Reader)
+	// Synthetic non-PEM PrivateKey proves OpenSecret rehydrates directly from authenticated fields
+	// rather than running bcrypt_pbkdf PEM decryption on every read (ADR-0003).
+	sshSec, err := secret.NewSSHKey(
+		secret.NewString("SYNTHETIC-ENCRYPTED-OPENSSH-BLOCK"),
+		secret.NewString("stored-passphrase"),
+		"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDirectRehydrate",
+		"SHA256:directRehydrateFP123",
+		"fast read note",
+	)
+	if err != nil {
+		t.Fatalf("NewSSHKey: %v", err)
+	}
+	defer sshSec.Zero()
+
+	blob, err := cipher.SealSecret(eid, sshSec)
+	if err != nil {
+		t.Fatalf("SealSecret SSHKey: %v", err)
+	}
+	opened, err := cipher.OpenSecret(eid, blob)
+	if err != nil {
+		t.Fatalf("OpenSecret SSHKey: %v", err)
+	}
+	defer opened.Zero()
+
+	got := opened.(*secret.SSHKey)
+	if got.PrivateKey.UnsafeString() != "SYNTHETIC-ENCRYPTED-OPENSSH-BLOCK" ||
+		got.Passphrase.UnsafeString() != "stored-passphrase" ||
+		got.PublicKey != "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDirectRehydrate" ||
+		got.Fingerprint != "SHA256:directRehydrateFP123" ||
+		got.Notes != "fast read note" {
+		t.Fatalf("unexpected rehydrated SSHKey: %+v", got)
 	}
 }

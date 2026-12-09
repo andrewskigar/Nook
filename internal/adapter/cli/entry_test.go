@@ -60,6 +60,7 @@ type cliVaultHarness struct {
 	store     *sqlite.Store
 	env       *crypto.Envelope
 	passkeys  *cliFakePasskeyProvider
+	clock     app.Clock
 	extraEnv  map[string]string
 }
 
@@ -98,26 +99,31 @@ func (h cliVaultHarness) deps(in string, out, errOut *bytes.Buffer, prompter cli
 	if clip == nil {
 		clip = &fakeClipboard{}
 	}
+	clk := h.clock
+	if clk == nil {
+		clk = app.SystemClock{}
+	}
 	return cli.Dependencies{
 		Actions: app.Actions{
 			GeneratePassword:     app.NewGeneratePassword(rand.Reader),
-			InitVault:            app.NewInitVault(h.store, h.env, rand.Reader, app.SystemClock{}, app.WithInitPasskey(h.env, h.passkeys)),
+			InitVault:            app.NewInitVault(h.store, h.env, rand.Reader, clk, app.WithInitPasskey(h.env, h.passkeys)),
 			UnlockVault:          app.NewUnlockVault(h.store, h.env, openSession, app.WithUnlockPasskey(h.env, h.passkeys)),
-			AddEntry:             app.NewAddEntry(rand.Reader, app.SystemClock{}),
+			AddEntry:             app.NewAddEntry(rand.Reader, clk, app.WithAddEntrySSHCodec(h.env)),
 			GetEntry:             app.NewGetEntry(),
 			ListEntries:          app.NewListEntries(),
-			UpdateEntry:          app.NewUpdateEntry(rand.Reader, app.SystemClock{}),
-			ArchiveEntry:         app.NewArchiveEntry(app.SystemClock{}),
-			DeleteEntry:          app.NewDeleteEntry(app.SystemClock{}),
-			RestoreEntry:         app.NewRestoreEntry(app.SystemClock{}),
+			UpdateEntry:          app.NewUpdateEntry(rand.Reader, clk, app.WithUpdateEntrySSHCodec(h.env)),
+			ArchiveEntry:         app.NewArchiveEntry(clk),
+			DeleteEntry:          app.NewDeleteEntry(clk),
+			RestoreEntry:         app.NewRestoreEntry(clk),
 			PurgeEntries:         app.NewPurgeEntries(),
 			ListKeySlots:         app.NewListKeySlots(),
-			AddPasskeySlot:       app.NewAddPasskeySlot(h.store, h.store, h.env, h.env, h.env, h.passkeys, rand.Reader, app.SystemClock{}),
-			ChangeMasterPassword: app.NewChangeMasterPassword(h.store, h.store, h.env, h.env, app.SystemClock{}, app.WithChangePasswordPasskey(h.env, h.passkeys)),
+			AddPasskeySlot:       app.NewAddPasskeySlot(h.store, h.store, h.env, h.env, h.env, h.passkeys, rand.Reader, clk),
+			ChangeMasterPassword: app.NewChangeMasterPassword(h.store, h.store, h.env, h.env, clk, app.WithChangePasswordPasskey(h.env, h.passkeys)),
 			RemoveKeySlot:        app.NewRemoveKeySlot(),
 		},
 		Clipboard: clip,
 		Prompter:  prompter,
+		Clock:     clk,
 		Getenv: func(k string) string {
 			if h.extraEnv != nil {
 				if v, ok := h.extraEnv[k]; ok {
@@ -184,7 +190,8 @@ func TestAddAndGetCommands_MaskedDefaultRevealClipboardFieldAndJSON(t *testing.T
 		t.Fatalf("expected revealed password in output, got:\n%s", out.String())
 	}
 
-	// 4. nook get --clip copies password to clipboard without printing secret to stdout.
+	// 4. nook get --clip copies password to clipboard without printing secret to stdout,
+	// and --clip --field copies any requested Metadata/Secret field to clipboard.
 	out.Reset()
 	clip := &fakeClipboard{}
 	err = cli.Execute(ctx, []string{"get", "GitHub", "--clip"}, h.deps("", &out, &errOut, &queuedPrompter{
@@ -198,6 +205,19 @@ func TestAddAndGetCommands_MaskedDefaultRevealClipboardFieldAndJSON(t *testing.T
 	}
 	if clip.copied != "super-secret-gh-token" {
 		t.Fatalf("expected clipboard to receive password, got %q", clip.copied)
+	}
+
+	out.Reset()
+	clipField := &fakeClipboard{}
+	err = cli.Execute(ctx, []string{"get", "GitHub", "--clip", "--field", "username", "--password-stdin"}, h.deps("master-pass\n", &out, &errOut, nil, clipField))
+	if err != nil {
+		t.Fatalf("nook get --clip --field username failed: %v", err)
+	}
+	if out.Len() != 0 || clipField.copied != "andrew@example.com" {
+		t.Fatalf("expected empty stdout and clipboard='andrew@example.com', got stdout=%q clip=%q", out.String(), clipField.copied)
+	}
+	if err := cli.Execute(ctx, []string{"get", "GitHub", "--clip", "--field", "nonexistent", "--password-stdin"}, h.deps("master-pass\n", &out, &errOut, nil, clipField)); err == nil {
+		t.Fatal("expected error for unknown field with --clip --field")
 	}
 
 	// 5. nook get --field password --password-stdin outputs raw password for piping.
@@ -293,5 +313,16 @@ func TestAddAndGetCommands_InlineGenerateDuplicateDisambiguationAndForbiddenPass
 	}
 	if err := cli.Execute(ctx, []string{"get", "GitHub", "--password", "leaked"}, h.deps("", &out, &errOut, nil, nil)); err == nil {
 		t.Fatal("expected nook get to reject --password flag")
+	}
+
+	// Explicit --kind login works identically, while unknown --kind fails fast before prompting for Master Password!
+	out.Reset()
+	if err := cli.Execute(ctx, []string{
+		"add", "GitLab", "--kind", "login", "--generate", "--password-stdin",
+	}, h.deps("master-pass\n", &out, &errOut, nil, nil)); err != nil {
+		t.Fatalf("add --kind login failed: %v", err)
+	}
+	if err := cli.Execute(ctx, []string{"add", "Bad", "--kind", "totp"}, h.deps("", &out, &errOut, nil, nil)); !errors.Is(err, secret.ErrUnsupportedKind) {
+		t.Fatalf("expected ErrUnsupportedKind before prompting for Master Password, got %v", err)
 	}
 }

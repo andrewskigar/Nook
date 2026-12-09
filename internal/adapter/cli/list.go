@@ -14,9 +14,11 @@ import (
 
 	"nook/internal/app"
 	"nook/internal/domain/entry"
+	"nook/internal/domain/secret"
 )
 
 type listFlags struct {
+	kind                string
 	tag                 string
 	search              string
 	archived            bool
@@ -57,6 +59,13 @@ func newListCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				Search:      flags.search,
 				AllStatuses: flags.all,
 			}
+			if strings.TrimSpace(flags.kind) != "" {
+				parsedKind, err := secret.ParseKind(flags.kind)
+				if err != nil {
+					return err
+				}
+				filter.Kind = parsedKind
+			}
 			if flags.archived {
 				filter.Status = entry.StatusArchived
 			} else if flags.trashed {
@@ -94,6 +103,7 @@ func newListCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	}
 
 	f := cmd.Flags()
+	f.StringVar(&flags.kind, "kind", "", "Filter Entries matching a Secret Kind (login, secure-note, api-token, ssh-key)")
 	f.StringVarP(&flags.tag, "tag", "t", "", "Filter Entries matching a tag")
 	f.StringVarP(&flags.search, "search", "s", "", "Case-insensitive search across Title, username, primary URL, and tags")
 	f.BoolVar(&flags.archived, "archived", false, "List only Archived Entries")

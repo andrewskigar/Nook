@@ -93,8 +93,8 @@ func TestUpdateAndGetHistoryCommands_PartialUpdatesPasswordRotationAndMaskedHist
 		t.Fatalf("get --history masked failed: %v", err)
 	}
 	maskedOut := out.String()
-	if !strings.Contains(maskedOut, "Password History:") {
-		t.Fatalf("expected Password History section, got:\n%s", maskedOut)
+	if !strings.Contains(maskedOut, "Rotation History:") {
+		t.Fatalf("expected Rotation History section, got:\n%s", maskedOut)
 	}
 	if strings.Contains(maskedOut, "pw-initial") || strings.Contains(maskedOut, "pw-second") {
 		t.Fatalf("expected historical passwords masked by default, got:\n%s", maskedOut)

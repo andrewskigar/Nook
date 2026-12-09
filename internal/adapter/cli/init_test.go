@@ -35,6 +35,10 @@ func (p *queuedPrompter) PromptSecret(prompt string) (*secret.Bytes, error) {
 	return secret.NewString(ans), nil
 }
 
+func (p *queuedPrompter) PromptMultiLineSecret(prompt string) (*secret.Bytes, error) {
+	return p.PromptSecret(prompt)
+}
+
 func newInitTestDeps(in string, out, errOut *bytes.Buffer, prompter cli.SecretPrompter, envMap map[string]string) (cli.Dependencies, *sqlite.Store, *crypto.Envelope) {
 	store := sqlite.NewStore()
 	env := crypto.NewEnvelope(rand.Reader, crypto.WithArgon2Params(vault.Argon2Params{

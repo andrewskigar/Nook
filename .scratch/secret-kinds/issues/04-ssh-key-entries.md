@@ -1,0 +1,15 @@
+# 04: SSH Key Entries with Port-Isolated OpenSSH Generation and Import
+
+**What to build:** Enable users to add, retrieve, list, and update **SSH Key** (`ssh-key`) Entries either by generating an Ed25519 OpenSSH keypair inline or by importing an existing Ed25519, RSA, or ECDSA OpenSSH/PEM private key—isolating OpenSSH cryptography behind an Application port per ADR-0003, enforcing strict PEM passphrase coupling, deriving the `authorized_keys` public key and `SHA256:...` fingerprint automatically, and defaulting `--clip` to copy the public key safely.
+
+**Blocked by:** 01: Polymorphic Entry Dispatch, Kind Filtering, and Rotation History Prefactor; 02: Secure Note Entries
+
+**Status:** resolved
+
+- [x] Respecting ADR-0003, the Domain layer retains zero external imports while an `SSHKeyCodec` port in the Application layer (implemented in the Crypto adapter via `golang.org/x/crypto/ssh`) handles Ed25519 keypair generation, OpenSSH/PEM private key parsing (Ed25519, RSA, ECDSA), passphrase verification/marshaling, `authorized_keys` public key formatting, and `SHA256:...` fingerprint derivation.
+- [x] `nook add <title> --kind ssh-key --generate` generates a fresh Ed25519 OpenSSH keypair—unencrypted by default, or PEM-encrypted when a key passphrase is supplied via `--prompt-passphrase` or `--passphrase-stdin`—with optional `--comment` (defaulting to empty), storing `PrivateKey`, optional `Passphrase`, derived `PublicKey`, derived `Fingerprint`, and optional `Notes`.
+- [x] Importing an existing private key via `--from-file <path>` or multi-line stdin/terminal EOF enforces strict PEM coupling: unencrypted PEMs reject a non-empty passphrase, encrypted PEMs require the matching passphrase (prompted or via `--passphrase-stdin`), corrupt/unsupported PEMs fail validation cleanly, and valid keys derive and persist `PublicKey` and `Fingerprint`.
+- [x] Decrypting a persisted **SSH Key** Entry from the Vault rehydrates stored `PrivateKey`, optional `Passphrase`, `PublicKey`, `Fingerprint`, and `Notes` directly from the authenticated Secret ciphertext without re-running `bcrypt_pbkdf` PEM decryption on read.
+- [x] `nook get <selector>` on an **SSH Key** displays `PublicKey`, `Fingerprint`, and `Notes` unmasked while masking `PrivateKey` and `Passphrase` (`••••••••`) unless `--reveal` is passed, rejects `--history`, supports `--field` (`public-key`, `fingerprint`, `private-key`, `passphrase`, `notes`), copies **`public-key`** by default on `--clip`, and allows `--clip --field private-key` or `--clip --field passphrase` explicitly.
+- [x] `nook update <selector>` on an Active **SSH Key** allows updating Entry Metadata and `Notes` without touching key material, or replacing the keypair via `--generate`, `--from-file`, or stdin (re-validating passphrase coupling, re-deriving `PublicKey` and `Fingerprint`, and overwriting key material in place without Rotation History), while rejecting passphrase-only mutations that do not supply or generate a matching private key.
+- [x] Dependency verification confirms zero external imports in the Domain layer, and unit, Action integration, and CLI tests pass with `CGO_ENABLED=0`.

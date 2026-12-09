@@ -1,52 +1,18 @@
 package secret
 
 import (
-	"crypto/subtle"
 	"errors"
 	"time"
 )
 
-// Kind identifies the concrete variant of an Entry's Secret.
-type Kind string
+// ErrEmptyLoginPassword reports an empty password supplied to a Login Secret.
+var ErrEmptyLoginPassword = errors.New("login password cannot be empty")
 
-const (
-	KindLogin Kind = "login"
-
-	// MaxPasswordHistory bounds how many previously active Login passwords are retained on rotation.
-	MaxPasswordHistory = 5
-)
-
-var (
-	ErrEmptyLoginPassword = errors.New("login password cannot be empty")
-	ErrUnsupportedKind    = errors.New("unsupported secret kind")
-)
-
-// Value is the polymorphic domain contract implemented by typed Entry Secrets.
-type Value interface {
-	Kind() Kind
-	Validate() error
-	Zero()
-}
-
-// PasswordHistoryEntry records a previously active Login password and when it was rotated out.
-type PasswordHistoryEntry struct {
-	Password  *Bytes
-	RotatedAt time.Time
-}
-
-// Zero clears the historical password buffer.
-func (h *PasswordHistoryEntry) Zero() {
-	if h == nil {
-		return
-	}
-	h.Password.Zero()
-}
-
-// Login is the Secret variant representing authentication credentials for an external service.
+// Login is the Secret variant representing password-based authentication credentials for an external service.
 type Login struct {
 	Password *Bytes
 	Notes    string
-	History  []PasswordHistoryEntry
+	History  []RotationHistoryEntry
 }
 
 // NewLogin validates and constructs a new Login Secret transferring ownership of password.
@@ -74,45 +40,18 @@ func (l *Login) Validate() error {
 	return nil
 }
 
-// RotatePassword replaces the Login password when distinct, prepending the prior password into Password History (capped at 5) and zeroing evicted secrets.
+// RotatePassword replaces the Login password when distinct, prepending the prior password into Rotation History (capped at 5) and zeroing evicted secrets.
 func (l *Login) RotatePassword(newPassword *Bytes, rotatedAt time.Time) error {
 	if l == nil {
 		newPassword.Zero()
 		return errors.New("login secret is nil")
 	}
-	if newPassword == nil || newPassword.Len() == 0 {
-		newPassword.Zero()
-		return ErrEmptyLoginPassword
+	nextPw, nextHist, _, err := RotateCredential(l.Password, l.History, newPassword, rotatedAt, ErrEmptyLoginPassword)
+	if err != nil {
+		return err
 	}
-
-	curBuf := l.Password.CloneBytes()
-	newBuf := newPassword.CloneBytes()
-	same := subtle.ConstantTimeCompare(curBuf, newBuf) == 1
-	clear(curBuf)
-	clear(newBuf)
-
-	if same {
-		newPassword.Zero()
-		return nil
-	}
-
-	nextHistory := make([]PasswordHistoryEntry, 0, min(len(l.History)+1, MaxPasswordHistory))
-	nextHistory = append(nextHistory, PasswordHistoryEntry{
-		Password:  l.Password,
-		RotatedAt: rotatedAt.UTC(),
-	})
-
-	for i := range l.History {
-		if len(nextHistory) < MaxPasswordHistory {
-			nextHistory = append(nextHistory, l.History[i])
-		} else {
-			l.History[i].Zero()
-			l.History[i] = PasswordHistoryEntry{}
-		}
-	}
-
-	l.History = nextHistory
-	l.Password = newPassword
+	l.Password = nextPw
+	l.History = nextHist
 	return nil
 }
 
@@ -122,7 +61,5 @@ func (l *Login) Zero() {
 		return
 	}
 	l.Password.Zero()
-	for i := range l.History {
-		l.History[i].Zero()
-	}
+	ZeroRotationHistory(l.History)
 }

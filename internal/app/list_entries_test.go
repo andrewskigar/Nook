@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -41,7 +42,7 @@ func TestListEntries_EmptyVaultFilteringAndSecretDecryptionIsolation(t *testing.
 		Username:   "personal@example.com",
 		PrimaryURL: "https://github.com",
 		Tags:       []string{"Personal", "Dev"},
-		Password:   secret.NewString("pw-1"),
+		Login:      &app.AddLoginInput{Password: secret.NewString("pw-1")},
 	})
 	if err != nil {
 		t.Fatalf("add e1: %v", err)
@@ -51,7 +52,7 @@ func TestListEntries_EmptyVaultFilteringAndSecretDecryptionIsolation(t *testing.
 		Username:   "work@corp.internal",
 		PrimaryURL: "https://ghe.corp.internal",
 		Tags:       []string{"Work", "Dev"},
-		Password:   secret.NewString("pw-2"),
+		Login:      &app.AddLoginInput{Password: secret.NewString("pw-2")},
 	})
 	if err != nil {
 		t.Fatalf("add e2: %v", err)
@@ -61,7 +62,7 @@ func TestListEntries_EmptyVaultFilteringAndSecretDecryptionIsolation(t *testing.
 		Username:   "ops@corp.internal",
 		PrimaryURL: "https://dash.cloudflare.com",
 		Tags:       []string{"Work", "Infra"},
-		Password:   secret.NewString("pw-3"),
+		Login:      &app.AddLoginInput{Password: secret.NewString("pw-3")},
 	})
 	if err != nil {
 		t.Fatalf("add e3: %v", err)
@@ -112,5 +113,24 @@ func TestListEntries_EmptyVaultFilteringAndSecretDecryptionIsolation(t *testing.
 	}
 	if len(searchOut.Entries) != 1 || searchOut.Entries[0].Title != "Cloudflare" {
 		t.Fatalf("expected Cloudflare entry, got %+v", searchOut.Entries)
+	}
+
+	// 5. Filter by Kind (login matches 3, ssh-key matches 0) and reject unsupported Filter.Kind.
+	loginKindOut, err := listAct.Execute(ctx, sess, app.ListEntriesInput{
+		Filter: entry.Filter{Kind: secret.KindLogin},
+	})
+	if err != nil || len(loginKindOut.Entries) != 3 {
+		t.Fatalf("expected 3 login entries, got len=%d err=%v", len(loginKindOut.Entries), err)
+	}
+	sshKindOut, err := listAct.Execute(ctx, sess, app.ListEntriesInput{
+		Filter: entry.Filter{Kind: secret.KindSSHKey},
+	})
+	if err != nil || len(sshKindOut.Entries) != 0 {
+		t.Fatalf("expected 0 ssh-key entries, got len=%d err=%v", len(sshKindOut.Entries), err)
+	}
+	if _, err := listAct.Execute(ctx, sess, app.ListEntriesInput{
+		Filter: entry.Filter{Kind: secret.Kind("totp")},
+	}); !errors.Is(err, secret.ErrUnsupportedKind) {
+		t.Fatalf("expected ErrUnsupportedKind on invalid Filter.Kind, got %v", err)
 	}
 }

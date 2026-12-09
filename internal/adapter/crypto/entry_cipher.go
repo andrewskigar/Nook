@@ -67,6 +67,31 @@ type loginPayloadJSON struct {
 	History  []passwordHistoryJSON `json:"history,omitempty"`
 }
 
+type secureNotePayloadJSON struct {
+	Content string `json:"content"`
+}
+
+type tokenHistoryJSON struct {
+	Token     string    `json:"token"`
+	RotatedAt time.Time `json:"rotated_at"`
+}
+
+type apiTokenPayloadJSON struct {
+	Token     string             `json:"token"`
+	Scopes    []string           `json:"scopes,omitempty"`
+	ExpiresAt *time.Time         `json:"expires_at,omitempty"`
+	Notes     string             `json:"notes,omitempty"`
+	History   []tokenHistoryJSON `json:"history,omitempty"`
+}
+
+type sshKeyPayloadJSON struct {
+	PrivateKey  string `json:"private_key"`
+	Passphrase  string `json:"passphrase,omitempty"`
+	PublicKey   string `json:"public_key"`
+	Fingerprint string `json:"fingerprint"`
+	Notes       string `json:"notes,omitempty"`
+}
+
 // NewEntryCipher derives distinct 256-bit HKDF-SHA256 Metadata and Secret subkeys from vaultKey.
 func (e *Envelope) NewEntryCipher(header vault.Header, vaultKey *secret.Bytes) (*EntryCipher, error) {
 	if e.entropy == nil {
@@ -229,7 +254,7 @@ func (c *EntryCipher) SealSecret(entryID id.UUID, sec secret.Value) ([]byte, err
 		hist := make([]passwordHistoryJSON, 0, len(v.History))
 		for _, h := range v.History {
 			hist = append(hist, passwordHistoryJSON{
-				Password:  h.Password.UnsafeString(),
+				Password:  h.Value.UnsafeString(),
 				RotatedAt: h.RotatedAt.UTC(),
 			})
 		}
@@ -237,6 +262,42 @@ func (c *EntryCipher) SealSecret(entryID id.UUID, sec secret.Value) ([]byte, err
 			Password: v.Password.UnsafeString(),
 			Notes:    v.Notes,
 			History:  hist,
+		})
+	case *secret.SecureNote:
+		dataBytes, err = json.Marshal(secureNotePayloadJSON{
+			Content: v.Content.UnsafeString(),
+		})
+	case *secret.APIToken:
+		hist := make([]tokenHistoryJSON, 0, len(v.History))
+		for _, h := range v.History {
+			hist = append(hist, tokenHistoryJSON{
+				Token:     h.Value.UnsafeString(),
+				RotatedAt: h.RotatedAt.UTC(),
+			})
+		}
+		var expUTC *time.Time
+		if v.ExpiresAt != nil {
+			u := v.ExpiresAt.UTC()
+			expUTC = &u
+		}
+		dataBytes, err = json.Marshal(apiTokenPayloadJSON{
+			Token:     v.Token.UnsafeString(),
+			Scopes:    secret.NormalizeScopes(v.Scopes),
+			ExpiresAt: expUTC,
+			Notes:     v.Notes,
+			History:   hist,
+		})
+	case *secret.SSHKey:
+		var passStr string
+		if v.Passphrase != nil {
+			passStr = v.Passphrase.UnsafeString()
+		}
+		dataBytes, err = json.Marshal(sshKeyPayloadJSON{
+			PrivateKey:  v.PrivateKey.UnsafeString(),
+			Passphrase:  passStr,
+			PublicKey:   v.PublicKey,
+			Fingerprint: v.Fingerprint,
+			Notes:       v.Notes,
 		})
 	default:
 		return nil, fmt.Errorf("%w: %q", secret.ErrUnsupportedKind, sec.Kind())
@@ -294,16 +355,58 @@ func (c *EntryCipher) OpenSecret(entryID id.UUID, blob []byte) (secret.Value, er
 			return nil, err
 		}
 		if len(payload.History) > 0 {
-			hist := make([]secret.PasswordHistoryEntry, 0, len(payload.History))
+			hist := make([]secret.RotationHistoryEntry, 0, len(payload.History))
 			for _, h := range payload.History {
-				hist = append(hist, secret.PasswordHistoryEntry{
-					Password:  secret.NewString(h.Password),
+				hist = append(hist, secret.RotationHistoryEntry{
+					Value:     secret.NewString(h.Password),
 					RotatedAt: h.RotatedAt.UTC(),
 				})
 			}
 			login.History = hist
 		}
 		return login, nil
+	case secret.KindSecureNote:
+		var payload secureNotePayloadJSON
+		if err := json.Unmarshal(env.Data, &payload); err != nil {
+			return nil, fmt.Errorf("decode secure note secret: %w", err)
+		}
+		return secret.NewSecureNote(secret.NewString(payload.Content))
+	case secret.KindAPIToken:
+		var payload apiTokenPayloadJSON
+		if err := json.Unmarshal(env.Data, &payload); err != nil {
+			return nil, fmt.Errorf("decode api token secret: %w", err)
+		}
+		tok, err := secret.NewAPIToken(secret.NewString(payload.Token), payload.Scopes, payload.ExpiresAt, payload.Notes)
+		if err != nil {
+			return nil, err
+		}
+		if len(payload.History) > 0 {
+			hist := make([]secret.RotationHistoryEntry, 0, len(payload.History))
+			for _, h := range payload.History {
+				hist = append(hist, secret.RotationHistoryEntry{
+					Value:     secret.NewString(h.Token),
+					RotatedAt: h.RotatedAt.UTC(),
+				})
+			}
+			tok.History = hist
+		}
+		return tok, nil
+	case secret.KindSSHKey:
+		var payload sshKeyPayloadJSON
+		if err := json.Unmarshal(env.Data, &payload); err != nil {
+			return nil, fmt.Errorf("decode ssh key secret: %w", err)
+		}
+		var passBytes *secret.Bytes
+		if payload.Passphrase != "" {
+			passBytes = secret.NewString(payload.Passphrase)
+		}
+		return secret.NewSSHKey(
+			secret.NewString(payload.PrivateKey),
+			passBytes,
+			payload.PublicKey,
+			payload.Fingerprint,
+			payload.Notes,
+		)
 	default:
 		return nil, fmt.Errorf("%w: %q", secret.ErrUnsupportedKind, env.Kind)
 	}

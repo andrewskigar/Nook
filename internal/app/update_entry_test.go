@@ -10,7 +10,9 @@ import (
 
 	"nook/internal/app"
 	"nook/internal/domain/entry"
+	"nook/internal/domain/id"
 	"nook/internal/domain/secret"
+	"nook/internal/domain/vault"
 )
 
 type manualClock struct {
@@ -41,8 +43,10 @@ func TestUpdateEntry_PartialUpdatesFivePasswordHistoryCapAndActiveOnlyGuard(t *t
 		Username:   "old@example.com",
 		PrimaryURL: "https://github.com",
 		Tags:       []string{"personal"},
-		Password:   secret.NewString("pw-0"),
-		Notes:      "initial note",
+		Login: &app.AddLoginInput{
+			Password: secret.NewString("pw-0"),
+			Notes:    "initial note",
+		},
 	})
 	if err != nil {
 		t.Fatalf("AddEntry: %v", err)
@@ -62,7 +66,7 @@ func TestUpdateEntry_PartialUpdatesFivePasswordHistoryCapAndActiveOnlyGuard(t *t
 	updOut, err := updateAct.Execute(ctx, sess, app.UpdateEntryInput{
 		Selector: "github",
 		Username: &newUser,
-		Notes:    &newNotes,
+		Login:    &app.UpdateLoginInput{Notes: &newNotes},
 	})
 	if err != nil {
 		t.Fatalf("UpdateEntry metadata/notes failed: %v", err)
@@ -85,8 +89,8 @@ func TestUpdateEntry_PartialUpdatesFivePasswordHistoryCapAndActiveOnlyGuard(t *t
 	clk.now = t0.Add(10 * time.Minute)
 	rawSame := []byte("pw-0")
 	if _, err := updateAct.Execute(ctx, sess, app.UpdateEntryInput{
-		Selector:    "GitHub",
-		NewPassword: secret.TakeBytes(rawSame),
+		Selector: "GitHub",
+		Login:    &app.UpdateLoginInput{NewPassword: secret.TakeBytes(rawSame)},
 	}); err != nil {
 		t.Fatalf("UpdateEntry same password failed: %v", err)
 	}
@@ -100,8 +104,8 @@ func TestUpdateEntry_PartialUpdatesFivePasswordHistoryCapAndActiveOnlyGuard(t *t
 	for i := 1; i <= 5; i++ {
 		clk.now = t0.Add(time.Duration(i) * time.Hour)
 		_, err := updateAct.Execute(ctx, sess, app.UpdateEntryInput{
-			Selector:    "GitHub",
-			NewPassword: secret.NewString(fmt.Sprintf("pw-%d", i)),
+			Selector: "GitHub",
+			Login:    &app.UpdateLoginInput{NewPassword: secret.NewString(fmt.Sprintf("pw-%d", i))},
 		})
 		if err != nil {
 			t.Fatalf("explicit rotation %d failed: %v", i, err)
@@ -111,8 +115,8 @@ func TestUpdateEntry_PartialUpdatesFivePasswordHistoryCapAndActiveOnlyGuard(t *t
 	clk.now = t0.Add(6 * time.Hour)
 	genPolicy := secret.DefaultPassphrasePolicy()
 	if _, err := updateAct.Execute(ctx, sess, app.UpdateEntryInput{
-		Selector:       "GitHub",
-		GeneratePolicy: &genPolicy,
+		Selector: "GitHub",
+		Login:    &app.UpdateLoginInput{GeneratePolicy: &genPolicy},
 	}); err != nil {
 		t.Fatalf("inline generated rotation failed: %v", err)
 	}
@@ -124,12 +128,12 @@ func TestUpdateEntry_PartialUpdatesFivePasswordHistoryCapAndActiveOnlyGuard(t *t
 	defer gotAfter.Entry.Zero()
 
 	finalLogin := gotAfter.Entry.Secret.(*secret.Login)
-	if len(finalLogin.History) != secret.MaxPasswordHistory {
-		t.Fatalf("expected persisted History capped at %d, got %d", secret.MaxPasswordHistory, len(finalLogin.History))
+	if len(finalLogin.History) != secret.MaxRotationHistory {
+		t.Fatalf("expected persisted History capped at %d, got %d", secret.MaxRotationHistory, len(finalLogin.History))
 	}
 	wantPersistedHist := []string{"pw-5", "pw-4", "pw-3", "pw-2", "pw-1"}
 	for i, want := range wantPersistedHist {
-		if gotPw := finalLogin.History[i].Password.UnsafeString(); gotPw != want {
+		if gotPw := finalLogin.History[i].Value.UnsafeString(); gotPw != want {
 			t.Fatalf("persisted History[%d] = %q, want %q", i, gotPw, want)
 		}
 	}
@@ -146,5 +150,61 @@ func TestUpdateEntry_PartialUpdatesFivePasswordHistoryCapAndActiveOnlyGuard(t *t
 		Title:    &blockedTitle,
 	}); !errors.Is(err, entry.ErrEntryNotActive) {
 		t.Fatalf("expected ErrEntryNotActive on Archived Entry, got %v", err)
+	}
+}
+
+type sessionStub struct {
+	metas      []entry.Metadata
+	loadCalled bool
+}
+
+func (s *sessionStub) ListMetadata(_ context.Context) ([]entry.Metadata, error) {
+	return s.metas, nil
+}
+func (s *sessionStub) LoadSecret(_ context.Context, _ id.UUID) (secret.Value, error) {
+	s.loadCalled = true
+	return nil, errors.New("LoadSecret must not be called on kind mismatch")
+}
+func (s *sessionStub) SaveEntry(_ context.Context, _ *entry.Entry) error  { return nil }
+func (s *sessionStub) SaveMetadata(_ context.Context, _ entry.Metadata) error { return nil }
+func (s *sessionStub) DeleteEntries(_ context.Context, _ []id.UUID) error { return nil }
+func (s *sessionStub) ListKeySlots(_ context.Context) ([]vault.KeySlot, error)  { return nil, nil }
+func (s *sessionStub) RemoveKeySlot(_ context.Context, _ id.UUID) error         { return nil }
+func (s *sessionStub) Close() error                                             { return nil }
+
+func TestUpdateEntry_RejectsMismatchedKindBeforeDecryptingSecretAndZeroesBuffers(t *testing.T) {
+	t0 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	eid, _ := id.NewV7(t0, rand.Reader)
+	sess := &sessionStub{
+		metas: []entry.Metadata{
+			{
+				ID:        eid,
+				Title:     "Recovery Codes",
+				Kind:      secret.KindSecureNote,
+				Status:    entry.StatusActive,
+				CreatedAt: t0,
+				UpdatedAt: t0,
+			},
+		},
+	}
+
+	updateAct := app.NewUpdateEntry(rand.Reader, fixedClock{now: t0})
+	rawPw := []byte("should-be-zeroed")
+	_, err := updateAct.Execute(context.Background(), sess, app.UpdateEntryInput{
+		Selector: "Recovery Codes",
+		Login: &app.UpdateLoginInput{
+			NewPassword: secret.TakeBytes(rawPw),
+		},
+	})
+	if !errors.Is(err, entry.ErrKindMismatch) {
+		t.Fatalf("expected ErrKindMismatch, got %v", err)
+	}
+	if sess.loadCalled {
+		t.Fatal("expected UpdateEntry to reject mismatched kind before calling LoadSecret")
+	}
+	for i, b := range rawPw {
+		if b != 0 {
+			t.Fatalf("expected rawPw byte %d wiped on kind mismatch, got %d", i, b)
+		}
 	}
 }

@@ -2,7 +2,7 @@
 
 **Nook** is a local-first, zero-`cgo` password manager written in **Go 1.27**, built with Domain-Driven Design (DDD), Hexagonal Architecture (Ports & Adapters), and single-purpose Usecase Actions wired through explicit Go struct composition.
 
-It protects secrets offline inside a single portable SQLite-backed **Vault** using **Multi-Slot Envelope Encryption** (`Argon2id` + `HKDF-SHA256` + `XChaCha20-Poly1305`), unlocks via either a **Master Password** or a hardware/platform **Passkey** (FIDO2 `hmac-secret` / WebAuthn PRF), and isolates **Entry Metadata** from **Secret** ciphertexts so listing and searching never decrypt passwords into memory.
+It protects secrets offline inside a single portable SQLite-backed **Vault** using **Multi-Slot Envelope Encryption** (`Argon2id` + `HKDF-SHA256` + `XChaCha20-Poly1305`), unlocks via either a **Master Password** or a hardware/platform **Passkey** (FIDO2 `hmac-secret` / WebAuthn PRF), and isolates **Entry Metadata** from **Secret** ciphertexts so listing and searching never decrypt Secrets into memory.
 
 ---
 
@@ -11,9 +11,10 @@ It protects secrets offline inside a single portable SQLite-backed **Vault** usi
 - **Multi-Slot Envelope Encryption**: A random 256-bit **Vault Key** is wrapped independently per credential in **Key Slots**—supporting **Master Password** (`Argon2id`) and **Passkeys** (Windows Hello & FIDO2 hardware keys via native zero-`cgo` `webauthn.dll` PRF / `hmac-secret`). Rotating your Master Password or revoking a Key Slot re-wraps the 32-byte Vault Key in `O(1)` without re-encrypting Entries.
 - **Metadata-Only Browsing**: **Entry Metadata** and **Secrets** are encrypted under distinct HKDF-SHA256 subkeys as separate `XChaCha20-Poly1305` ciphertexts bound via Associated Data (`VaultID || EntryID || BlobKind || FormatVersion`). `nook list` and ambiguous selector checks never even read or decrypt `secret_ciphertext` blobs.
 - **Three-State Entry Lifecycle**: Manage Entries across `Active`, `Archived` (read-only historical reference), and `Trashed` (soft-deleted, Secret access blocked) with uniform `Restore` and explicit `Purge`.
-- **Bounded Password History**: Rotating a **Login** password via `nook update` automatically retains up to the 5 most recent prior passwords with rotation timestamps inside the encrypted Secret envelope (`nook get --history`).
+- **Typed Secret Kinds**: Store and manage **Logins** (`login`), multi-line **Secure Notes** (`secure-note`), **API Tokens** (`api-token`) with case-preserving scopes and advisory expiration tracking, and **SSH Keys** (`ssh-key`) with inline Ed25519 keypair generation, OpenSSH/PEM import validation (Ed25519, RSA, ECDSA), derived `authorized_keys` public keys and `SHA256:...` fingerprints, and safe public-key clipboard defaults.
+- **Bounded Rotation History**: Rotating a **Login** password or **API Token** value via `nook update` automatically retains up to the 5 most recent prior credentials with rotation timestamps inside the encrypted Secret envelope (`nook get --history`).
 - **Standalone Secret Generator**: Generate unbiased `crypto/rand` character passwords or multi-word EFF **Passphrases** (`nook generate`) under a validated **Password Policy** without needing an initialized or unlocked Vault.
-- **Strict CLI & Memory Hygiene**: Plaintext secrets are never accepted via CLI flags (`os.Args`), `nook get` masks passwords (`••••••••`) by default, and sensitive buffers (`*secret.Bytes`, `Vault Key`, HKDF subkeys) wipe backing memory via `clear()` on cleanup and redact `fmt` output as `[REDACTED]`.
+- **Strict CLI & Memory Hygiene**: Plaintext secrets are never accepted via CLI flags (`os.Args`), `nook get` masks sensitive fields (`••••••••`) by default, `nook get <ssh-key> --clip` safely copies the public key by default, and sensitive buffers (`*secret.Bytes`, `Vault Key`, HKDF subkeys) wipe backing memory via `clear()` on cleanup and redact `fmt` output as `[REDACTED]`.
 - **100% Pure Go & Adapter-Isolated Core**: `internal/domain` imports **zero** external packages; the entire binary compiles with `CGO_ENABLED=0` across Windows, Linux, and macOS, and `app.Actions` can be driven in-process by future Web Service (HTTP/gRPC) or Desktop GUI adapters without touching domain or application code.
 
 ---
@@ -35,19 +36,19 @@ flowchart TB
 
     subgraph App["internal/app (Usecase / Action Layer)"]
         Actions["app.Actions (GeneratePassword, InitVault, UnlockVault, AddEntry, GetEntry, ListEntries, UpdateEntry, ArchiveEntry, DeleteEntry, RestoreEntry, PurgeEntries, ListKeySlots, AddPasskeySlot, ChangeMasterPassword, RemoveKeySlot)"]
-        Ports["Narrow Consumer-Defined Ports (VaultSession, VaultCreator, VaultMetadataReader, PasskeyProvider, EntropySource, Clock)"]
+        Ports["Narrow Consumer-Defined Ports (VaultSession, VaultCreator, VaultMetadataReader, PasskeyProvider, SSHKeyCodec, EntropySource, Clock)"]
     end
 
     subgraph Domain["internal/domain (Pure Go Stdlib DDD Core)"]
         DID["id: RFC 9562 UUIDv7"]
-        DSecret["secret: Bytes (zeroing), Login, History, PasswordPolicy"]
+        DSecret["secret: Bytes (zeroing), Login, SecureNote, APIToken, SSHKey, RotationHistory, PasswordPolicy"]
         DEntry["entry: Entry Aggregate, Metadata, Filter, Lifecycle"]
         DVault["vault: Header, KeySlot, Lockout Invariants"]
     end
 
     subgraph Driven["Driven Adapters (Outbound)"]
         ASQL["internal/adapter/sqlite (modernc.org/sqlite WAL)"]
-        ACrypto["internal/adapter/crypto (Argon2id + HKDF + XChaCha20-Poly1305)"]
+        ACrypto["internal/adapter/crypto (Argon2id + HKDF + XChaCha20-Poly1305 + OpenSSH)"]
         APasskey["internal/adapter/passkey (Windows webauthn.dll PRF)"]
         AClip["internal/adapter/clipboard (Win32 / POSIX Clipboard)"]
     end
@@ -121,20 +122,21 @@ nook/
 ├── CONTEXT.md                        # Canonical domain glossary (ubiquitous language)
 ├── docs/adr/                         # Architecture Decision Records
 │   ├── 0001-multi-slot-envelope-and-split-entry-encryption.md
-│   └── 0002-pure-go-sqlite-ciphertext-store.md
+│   ├── 0002-pure-go-sqlite-ciphertext-store.md
+│   └── 0003-port-isolated-ssh-key-parsing-and-generation.md
 ├── cmd/nook/
 │   └── main.go                       # Explicit constructor Composition Root
 └── internal/
     ├── domain/                       # Pure Go DDD core (zero third-party imports)
     │   ├── id/                       # Time-ordered RFC 9562 UUIDv7 value object
-    │   ├── secret/                   # Zeroing Bytes, Login, PasswordHistory, PasswordPolicy (EFF wordlist)
+    │   ├── secret/                   # Zeroing Bytes, Login, SecureNote, APIToken, SSHKey, RotationHistory, PasswordPolicy
     │   ├── entry/                    # Entry aggregate, Metadata, lifecycle transitions, selector resolution, Filter
     │   └── vault/                    # Header, KeySlot (Argon2 & Passkey params), last-slot lockout guard
     ├── app/                          # Single-purpose Usecase Actions & consumer-defined ports
     └── adapter/
         ├── cli/                      # Driving Cobra CLI adapter, echo-off TTY prompter, formatters
         ├── clipboard/                # Zero-cgo Win32 & POSIX clipboard adapter
-        ├── crypto/                   # Argon2id, HKDF-SHA256, XChaCha20-Poly1305 KeySlot & EntryCipher
+        ├── crypto/                   # Argon2id, HKDF-SHA256, XChaCha20-Poly1305 & OpenSSH SSHKeyCodec
         ├── passkey/                  # Zero-cgo Windows webauthn.dll PRF adapter & non-Windows fallback
         └── sqlite/                   # Pure-Go modernc.org/sqlite WAL Vault & Session adapter
 ```
@@ -180,32 +182,37 @@ nook init
 # Or enroll Windows Hello / FIDO2 Passkey at the same time:
 nook init --with-passkey --passkey-label "Windows Hello"
 
-# 3. Add Login Entries (type existing password at hidden prompt, or generate inline with -g)
+# 3. Add Login, Secure Note, API Token, and SSH Key Entries
 nook add "GitHub" -u "andrew@example.com" --url "https://github.com" -t personal -t dev -g
-nook add "Production DB" -u "postgres" -t work -t infra --notes "Primary cluster"
+nook add "Recovery Codes" --kind secure-note --from-file .\recovery.txt -t security
+nook add "GitHub CI PAT" --kind api-token -u "ci-bot" --url "https://api.github.com" --scope repo --scope User.Read --expires-at 30d
+nook add "Prod Bastion" --kind ssh-key -u "ubuntu" --url "ssh://bastion.prod" -g --comment "ops@bastion" --prompt-passphrase
 
 # 4. Browse Active Entries (decrypts Entry Metadata only — Secrets stay encrypted)
 nook list
-nook list --tag work --search prod
+nook list --kind ssh-key
+nook list --tag dev --search github
 
-# 5. Retrieve an Entry (password is masked by default)
+# 5. Retrieve Entries (sensitive fields are masked by default; SSH Key --clip copies public-key safely)
 nook get "GitHub"
 nook get "GitHub" --reveal
 nook get "GitHub" --clip
-nook get "GitHub" --field password
+nook get "GitHub" --clip --field username
+nook get "Prod Bastion" --clip
+nook get "Prod Bastion" --clip --field passphrase
 
-# 6. Update an Entry & inspect rotated Password History
+# 6. Update Entries & inspect bounded 5-item Rotation History (Logins & API Tokens)
 nook update "GitHub" --generate --passphrase --words 4
 nook get "GitHub" --history --reveal
 
 # 7. Archive, Soft-Delete (Trash), Restore, and Purge
-nook archive "Production DB"
+nook archive "GitHub CI PAT"
 nook list --archived
-nook restore "Production DB"
+nook restore "GitHub CI PAT"
 
-nook delete "Production DB"
+nook delete "GitHub CI PAT"
 nook list --trashed
-nook purge "Production DB"
+nook purge "GitHub CI PAT"
 
 # 8. Manage Key Slots & Unlock with a Passkey
 nook key list
@@ -225,10 +232,10 @@ nook key change-password
 | :--- | :--- | :--- |
 | `nook generate` | Generate a character password or EFF Passphrase without a Vault | `-l/--length`, `--no-upper`, `--no-lower`, `--no-digits`, `--no-symbols`, `--exclude-ambiguous`, `-p/--passphrase`, `-w/--words`, `-s/--separator`, `-c/--clip`, `-n/--no-newline`, `--json` |
 | `nook init` | Create a new encrypted Vault with an initial Master Password Key Slot | `--label`, `--with-passkey`, `--passkey-label`, `--password-stdin`, `--json` |
-| `nook add <title>` | Add a new Active Login Entry | `-u/--username`, `--url`, `-t/--tag`, `--notes`, `-g/--generate` (+ policy flags), `--password-stdin`, `--master-password-stdin`, `--json` |
-| `nook get <selector>` | Retrieve an Active or Archived Entry by UUIDv7, prefix, or Title | `--reveal`, `--history`, `-c/--clip`, `--field`, `-n/--no-newline`, `--json` |
-| `nook list` | List and search Entry Metadata without decrypting Secrets | `-t/--tag`, `-s/--search`, `--archived`, `--trashed`, `-a/--all`, `--json` |
-| `nook update <selector>` | Modify an Active Entry's Metadata and/or Login Secret | `--title`, `-u/--username`, `--url`, `-t/--tag`, `--clear-tags`, `--notes`, `-P/--prompt-password`, `-g/--generate`, `--password-stdin`, `--json` |
+| `nook add <title>` | Add a new Active Entry (`login`, `secure-note`, `api-token`, `ssh-key`) | `--kind`, `-u/--username`, `--url`, `-t/--tag`, `--scope`, `--expires-at`, `--comment`, `--notes`, `--from-file`, `-g/--generate`, `--prompt-passphrase`, `--passphrase-stdin`, `--secret-stdin`, `--password-stdin`, `--master-password-stdin`, `--json` |
+| `nook get <selector>` | Retrieve an Active or Archived Entry by UUIDv7, prefix, or Title | `--reveal`, `--history`, `-c/--clip`, `--field` (composable with `--clip`), `-n/--no-newline`, `--json` |
+| `nook list` | List and search Entry Metadata without decrypting Secrets | `--kind`, `-t/--tag`, `-s/--search`, `--archived`, `--trashed`, `-a/--all`, `--json` |
+| `nook update <selector>` | Modify an Active Entry's Metadata and/or typed Secret | `--title`, `-u/--username`, `--url`, `-t/--tag`, `--clear-tags`, `--scope`, `--clear-scopes`, `--expires-at`, `--clear-expires`, `--comment`, `--notes`, `--from-file`, `--prompt-secret`, `-P/--prompt-password`, `--prompt-passphrase`, `--passphrase-stdin`, `-g/--generate`, `--secret-stdin`, `--password-stdin`, `--master-password-stdin`, `--json` |
 | `nook archive <selector>` | Transition an Active Entry to Archived (read-only) | `--json` |
 | `nook delete <selector>` | Soft-delete an Active or Archived Entry to Trashed | `--json` |
 | `nook restore <selector>` | Restore an Archived or Trashed Entry back to Active | `--json` |
@@ -262,10 +269,11 @@ go list -f "{{.ImportPath}}: {{.Imports}}" ./internal/domain/...
 ## Extending Nook
 
 - **Adding a Web Service or Desktop GUI**: Construct the same `app.Actions` struct wired in `cmd/nook/main.go` and mount an HTTP/gRPC or GUI (e.g., Wails/Fyne) driving adapter under `internal/adapter/`. Long-lived processes can hold an unlocked `app.VaultSession` in memory with an idle auto-lock timer calling `session.Close()` to wipe HKDF subkeys.
-- **Adding New Secret Kinds (`SecureNote`, `APIToken`, `SSHKey`, `TOTP`)**: Implement the `secret.Value` interface (`Kind()`, `Validate()`, `Zero()`) in `internal/domain/secret` and add its versioned JSON discriminator case in `internal/adapter/crypto/entry_cipher.go`—no SQLite table migration or `Entry` aggregate restructuring required.
+- **Adding Additional Secret Kinds**: Implement the `secret.Value` interface (`Kind()`, `Validate()`, `Zero()`) in `internal/domain/secret` and add its versioned JSON discriminator case in `internal/adapter/crypto/entry_cipher.go`—no SQLite table migration or `Entry` aggregate restructuring required.
 
 ## Documentation
 
 - [Domain Glossary (`CONTEXT.md`)](./CONTEXT.md)
 - [ADR-0001: Multi-slot envelope encryption and split entry ciphertexts](./docs/adr/0001-multi-slot-envelope-and-split-entry-encryption.md)
 - [ADR-0002: Pure-Go SQLite storing opaque AEAD ciphertext blobs](./docs/adr/0002-pure-go-sqlite-ciphertext-store.md)
+- [ADR-0003: Isolate OpenSSH key parsing and generation behind an application port](./docs/adr/0003-port-isolated-ssh-key-parsing-and-generation.md)

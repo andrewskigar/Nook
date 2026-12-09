@@ -157,7 +157,7 @@ func TestEntry_UpdatePartialFieldsPasswordRotationAndActiveOnlyInvariant(t *test
 	attemptedNotes := "should-not-apply"
 	if err := e.Update(entry.UpdateParams{
 		Title: &emptyTitle,
-		Notes: &attemptedNotes,
+		Login: &entry.LoginUpdate{Notes: &attemptedNotes},
 		Now:   t1.Add(time.Minute),
 	}); !errors.Is(err, entry.ErrEmptyTitle) {
 		t.Fatalf("expected ErrEmptyTitle, got %v", err)
@@ -166,13 +166,15 @@ func TestEntry_UpdatePartialFieldsPasswordRotationAndActiveOnlyInvariant(t *test
 		t.Fatalf("expected failed Update to be atomic, got notes=%q", e.Secret.(*secret.Login).Notes)
 	}
 
-	// 3. Password & Notes update rotates old password into Password History.
+	// 3. Password & Notes update rotates old password into Rotation History.
 	t2 := t1.Add(20 * time.Minute)
 	updatedNotes := "rotated recovery note"
 	if err := e.Update(entry.UpdateParams{
-		Notes:       &updatedNotes,
-		NewPassword: secret.NewString("rotated-pw-2"),
-		Now:         t2,
+		Login: &entry.LoginUpdate{
+			Notes:       &updatedNotes,
+			NewPassword: secret.NewString("rotated-pw-2"),
+		},
+		Now: t2,
 	}); err != nil {
 		t.Fatalf("Password Update failed: %v", err)
 	}
@@ -180,8 +182,8 @@ func TestEntry_UpdatePartialFieldsPasswordRotationAndActiveOnlyInvariant(t *test
 	if gotLogin.Password.UnsafeString() != "rotated-pw-2" || gotLogin.Notes != "rotated recovery note" {
 		t.Fatalf("unexpected updated login: pw=%q notes=%q", gotLogin.Password.UnsafeString(), gotLogin.Notes)
 	}
-	if len(gotLogin.History) != 1 || gotLogin.History[0].Password.UnsafeString() != "initial-pw" || !gotLogin.History[0].RotatedAt.Equal(t2) {
-		t.Fatalf("unexpected Password History: %+v", gotLogin.History)
+	if len(gotLogin.History) != 1 || gotLogin.History[0].Value.UnsafeString() != "initial-pw" || !gotLogin.History[0].RotatedAt.Equal(t2) {
+		t.Fatalf("unexpected Rotation History: %+v", gotLogin.History)
 	}
 
 	// 4. Non-Active Entries (Archived or Trashed) reject Update with ErrEntryNotActive.
@@ -191,6 +193,281 @@ func TestEntry_UpdatePartialFieldsPasswordRotationAndActiveOnlyInvariant(t *test
 		if err := e.Update(entry.UpdateParams{Title: &newTitle, Now: t2.Add(time.Minute)}); !errors.Is(err, entry.ErrEntryNotActive) {
 			t.Fatalf("expected ErrEntryNotActive for status %q, got %v", st, err)
 		}
+	}
+}
+
+type stubNonLoginSecret struct{}
+
+func (stubNonLoginSecret) Kind() secret.Kind { return secret.KindSecureNote }
+func (stubNonLoginSecret) Validate() error   { return nil }
+func (stubNonLoginSecret) Zero()             {}
+
+func TestEntry_UpdateRejectsMismatchedKindInputAndZeroesSecretBuffers(t *testing.T) {
+	t0 := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	eid, _ := id.NewV7(t0, rand.Reader)
+	e, err := entry.New(entry.NewParams{
+		ID:     eid,
+		Title:  "Recovery Note",
+		Secret: stubNonLoginSecret{},
+		Now:    t0,
+	})
+	if err != nil {
+		t.Fatalf("entry.New: %v", err)
+	}
+
+	rawPw := []byte("should-be-wiped")
+	newTitle := "Should Not Apply"
+	err = e.Update(entry.UpdateParams{
+		Title: &newTitle,
+		Login: &entry.LoginUpdate{
+			NewPassword: secret.TakeBytes(rawPw),
+		},
+		Now: t0.Add(time.Minute),
+	})
+	if !errors.Is(err, entry.ErrKindMismatch) {
+		t.Fatalf("expected ErrKindMismatch, got %v", err)
+	}
+	if e.Metadata.Title != "Recovery Note" {
+		t.Fatalf("expected atomic failure preserving title, got %q", e.Metadata.Title)
+	}
+	for i, b := range rawPw {
+		if b != 0 {
+			t.Fatalf("expected mismatched update secret buffer byte %d wiped, got %d", i, b)
+		}
+	}
+}
+
+func TestSecureNoteEntry_ForbidsUsernameAndPrimaryURLAndUpdatesContentInPlace(t *testing.T) {
+	t0 := time.Date(2026, 12, 8, 13, 0, 0, 0, time.UTC)
+	eid, _ := id.NewV7(t0, rand.Reader)
+
+	note1, _ := secret.NewSecureNote(secret.NewString("line 1\nline 2"))
+	defer note1.Zero()
+
+	if _, err := entry.New(entry.NewParams{
+		ID:       eid,
+		Title:    "Wi-Fi Note",
+		Username: "andrew",
+		Secret:   note1,
+		Now:      t0,
+	}); !errors.Is(err, entry.ErrSecureNoteDisallowsCredentialMetadata) {
+		t.Fatalf("expected ErrSecureNoteDisallowsCredentialMetadata for Username, got %v", err)
+	}
+
+	if _, err := entry.New(entry.NewParams{
+		ID:         eid,
+		Title:      "Wi-Fi Note",
+		PrimaryURL: "https://router.local",
+		Secret:     note1,
+		Now:        t0,
+	}); !errors.Is(err, entry.ErrSecureNoteDisallowsCredentialMetadata) {
+		t.Fatalf("expected ErrSecureNoteDisallowsCredentialMetadata for PrimaryURL, got %v", err)
+	}
+
+	e, err := entry.New(entry.NewParams{
+		ID:     eid,
+		Title:  "Wi-Fi Note",
+		Tags:   []string{"Home", "Infra"},
+		Secret: note1,
+		Now:    t0,
+	})
+	if err != nil {
+		t.Fatalf("entry.New SecureNote failed: %v", err)
+	}
+	defer e.Zero()
+
+	// Updating Username or PrimaryURL on a Secure Note must be rejected even if empty string is passed.
+	badUser := "someone"
+	if err := e.Update(entry.UpdateParams{
+		Username: &badUser,
+		Now:      t0.Add(time.Minute),
+	}); !errors.Is(err, entry.ErrSecureNoteDisallowsCredentialMetadata) {
+		t.Fatalf("expected ErrSecureNoteDisallowsCredentialMetadata on Update Username, got %v", err)
+	}
+	emptyURL := ""
+	if err := e.Update(entry.UpdateParams{
+		PrimaryURL: &emptyURL,
+		Now:        t0.Add(time.Minute),
+	}); !errors.Is(err, entry.ErrSecureNoteDisallowsCredentialMetadata) {
+		t.Fatalf("expected ErrSecureNoteDisallowsCredentialMetadata on Update PrimaryURL, got %v", err)
+	}
+
+	// Updating Title, Tags, and SecureNote Content succeeds atomically in place.
+	t1 := t0.Add(5 * time.Minute)
+	newTitle := "Home Wi-Fi Codes"
+	newTags := []string{"Personal"}
+	if err := e.Update(entry.UpdateParams{
+		Title: &newTitle,
+		Tags:  &newTags,
+		SecureNote: &entry.SecureNoteUpdate{
+			NewContent: secret.NewString("updated line 1\nupdated line 2"),
+		},
+		Now: t1,
+	}); err != nil {
+		t.Fatalf("SecureNote Update failed: %v", err)
+	}
+	if e.Metadata.Title != "Home Wi-Fi Codes" || !reflect.DeepEqual(e.Metadata.Tags, []string{"personal"}) || !e.Metadata.UpdatedAt.Equal(t1) {
+		t.Fatalf("unexpected updated SecureNote metadata: %+v", e.Metadata)
+	}
+	if got := e.Secret.(*secret.SecureNote).Content.UnsafeString(); got != "updated line 1\nupdated line 2" {
+		t.Fatalf("unexpected updated SecureNote content: %q", got)
+	}
+}
+
+func TestAPITokenEntry_UpdateAutoClearsExpiryOnTokenRotationUnlessProvidedAndPreservesOnSameToken(t *testing.T) {
+	t0 := time.Date(2026, 12, 8, 15, 0, 0, 0, time.UTC)
+	eid, _ := id.NewV7(t0, rand.Reader)
+	initialExp := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+
+	tok, err := secret.NewAPIToken(
+		secret.NewString("ghp_initial"),
+		[]string{"repo", "read:org"},
+		&initialExp,
+		"deploy token",
+	)
+	if err != nil {
+		t.Fatalf("NewAPIToken: %v", err)
+	}
+	e, err := entry.New(entry.NewParams{
+		ID:         eid,
+		Title:      "GitHub Deploy",
+		Username:   "ci-bot",
+		PrimaryURL: "https://api.github.com",
+		Secret:     tok,
+		Now:        t0,
+	})
+	if err != nil {
+		t.Fatalf("entry.New APIToken: %v", err)
+	}
+	defer e.Zero()
+
+	// 1. Supplying the identical token value does NOT rotate and does NOT clear ExpiresAt.
+	if err := e.Update(entry.UpdateParams{
+		APIToken: &entry.APITokenUpdate{
+			NewToken: secret.NewString("ghp_initial"),
+		},
+		Now: t0.Add(time.Minute),
+	}); err != nil {
+		t.Fatalf("Update identical token failed: %v", err)
+	}
+	gotTok := e.Secret.(*secret.APIToken)
+	if gotTok.ExpiresAt == nil || !gotTok.ExpiresAt.Equal(initialExp) || len(gotTok.History) != 0 {
+		t.Fatalf("expected ExpiresAt preserved and 0 history on identical token, got exp=%v hist=%d", gotTok.ExpiresAt, len(gotTok.History))
+	}
+
+	// 2. Rotating to a distinct token WITHOUT supplying ExpiresAt clears the stale ExpiresAt while preserving Scopes and Notes!
+	t1 := t0.Add(10 * time.Minute)
+	if err := e.Update(entry.UpdateParams{
+		APIToken: &entry.APITokenUpdate{
+			NewToken: secret.NewString("ghp_rotated_1"),
+		},
+		Now: t1,
+	}); err != nil {
+		t.Fatalf("Update distinct token failed: %v", err)
+	}
+	if gotTok.ExpiresAt != nil {
+		t.Fatalf("expected stale ExpiresAt automatically cleared on token rotation, got %v", gotTok.ExpiresAt)
+	}
+	if !reflect.DeepEqual(gotTok.Scopes, []string{"repo", "read:org"}) || gotTok.Notes != "deploy token" {
+		t.Fatalf("expected Scopes and Notes preserved on rotation, got scopes=%v notes=%q", gotTok.Scopes, gotTok.Notes)
+	}
+	if len(gotTok.History) != 1 || gotTok.History[0].Value.UnsafeString() != "ghp_initial" {
+		t.Fatalf("expected ghp_initial in Rotation History, got %+v", gotTok.History)
+	}
+
+	// 3. Rotating to a distinct token WITH a new ExpiresAt sets the new ExpiresAt!
+	newExp := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
+	if err := e.Update(entry.UpdateParams{
+		APIToken: &entry.APITokenUpdate{
+			NewToken:  secret.NewString("ghp_rotated_2"),
+			ExpiresAt: &newExp,
+		},
+		Now: t0.Add(20 * time.Minute),
+	}); err != nil {
+		t.Fatalf("Update distinct token with new ExpiresAt failed: %v", err)
+	}
+	if gotTok.ExpiresAt == nil || !gotTok.ExpiresAt.Equal(newExp) {
+		t.Fatalf("expected new ExpiresAt %v, got %v", newExp, gotTok.ExpiresAt)
+	}
+
+	// 4. Updating Scopes and explicitly clearing ExpiresAt without touching Token leaves History length at 2.
+	nextScopes := []string{"  Write.All ", "repo", "Write.All"}
+	if err := e.Update(entry.UpdateParams{
+		APIToken: &entry.APITokenUpdate{
+			Scopes:         &nextScopes,
+			ClearExpiresAt: true,
+		},
+		Now: t0.Add(30 * time.Minute),
+	}); err != nil {
+		t.Fatalf("Update Scopes + ClearExpiresAt failed: %v", err)
+	}
+	if gotTok.ExpiresAt != nil || !reflect.DeepEqual(gotTok.Scopes, []string{"Write.All", "repo"}) || len(gotTok.History) != 2 {
+		t.Fatalf("unexpected state after Scopes + ClearExpiresAt: exp=%v scopes=%v hist=%d", gotTok.ExpiresAt, gotTok.Scopes, len(gotTok.History))
+	}
+}
+
+func TestSSHKeyEntry_UpdateNotesAloneOrReplaceKeyMaterialInPlace(t *testing.T) {
+	t0 := time.Date(2026, 12, 8, 17, 0, 0, 0, time.UTC)
+	eid, _ := id.NewV7(t0, rand.Reader)
+
+	rawPriv1 := []byte("-----BEGIN OPENSSH PRIVATE KEY-----\ninitial\n-----END OPENSSH PRIVATE KEY-----")
+	sshSec, err := secret.NewSSHKey(
+		secret.TakeBytes(rawPriv1),
+		nil,
+		"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEluaXRpYWw=",
+		"SHA256:initialFP12345",
+		"prod bastion",
+	)
+	if err != nil {
+		t.Fatalf("NewSSHKey: %v", err)
+	}
+	e, err := entry.New(entry.NewParams{
+		ID:         eid,
+		Title:      "Prod SSH",
+		Username:   "ubuntu",
+		PrimaryURL: "ssh://bastion.prod.internal",
+		Secret:     sshSec,
+		Now:        t0,
+	})
+	if err != nil {
+		t.Fatalf("entry.New SSHKey: %v", err)
+	}
+	defer e.Zero()
+
+	// 1. Updating Notes alone leaves key material untouched.
+	newNotes := "rotated bastion host"
+	if err := e.Update(entry.UpdateParams{
+		SSHKey: &entry.SSHKeyUpdate{Notes: &newNotes},
+		Now:    t0.Add(time.Minute),
+	}); err != nil {
+		t.Fatalf("Update Notes failed: %v", err)
+	}
+	gotSSH := e.Secret.(*secret.SSHKey)
+	if gotSSH.Notes != "rotated bastion host" || gotSSH.Fingerprint != "SHA256:initialFP12345" {
+		t.Fatalf("unexpected SSHKey after notes update: notes=%q fp=%q", gotSSH.Notes, gotSSH.Fingerprint)
+	}
+
+	// 2. Replacing key material wipes outgoing private key and updates PublicKey + Fingerprint.
+	if err := e.Update(entry.UpdateParams{
+		SSHKey: &entry.SSHKeyUpdate{
+			Replacement: &entry.SSHKeyReplacement{
+				PrivateKey:  secret.NewString("-----BEGIN OPENSSH PRIVATE KEY-----\nsecond\n-----END OPENSSH PRIVATE KEY-----"),
+				Passphrase:  secret.NewString("new-pass"),
+				PublicKey:   "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFNlY29uZA==",
+				Fingerprint: "SHA256:secondFP67890",
+			},
+		},
+		Now: t0.Add(5 * time.Minute),
+	}); err != nil {
+		t.Fatalf("Update SSHKey replacement failed: %v", err)
+	}
+	for i, b := range rawPriv1 {
+		if b != 0 {
+			t.Fatalf("expected replaced initial private key byte %d wiped, got %d", i, b)
+		}
+	}
+	if gotSSH.Fingerprint != "SHA256:secondFP67890" || gotSSH.Passphrase.UnsafeString() != "new-pass" {
+		t.Fatalf("unexpected SSHKey after replacement: fp=%q pass=%q", gotSSH.Fingerprint, gotSSH.Passphrase.UnsafeString())
 	}
 }
 

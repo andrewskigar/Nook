@@ -101,3 +101,34 @@ func TestFilterMetadata_DefaultsToActiveAndFiltersByTagAndSearch(t *testing.T) {
 		t.Fatalf("expected only id2 for tag=work + search=github, got %+v", combined)
 	}
 }
+
+func TestFilterMetadata_FiltersByKindAndValidatesKnownSecretKinds(t *testing.T) {
+	ts := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	idLogin, _ := id.Parse("0193a111-1111-7111-8111-111111111111")
+	idNote, _ := id.Parse("0193a222-2222-7222-8222-222222222222")
+	idToken, _ := id.Parse("0193a333-3333-7333-8333-333333333333")
+	idSSH, _ := id.Parse("0193a444-4444-7444-8444-444444444444")
+
+	items := []entry.Metadata{
+		{ID: idLogin, Title: "GitHub", Kind: secret.KindLogin, Status: entry.StatusActive, CreatedAt: ts, UpdatedAt: ts},
+		{ID: idNote, Title: "Recovery Codes", Kind: secret.KindSecureNote, Status: entry.StatusActive, CreatedAt: ts, UpdatedAt: ts},
+		{ID: idToken, Title: "GitHub PAT", Kind: secret.KindAPIToken, Status: entry.StatusActive, CreatedAt: ts, UpdatedAt: ts},
+		{ID: idSSH, Title: "Prod Bastion", Kind: secret.KindSSHKey, Status: entry.StatusActive, CreatedAt: ts, UpdatedAt: ts},
+	}
+
+	for _, k := range []secret.Kind{secret.KindLogin, secret.KindSecureNote, secret.KindAPIToken, secret.KindSSHKey} {
+		f := entry.Filter{Kind: k}
+		if err := f.Validate(); err != nil {
+			t.Fatalf("expected valid Filter for kind %q, got %v", k, err)
+		}
+		got := entry.FilterMetadata(items, f)
+		if len(got) != 1 || got[0].Kind != k {
+			t.Fatalf("expected 1 match for kind %q, got %+v", k, got)
+		}
+	}
+
+	invalidFilter := entry.Filter{Kind: secret.Kind("totp")}
+	if err := invalidFilter.Validate(); err == nil {
+		t.Fatal("expected Filter.Validate to reject unsupported kind 'totp'")
+	}
+}

@@ -20,6 +20,7 @@ type Dependencies struct {
 	Actions   app.Actions
 	Clipboard Clipboard
 	Prompter  SecretPrompter
+	Clock     app.Clock
 	Getenv    func(string) string
 	In        io.Reader
 	Out       io.Writer
@@ -45,6 +46,9 @@ func Execute(ctx context.Context, args []string, deps Dependencies) error {
 	}
 	if deps.Getenv == nil {
 		deps.Getenv = os.Getenv
+	}
+	if deps.Clock == nil {
+		deps.Clock = app.SystemClock{}
 	}
 
 	root := newRootCommand(deps)

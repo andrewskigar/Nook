@@ -33,6 +33,9 @@ func (a *ListEntries) Execute(ctx context.Context, session VaultSession, in List
 	if session == nil {
 		return ListEntriesOutput{}, errors.New("unlocked vault session is required")
 	}
+	if err := in.Filter.Validate(); err != nil {
+		return ListEntriesOutput{}, err
+	}
 
 	metas, err := session.ListMetadata(ctx)
 	if err != nil {

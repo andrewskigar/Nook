@@ -18,6 +18,11 @@ type SecretPrompter interface {
 	PromptSecret(prompt string) (*secret.Bytes, error)
 }
 
+// MultiLineSecretPrompter reads multi-line sensitive input interactively until EOF.
+type MultiLineSecretPrompter interface {
+	PromptMultiLineSecret(prompt string) (*secret.Bytes, error)
+}
+
 // TerminalPrompter reads echo-disabled secrets from an interactive OS terminal file descriptor.
 type TerminalPrompter struct {
 	in     *os.File
@@ -51,6 +56,37 @@ func (p *TerminalPrompter) PromptSecret(prompt string) (*secret.Bytes, error) {
 		return nil, fmt.Errorf("read hidden terminal input: %w", err)
 	}
 	return secret.TakeBytes(raw), nil
+}
+
+// PromptMultiLineSecret prints prompt to stderr and reads multi-line input from the interactive terminal until EOF.
+func (p *TerminalPrompter) PromptMultiLineSecret(prompt string) (*secret.Bytes, error) {
+	tty, closeTTY, err := p.resolveTerminalFile()
+	if err != nil {
+		return nil, err
+	}
+	defer closeTTY()
+
+	if p.errOut != nil && prompt != "" {
+		if _, err := fmt.Fprint(p.errOut, prompt); err != nil {
+			return nil, err
+		}
+	}
+	raw, err := io.ReadAll(tty)
+	if err != nil {
+		clear(raw)
+		return nil, fmt.Errorf("read multi-line terminal input: %w", err)
+	}
+	return takeTrimmedTrailingNewline(raw), nil
+}
+
+func promptMultiLineSecret(p SecretPrompter, prompt string) (*secret.Bytes, error) {
+	if p == nil {
+		return nil, errors.New("interactive secret prompter is not configured; use --from-file or --secret-stdin")
+	}
+	if mlp, ok := p.(MultiLineSecretPrompter); ok {
+		return mlp.PromptMultiLineSecret(prompt)
+	}
+	return p.PromptSecret(prompt)
 }
 
 func (p *TerminalPrompter) resolveTerminalFile() (*os.File, func(), error) {
@@ -102,4 +138,37 @@ func readSecretLineBuffered(br *bufio.Reader) (*secret.Bytes, error) {
 	// Wipe any trailing newline bytes in the slice capacity before shrinking.
 	clear(line[trimmedLen:])
 	return secret.TakeBytes(line[:trimmedLen]), nil
+}
+
+func readSecretUntilEOFBuffered(br *bufio.Reader) (*secret.Bytes, error) {
+	if br == nil {
+		return nil, errors.New("standard input is not available")
+	}
+	raw, err := io.ReadAll(br)
+	if err != nil {
+		clear(raw)
+		return nil, fmt.Errorf("read multi-line secret from stdin: %w", err)
+	}
+	return takeTrimmedTrailingNewline(raw), nil
+}
+
+func readSecretFile(path string) (*secret.Bytes, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		clear(raw)
+		return nil, fmt.Errorf("read secret file: %w", err)
+	}
+	return takeTrimmedTrailingNewline(raw), nil
+}
+
+func takeTrimmedTrailingNewline(raw []byte) *secret.Bytes {
+	trimmedLen := len(raw)
+	if trimmedLen > 0 && raw[trimmedLen-1] == '\n' {
+		trimmedLen--
+	}
+	if trimmedLen > 0 && raw[trimmedLen-1] == '\r' {
+		trimmedLen--
+	}
+	clear(raw[trimmedLen:])
+	return secret.TakeBytes(raw[:trimmedLen])
 }

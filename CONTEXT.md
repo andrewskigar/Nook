@@ -37,7 +37,7 @@ A managed Vault record pairing Entry Metadata and a lifecycle state with a typed
 _Avoid_: Item, record, account, credential
 
 **Entry Metadata**:
-The descriptive summary of an Entry (title, kind, username/identifier, primary URL, tags, and timestamps) accessible when listing an unlocked Vault without revealing any Secret.
+The descriptive summary of an Entry (title, kind, optional username/identifier and primary URL, tags, and timestamps) accessible when listing an unlocked Vault without revealing any Secret.
 _Avoid_: Header, preview, index row
 
 **Secret**:
@@ -45,12 +45,24 @@ The high-sensitivity typed content protected inside an Entry and revealed only o
 _Avoid_: Payload, blob, data
 
 **Login**:
-A Secret type representing authentication credentials for an external service (current password, notes, and Password History, paired with the username and URLs in Entry Metadata).
+A Secret type representing password-based authentication credentials for an external service (current password, notes, and Rotation History, paired with the username and primary URL in Entry Metadata).
 _Avoid_: Account, site, login entry
 
-**Password History**:
-The bounded list of previous passwords and rotation timestamps retained inside a Login when its password is updated.
-_Avoid_: Audit log, changelog, versions
+**Secure Note**:
+A Secret type representing freeform sensitive text not associated with any service username or URL.
+_Avoid_: Memo, text document, snippet
+
+**API Token**:
+A Secret type representing an access token issued by an external service (token value, optional scopes and expiration timestamp, notes, and Rotation History, paired with the optional identifier and primary URL in Entry Metadata).
+_Avoid_: API key, personal access token, bearer secret
+
+**SSH Key**:
+A Secret type representing an SSH keypair credential (private key, optional key passphrase, derived public key and fingerprint, and notes, paired with the optional username and host URL in Entry Metadata).
+_Avoid_: Keypair, certificate, identity file
+
+**Rotation History**:
+The bounded list of previous credential values and rotation timestamps retained inside a Login or API Token when its password or token is replaced.
+_Avoid_: Password history, audit log, changelog, versions
 
 ### Entry Lifecycle
 
@@ -81,5 +93,5 @@ The rules governing how a new secret is generated, defining either character-set
 _Avoid_: Generator config, complexity rules
 
 **Passphrase**:
-A generated secret formed from randomly chosen words joined by a separator, distinct from a user's memorized Master Password.
-_Avoid_: Master password, recovery phrase
+A generated secret formed from randomly chosen words joined by a separator, distinct from a memorized Master Password or an SSH key passphrase.
+_Avoid_: Master password, recovery phrase, key passphrase

@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	"nook/internal/adapter/cli"
+	"nook/internal/domain/secret"
 )
 
 func TestListCommand_EmptyStateTabularOutputFilteringAndMetadataOnlyJSON(t *testing.T) {
@@ -83,5 +85,26 @@ func TestListCommand_EmptyStateTabularOutputFilteringAndMetadataOnlyJSON(t *test
 	}
 	if len(rows) != 1 || rows[0]["username"] != "work@corp.internal" {
 		t.Fatalf("expected 1 filtered JSON entry for work@corp.internal, got: %+v", rows)
+	}
+
+	// 5. Filter by --kind across valid kinds and fail fast on unknown --kind without prompting.
+	out.Reset()
+	if err := cli.Execute(ctx, []string{"list", "--kind", "login", "--json", "--password-stdin"}, h.deps("master-pass\n", &out, &errOut, nil, nil)); err != nil {
+		t.Fatalf("nook list --kind login failed: %v", err)
+	}
+	if err := json.Unmarshal(out.Bytes(), &rows); err != nil || len(rows) != 3 {
+		t.Fatalf("expected 3 login entries, got len=%d err=%v", len(rows), err)
+	}
+
+	out.Reset()
+	if err := cli.Execute(ctx, []string{"list", "--kind", "ssh-key", "--password-stdin"}, h.deps("master-pass\n", &out, &errOut, nil, nil)); err != nil {
+		t.Fatalf("nook list --kind ssh-key failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "No matching Entries found.") {
+		t.Fatalf("expected empty state for --kind ssh-key, got %q", out.String())
+	}
+
+	if err := cli.Execute(ctx, []string{"list", "--kind", "totp"}, h.deps("", &out, &errOut, nil, nil)); !errors.Is(err, secret.ErrUnsupportedKind) {
+		t.Fatalf("expected ErrUnsupportedKind on nook list --kind totp before prompting, got %v", err)
 	}
 }

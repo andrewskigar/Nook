@@ -64,8 +64,10 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 	added, err := addAct.Execute(ctx, sess1, app.AddEntryInput{
 		Title:    "ProductionDB",
 		Username: "postgres",
-		Password: secret.NewString("db-super-secret"),
-		Notes:    "do not lose",
+		Login: &app.AddLoginInput{
+			Password: secret.NewString("db-super-secret"),
+			Notes:    "do not lose",
+		},
 	})
 	if err != nil {
 		t.Fatalf("AddEntry: %v", err)
