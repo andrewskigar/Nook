@@ -105,6 +105,7 @@ func newRootCommand(deps Dependencies) *cobra.Command {
 		newRestoreCommand(deps, &opts),
 		newPurgeCommand(deps, &opts),
 		newKeyCommand(deps, &opts),
+		newSSHCommand(deps, &opts),
 	)
 	return root
 }

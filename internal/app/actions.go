@@ -17,4 +17,5 @@ type Actions struct {
 	AddPasskeySlot       *AddPasskeySlot
 	ChangeMasterPassword *ChangeMasterPassword
 	RemoveKeySlot        *RemoveKeySlot
+	ExportSSHKey         *ExportSSHKey
 }
