@@ -15,6 +15,7 @@ import (
 
 	"github.com/andrewskigar/nook/internal/adapter/cli"
 	"github.com/andrewskigar/nook/internal/adapter/crypto"
+	"github.com/andrewskigar/nook/internal/adapter/identityfile"
 	"github.com/andrewskigar/nook/internal/adapter/sqlite"
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/entry"
@@ -120,6 +121,7 @@ func (h cliVaultHarness) deps(in string, out, errOut *bytes.Buffer, prompter cli
 			AddPasskeySlot:       app.NewAddPasskeySlot(h.store, h.store, h.env, h.env, h.env, h.passkeys, rand.Reader, clk),
 			ChangeMasterPassword: app.NewChangeMasterPassword(h.store, h.store, h.env, h.env, clk, app.WithChangePasswordPasskey(h.env, h.passkeys)),
 			RemoveKeySlot:        app.NewRemoveKeySlot(),
+			ExportSSHKey:         app.NewExportSSHKey(identityfile.NewWriter()),
 		},
 		Clipboard: clip,
 		Prompter:  prompter,

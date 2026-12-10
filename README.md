@@ -150,6 +150,7 @@ nook/
         ├── cli/                      # Driving Cobra CLI adapter, echo-off TTY prompter, formatters
         ├── clipboard/                # Zero-cgo Win32 & POSIX clipboard adapter
         ├── crypto/                   # Argon2id, HKDF-SHA256, XChaCha20-Poly1305 & OpenSSH SSHKeyCodec
+        ├── identityfile/             # OpenSSH identity file writer for SSH Key Export (exclusive create, owner-only modes)
         ├── passkey/                  # Zero-cgo Windows webauthn.dll PRF adapter & non-Windows fallback
         └── sqlite/                   # Pure-Go modernc.org/sqlite WAL Vault & Session adapter
 ```
@@ -225,6 +226,7 @@ nook get "GitHub" --clip
 nook get "GitHub" --clip --field username
 nook get "Prod Bastion" --clip
 nook get "Prod Bastion" --clip --field passphrase
+nook ssh export "Prod Bastion" ~/.ssh/id_prod   # writes id_prod (owner-only) + id_prod.pub; never overwrites
 
 # 6. Update Entries & inspect bounded 5-item Rotation History (Logins & API Tokens)
 nook update "GitHub" --generate --passphrase --words 4
@@ -259,6 +261,7 @@ nook key change-password
 | `nook init` | Create a new encrypted Vault with an initial Master Password Key Slot | `--label`, `--with-passkey`, `--passkey-label`, `--password-stdin`, `--json` |
 | `nook add <title>` | Add a new Active Entry (`login`, `secure-note`, `api-token`, `ssh-key`) | `--kind`, `-u/--username`, `--url`, `-t/--tag`, `--scope`, `--expires-at`, `--comment`, `--notes`, `--from-file`, `-g/--generate`, `--prompt-passphrase`, `--passphrase-stdin`, `--secret-stdin`, `--password-stdin`, `--master-password-stdin`, `--json` |
 | `nook get <selector>` | Retrieve an Active or Archived Entry by UUIDv7, prefix, or Title | `--reveal`, `--history`, `-c/--clip`, `--field` (composable with `--clip`), `-n/--no-newline`, `--json` |
+| `nook ssh export <selector> <path>` | Write an SSH Key to `<path>` (exactly as stored, owner-only) and `<path>.pub` as OpenSSH identity files; refuses to overwrite existing files | `--no-public`, `--password-stdin`, `--master-password-stdin` |
 | `nook list` | List and search Entry Metadata without decrypting Secrets | `--kind`, `-t/--tag`, `-s/--search`, `--archived`, `--trashed`, `-a/--all`, `--json` |
 | `nook update <selector>` | Modify an Active Entry's Metadata and/or typed Secret | `--title`, `-u/--username`, `--url`, `-t/--tag`, `--clear-tags`, `--scope`, `--clear-scopes`, `--expires-at`, `--clear-expires`, `--comment`, `--notes`, `--from-file`, `--prompt-secret`, `-P/--prompt-password`, `--prompt-passphrase`, `--passphrase-stdin`, `-g/--generate`, `--secret-stdin`, `--password-stdin`, `--master-password-stdin`, `--json` |
 | `nook archive <selector>` | Transition an Active Entry to Archived (read-only) | `--json` |

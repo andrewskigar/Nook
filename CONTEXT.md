@@ -60,6 +60,10 @@ _Avoid_: API key, personal access token, bearer secret
 A Secret type representing an SSH keypair credential (private key, optional key passphrase, derived public key and fingerprint, and notes, paired with the optional username and host URL in Entry Metadata).
 _Avoid_: Keypair, certificate, identity file
 
+**SSH Key Export**:
+Writing an SSH Key's private key (exactly as stored, including any key passphrase encryption) and its public key out of the Vault as OpenSSH identity files on disk, leaving the Entry unchanged.
+_Avoid_: Dump, backup, extract, download
+
 **Rotation History**:
 The bounded list of previous credential values and rotation timestamps retained inside a Login or API Token when its password or token is replaced.
 _Avoid_: Password history, audit log, changelog, versions

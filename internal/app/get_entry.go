@@ -34,31 +34,48 @@ func (a *GetEntry) Execute(ctx context.Context, session VaultSession, in GetEntr
 		return GetEntryOutput{}, errors.New("unlocked vault session is required")
 	}
 
-	metas, err := session.ListMetadata(ctx)
+	matchedMeta, err := resolveReadableMetadata(ctx, session, in.Selector)
 	if err != nil {
 		return GetEntryOutput{}, err
 	}
 
-	matchedMeta, err := entry.ResolveMetadataSelector(metas, in.Selector)
+	rehydrated, err := loadEntry(ctx, session, matchedMeta)
 	if err != nil {
-		return GetEntryOutput{}, err
-	}
-	if err := matchedMeta.EnsureSecretReadable(); err != nil {
-		return GetEntryOutput{}, err
-	}
-
-	sec, err := session.LoadSecret(ctx, matchedMeta.ID)
-	if err != nil {
-		return GetEntryOutput{}, err
-	}
-
-	rehydrated, err := entry.Rehydrate(matchedMeta, sec)
-	if err != nil {
-		sec.Zero()
 		return GetEntryOutput{}, err
 	}
 
 	return GetEntryOutput{
 		Entry: rehydrated,
 	}, nil
+}
+
+// resolveReadableMetadata resolves an Entry selector against Entry Metadata only (no Secret is decrypted)
+// and enforces the secret-readability rule (Active and Archived allowed, Trashed rejected).
+func resolveReadableMetadata(ctx context.Context, session VaultSession, selector string) (entry.Metadata, error) {
+	metas, err := session.ListMetadata(ctx)
+	if err != nil {
+		return entry.Metadata{}, err
+	}
+	matchedMeta, err := entry.ResolveMetadataSelector(metas, selector)
+	if err != nil {
+		return entry.Metadata{}, err
+	}
+	if err := matchedMeta.EnsureSecretReadable(); err != nil {
+		return entry.Metadata{}, err
+	}
+	return matchedMeta, nil
+}
+
+// loadEntry decrypts the single Secret belonging to meta and rehydrates the Entry (callers must invoke Entry.Zero()).
+func loadEntry(ctx context.Context, session VaultSession, meta entry.Metadata) (*entry.Entry, error) {
+	sec, err := session.LoadSecret(ctx, meta.ID)
+	if err != nil {
+		return nil, err
+	}
+	rehydrated, err := entry.Rehydrate(meta, sec)
+	if err != nil {
+		sec.Zero()
+		return nil, err
+	}
+	return rehydrated, nil
 }

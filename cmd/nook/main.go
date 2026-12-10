@@ -11,6 +11,7 @@ import (
 	"github.com/andrewskigar/nook/internal/adapter/cli"
 	"github.com/andrewskigar/nook/internal/adapter/clipboard"
 	"github.com/andrewskigar/nook/internal/adapter/crypto"
+	"github.com/andrewskigar/nook/internal/adapter/identityfile"
 	"github.com/andrewskigar/nook/internal/adapter/passkey"
 	"github.com/andrewskigar/nook/internal/adapter/sqlite"
 	"github.com/andrewskigar/nook/internal/app"
@@ -69,6 +70,7 @@ func run() int {
 		AddPasskeySlot:       app.NewAddPasskeySlot(store, store, envelope, envelope, envelope, passkeys, rand.Reader, clock),
 		ChangeMasterPassword: app.NewChangeMasterPassword(store, store, envelope, envelope, clock, app.WithChangePasswordPasskey(envelope, passkeys)),
 		RemoveKeySlot:        app.NewRemoveKeySlot(),
+		ExportSSHKey:         app.NewExportSSHKey(identityfile.NewWriter()),
 	}
 
 	err := cli.Execute(ctx, os.Args[1:], cli.Dependencies{
