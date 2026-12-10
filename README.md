@@ -20,7 +20,7 @@ It protects secrets offline inside a single portable SQLite-backed **Vault** usi
 - **SSH Key Export**: `nook ssh export <selector> [path]` writes a stored SSH Key out as ready-to-use OpenSSH identity files: the private key exactly as stored (key passphrase encryption preserved, LF line endings, trailing newline) plus `<path>.pub`, defaulting to `~/.ssh/id_ed25519` / `id_rsa` / `id_ecdsa` by key type. Private keys are created owner-only from the first byte (Unix `0600`; Windows protected DACL for the user, SYSTEM, and Administrators), so `ssh` accepts them immediately. Existing files are never overwritten unless `--force`, which replaces both files atomically via temporary files.
 - **Bounded Rotation History**: Rotating a **Login** password or **API Token** value via `nook update` automatically retains up to the 5 most recent prior credentials with rotation timestamps inside the encrypted Secret envelope (`nook get --history`).
 - **Standalone Secret Generator**: Generate unbiased `crypto/rand` character passwords or multi-word EFF **Passphrases** (`nook generate`) under a validated **Password Policy** without needing an initialized or unlocked Vault.
-- **Strict CLI & Memory Hygiene**: Plaintext secrets are never accepted via CLI flags (`os.Args`), `nook get` masks sensitive fields (`••••••••`) by default, `nook get <ssh-key> --clip` safely copies the public key by default, `nook ssh export` writes key material only to the identity file (never to stdout or stderr), and sensitive buffers (`*secret.Bytes`, `Vault Key`, HKDF subkeys, exported key buffers) wipe backing memory via `clear()` on cleanup and redact `fmt` output as `[REDACTED]`.
+- **Strict CLI & Memory Hygiene**: Plaintext secrets are never accepted via CLI flags (`os.Args`), `nook get` masks sensitive Secret Fields (`••••••••`) by default without ever turning them into strings, `nook get <ssh-key> --clip` copies the public key (an SSH Key's Primary Field) by default, `nook ssh export` writes key material only to the identity file (never to stdout or stderr), Secrets are encoded to and decoded from the Vault format straight from and into `*secret.Bytes` (no immutable Go string copies), and sensitive buffers (`*secret.Bytes`, `Vault Key`, HKDF subkeys, exported key buffers) wipe backing memory via `clear()` on cleanup and redact `fmt` output as `[REDACTED]`.
 - **100% Pure Go & Adapter-Isolated Core**: `internal/domain` imports **zero** external packages; the entire binary compiles with `CGO_ENABLED=0` across Windows, Linux, and macOS, and `app.Actions` can be driven in-process by future Web Service (HTTP/gRPC) or Desktop GUI adapters without touching domain or application code.
 
 ---
@@ -43,19 +43,21 @@ flowchart TB
     subgraph App["internal/app (Usecase / Action Layer)"]
         Actions["app.Actions (GeneratePassword, InitVault, UnlockVault, AddEntry, GetEntry, ListEntries, UpdateEntry, ArchiveEntry, DeleteEntry, RestoreEntry, PurgeEntries, ListKeySlots, AddPasskeySlot, ChangeMasterPassword, RemoveKeySlot, ExportSSHKey)"]
         Auth["VaultKeyAuthenticator (Vault path + Unlock Credential → Vault Key; shared by UnlockVault, AddPasskeySlot, ChangeMasterPassword)"]
+        Sources["Credential sources (ExplicitPassword / GeneratedPassword, GenerateSSHKey / ImportSSHKey; sealed per-kind Add & Update Secret inputs)"]
         Ports["Narrow Consumer-Defined Ports (VaultSession, VaultCreator, VaultMetadataReader, PasskeyProvider, SSHKeyCodec, IdentityFileWriter, EntropySource, Clock)"]
     end
 
     subgraph Domain["internal/domain (Pure Go Stdlib DDD Core)"]
         DID["id: RFC 9562 UUIDv7"]
-        DSecret["secret: Bytes (zeroing), Login, SecureNote, APIToken, SSHKey, RotationHistory, PasswordPolicy"]
+        DSecret["secret: Bytes (zeroing), Login, SecureNote, APIToken, SSHKey (SSH Key Material), RotationHistory, per-kind Changes, Secret Fields, PasswordPolicy"]
         DEntry["entry: Entry Aggregate, Metadata, Filter, Lifecycle"]
         DVault["vault: Header, KeySlot, Lockout Invariants"]
     end
 
     subgraph Driven["Driven Adapters (Outbound)"]
         ASQL["internal/adapter/sqlite (modernc.org/sqlite WAL)"]
-        ACrypto["internal/adapter/crypto (Argon2id + HKDF + XChaCha20-Poly1305 + OpenSSH)"]
+        ACrypto["internal/adapter/crypto (Argon2id + HKDF + XChaCha20-Poly1305 AEAD/AAD + OpenSSH)"]
+        ACodec["internal/adapter/entrycodec (versioned Entry format: Metadata & Secret ⇄ plaintext bytes)"]
         APasskey["internal/adapter/passkey (Windows webauthn.dll PRF)"]
         AClip["internal/adapter/clipboard (Win32 / POSIX Clipboard)"]
         AIdent["internal/adapter/identityfile (OpenSSH identity files: owner-only modes / Windows DACL)"]
@@ -74,7 +76,9 @@ flowchart TB
     Future -.-> Actions
 
     Actions --> Auth
+    Actions --> Sources
     Auth --> Ports
+    Sources --> Ports
     Actions --> Ports
     Actions --> DID
     Actions --> DSecret
@@ -83,6 +87,7 @@ flowchart TB
 
     ASQL -.->|implements| Ports
     ACrypto -.->|implements| Ports
+    ACrypto --> ACodec
     APasskey -.->|implements| Ports
     AIdent -.->|implements| Ports
 ```
@@ -103,9 +108,15 @@ flowchart LR
     VK --> MetaKey["Metadata Subkey (HKDF-SHA256)"]
     VK --> SecKey["Secret Subkey (HKDF-SHA256)"]
 
+    Codec["entrycodec: versioned plaintext (Metadata JSON / per-kind Secret JSON)"]
+
     MetaKey --> MetaBlob["meta_ciphertext (XChaCha20-Poly1305 + AAD)"]
     SecKey --> SecBlob["secret_ciphertext (XChaCha20-Poly1305 + AAD)"]
+    Codec -->|sealed as| MetaBlob
+    Codec -->|sealed as| SecBlob
 ```
+
+`internal/adapter/entrycodec` owns the plaintext Entry format: a `{"v","kind","data"}` envelope with one explicit, pinned data shape per Secret kind (fixtures under `internal/adapter/entrycodec/testdata/`). `EntryCipher` in `internal/adapter/crypto` only seals and opens those bytes. Sensitive values travel between the format and `*secret.Bytes` without passing through Go strings.
 
 ### 3. Three-State Entry Lifecycle
 
@@ -149,14 +160,15 @@ nook/
 └── internal/
     ├── domain/                       # Pure Go DDD core (zero third-party imports)
     │   ├── id/                       # Time-ordered RFC 9562 UUIDv7 value object
-    │   ├── secret/                   # Zeroing Bytes, Login, SecureNote, APIToken, SSHKey, RotationHistory, PasswordPolicy
+    │   ├── secret/                   # Zeroing Bytes, Login, SecureNote, APIToken, SSHKey, RotationHistory, per-kind Changes, Secret Fields, PasswordPolicy
     │   ├── entry/                    # Entry aggregate, Metadata, lifecycle transitions, selector resolution, Filter
     │   └── vault/                    # Header, KeySlot (Argon2 & Passkey params), last-slot lockout guard
     ├── app/                          # Single-purpose Usecase Actions & consumer-defined ports
     └── adapter/
         ├── cli/                      # Driving Cobra CLI adapter, echo-off TTY prompter, formatters
         ├── clipboard/                # Zero-cgo Win32 & POSIX clipboard adapter
-        ├── crypto/                   # Argon2id, HKDF-SHA256, XChaCha20-Poly1305 & OpenSSH SSHKeyCodec
+        ├── crypto/                   # Argon2id, HKDF-SHA256, XChaCha20-Poly1305 EntryCipher & OpenSSH SSHKeyCodec
+        ├── entrycodec/               # Versioned plaintext Entry format (pinned per-kind shapes, string-free secrets)
         ├── identityfile/             # OpenSSH identity file writer for SSH Key Export (exclusive create, owner-only modes)
         ├── passkey/                  # Zero-cgo Windows webauthn.dll PRF adapter & non-Windows fallback
         └── sqlite/                   # Pure-Go modernc.org/sqlite WAL Vault & Session adapter
@@ -269,7 +281,7 @@ nook key change-password
 | `nook generate` | Generate a character password or EFF Passphrase without a Vault | `-l/--length`, `--no-upper`, `--no-lower`, `--no-digits`, `--no-symbols`, `--exclude-ambiguous`, `-p/--passphrase`, `-w/--words`, `-s/--separator`, `-c/--clip`, `-n/--no-newline`, `--json` |
 | `nook init` | Create a new encrypted Vault with an initial Master Password Key Slot | `--label`, `--with-passkey`, `--passkey-label`, `--password-stdin`, `--json` |
 | `nook add <title>` | Add a new Active Entry (`login`, `secure-note`, `api-token`, `ssh-key`) | `--kind`, `-u/--username`, `--url`, `-t/--tag`, `--scope`, `--expires-at`, `--comment`, `--notes`, `--from-file`, `-g/--generate`, `--prompt-passphrase`, `--passphrase-stdin`, `--secret-stdin`, `--password-stdin`, `--master-password-stdin`, `--json` |
-| `nook get <selector>` | Retrieve an Active or Archived Entry by UUIDv7, prefix, or Title | `--reveal`, `--history`, `-c/--clip`, `--field` (composable with `--clip`), `-n/--no-newline`, `--json` |
+| `nook get <selector>` | Retrieve an Active or Archived Entry by UUIDv7, prefix, or Title; `--clip` without `--field` copies the kind's Primary Field (password, content, token, or SSH public key) | `--reveal`, `--history`, `-c/--clip`, `--field` (a Secret Field such as `password`, `token`, `public_key` / `public-key`, or Metadata such as `username`; composable with `--clip`), `-n/--no-newline`, `--json` |
 | `nook ssh export <selector> [path]` | Write an SSH Key to `[path]` (exactly as stored, owner-only) and `[path].pub` as OpenSSH identity files; defaults to `~/.ssh/id_ed25519` / `id_rsa` / `id_ecdsa` by key type; refuses to overwrite existing files unless `--force` (atomic temp-file replace) | `--no-public`, `-f/--force`, `--password-stdin`, `--master-password-stdin` |
 | `nook list` | List and search Entry Metadata without decrypting Secrets | `--kind`, `-t/--tag`, `-s/--search`, `--archived`, `--trashed`, `-a/--all`, `--json` |
 | `nook update <selector>` | Modify an Active Entry's Metadata and/or typed Secret | `--title`, `-u/--username`, `--url`, `-t/--tag`, `--clear-tags`, `--scope`, `--clear-scopes`, `--expires-at`, `--clear-expires`, `--comment`, `--notes`, `--from-file`, `--prompt-secret`, `-P/--prompt-password`, `--prompt-passphrase`, `--passphrase-stdin`, `-g/--generate`, `--secret-stdin`, `--password-stdin`, `--master-password-stdin`, `--json` |
@@ -301,12 +313,20 @@ golangci-lint run ./...
 go list -f "{{.ImportPath}}: {{.Imports}}" ./internal/domain/...
 ```
 
+Two test suites pin output byte-for-byte against checked-in files, so format drift fails CI:
+
+- `internal/adapter/entrycodec/testdata/*.json`: the plaintext Entry format every existing Vault depends on. Regenerate only for a deliberate format change: `go test ./internal/adapter/crypto/ -run PinnedPlaintext -record-entry-format`.
+- `internal/adapter/cli/testdata/get/*.golden`: `nook get` `--json`, `--field`, and `--clip` output per Secret kind. Regenerate after a deliberate output change: `go test ./internal/adapter/cli/ -run PinsJSON -update-get-goldens`.
+
 ---
 
 ## Extending Nook
 
 - **Adding a Web Service or Desktop GUI**: Construct the same `app.Actions` struct wired in `cmd/nook/main.go` and mount an HTTP/gRPC or GUI (e.g., Wails/Fyne) driving adapter under `internal/adapter/`. Long-lived processes can hold an unlocked `app.VaultSession` in memory with an idle auto-lock timer calling `session.Close()` to wipe HKDF subkeys.
-- **Adding Additional Secret Kinds**: Implement the `secret.Value` interface (`Kind()`, `Validate()`, `Zero()`) in `internal/domain/secret` and add its versioned JSON discriminator case in `internal/adapter/crypto/entry_cipher.go`—no SQLite table migration or `Entry` aggregate restructuring required.
+- **Adding Additional Secret Kinds**: No SQLite table migration or `Entry` aggregate restructuring is required. Each step lives with the kind:
+  1. In `internal/domain/secret`, add the `Kind` constant (and accept it in `Kind.IsValid`) and a type implementing `secret.Value` (`Kind()`, `Validate()`, `Zero()`, and `Fields(at)` listing its Secret Fields and Primary Field), plus a `secret.Change` type that owns its update rules.
+  2. In `internal/adapter/entrycodec/secret_shapes.go`, add its explicit storage shape (encode and decode), then pin it: add an input to `formatFixtureSecrets` in `internal/adapter/crypto/entry_cipher_format_test.go` and record its fixture with `-record-entry-format`.
+  3. In `internal/app`, add its `AddSecretInput` and `UpdateSecretInput` implementations; in `internal/adapter/cli`, add its `add` / `update` flags. `nook get` renders the new kind from its Secret Fields with no further changes.
 
 ## Documentation
 
