@@ -1,4 +1,8 @@
 // Package identityfile is the filesystem driven adapter that writes OpenSSH identity files for SSH Key Export.
+//
+// Private identity files and private directories are created owner-only from their first byte: Unix mode
+// 0600/0700, or on Windows a protected DACL (inheritance disabled) granting only the current user, SYSTEM, and
+// Administrators, supplied in the create call itself. The platform-specific creation lives in owner_only_*.go.
 package identityfile
 
 import (
@@ -9,12 +13,8 @@ import (
 	"github.com/andrewskigar/nook/internal/app"
 )
 
-const (
-	// privateFileMode is the owner-only mode OpenSSH requires for private identity files.
-	privateFileMode fs.FileMode = 0o600
-	// publicFileMode matches the mode ssh-keygen gives public key files.
-	publicFileMode fs.FileMode = 0o644
-)
+// publicFileMode matches the mode ssh-keygen gives public key files.
+const publicFileMode fs.FileMode = 0o644
 
 // Writer implements app.IdentityFileWriter on the local filesystem.
 type Writer struct{}
@@ -40,12 +40,12 @@ func (w *Writer) Exists(path string) (bool, error) {
 
 // WritePrivate exclusively creates path with owner-only permissions and writes content.
 func (w *Writer) WritePrivate(path string, content []byte) error {
-	return writeExclusive(path, content, privateFileMode)
+	return writeExclusive(path, content, createOwnerOnlyFile)
 }
 
 // WritePublic exclusively creates path with world-readable permissions and writes content.
 func (w *Writer) WritePublic(path string, content []byte) error {
-	return writeExclusive(path, content, publicFileMode)
+	return writeExclusive(path, content, createPublicFile)
 }
 
 // Remove deletes path.
@@ -53,12 +53,17 @@ func (w *Writer) Remove(path string) error {
 	return os.Remove(path)
 }
 
-// writeExclusive creates path with O_EXCL, so an existing file (or one created by a racing process after the
-// caller's existence check) is never overwritten. The mode is passed to the create call so the file never exists
-// with looser permissions, then pinned with Chmod on the open handle so the process umask cannot alter it.
-// A failure after creation removes the partially written file.
-func writeExclusive(path string, content []byte, mode fs.FileMode) (err error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+// CreatePrivateDir creates the directory path, which must not already exist, with owner-only permissions applied
+// at creation. Its parent is never created.
+func (w *Writer) CreatePrivateDir(path string) error {
+	return createOwnerOnlyDir(path)
+}
+
+// writeExclusive creates path through create, which must fail with an error matching fs.ErrExist when path
+// already exists, so an existing file (or one created by a racing process after the caller's existence check) is
+// never overwritten. A failure after creation removes the partially written file.
+func writeExclusive(path string, content []byte, create func(string) (*os.File, error)) (err error) {
+	f, err := create(path)
 	if err != nil {
 		return err
 	}
@@ -69,9 +74,6 @@ func writeExclusive(path string, content []byte, mode fs.FileMode) (err error) {
 		}
 	}()
 
-	if err := f.Chmod(mode); err != nil {
-		return err
-	}
 	if _, err := f.Write(content); err != nil {
 		return err
 	}
@@ -79,4 +81,26 @@ func writeExclusive(path string, content []byte, mode fs.FileMode) (err error) {
 		return err
 	}
 	return f.Close()
+}
+
+// createPublicFile exclusively creates a public key file with mode 0644, pinned with Chmod on the open handle so
+// the process umask cannot alter it. On Windows the mode only controls the read-only attribute, and the file keeps
+// the ACL it inherits from its directory, which is what ssh-keygen produces there too.
+func createPublicFile(path string) (*os.File, error) {
+	return openExclusive(path, publicFileMode)
+}
+
+// openExclusive creates path with O_EXCL, passing mode to the create call and then pinning it with Chmod on the
+// open handle. The pinned mode is never looser than the creation mode, so there is no window of wider access.
+func openExclusive(path string, mode fs.FileMode) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.Chmod(mode); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return nil, err
+	}
+	return f, nil
 }
