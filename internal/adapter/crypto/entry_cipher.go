@@ -4,14 +4,13 @@ import (
 	"crypto/hkdf"
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"time"
 
 	"golang.org/x/crypto/chacha20poly1305"
 
+	"github.com/andrewskigar/nook/internal/adapter/entrycodec"
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/secret"
@@ -37,59 +36,6 @@ type EntryCipher struct {
 	metaKey       []byte
 	secretKey     []byte
 	closed        bool
-}
-
-type versionedEnvelope struct {
-	Version uint32          `json:"v"`
-	Kind    secret.Kind     `json:"kind"`
-	Data    json.RawMessage `json:"data"`
-}
-
-type metadataPayloadJSON struct {
-	ID         string       `json:"id"`
-	Title      string       `json:"title"`
-	Username   string       `json:"username,omitempty"`
-	PrimaryURL string       `json:"primary_url,omitempty"`
-	Tags       []string     `json:"tags,omitempty"`
-	Status     entry.Status `json:"status"`
-	CreatedAt  time.Time    `json:"created_at"`
-	UpdatedAt  time.Time    `json:"updated_at"`
-}
-
-type passwordHistoryJSON struct {
-	Password  string    `json:"password"`
-	RotatedAt time.Time `json:"rotated_at"`
-}
-
-type loginPayloadJSON struct {
-	Password string                `json:"password"`
-	Notes    string                `json:"notes,omitempty"`
-	History  []passwordHistoryJSON `json:"history,omitempty"`
-}
-
-type secureNotePayloadJSON struct {
-	Content string `json:"content"`
-}
-
-type tokenHistoryJSON struct {
-	Token     string    `json:"token"`
-	RotatedAt time.Time `json:"rotated_at"`
-}
-
-type apiTokenPayloadJSON struct {
-	Token     string             `json:"token"`
-	Scopes    []string           `json:"scopes,omitempty"`
-	ExpiresAt *time.Time         `json:"expires_at,omitempty"`
-	Notes     string             `json:"notes,omitempty"`
-	History   []tokenHistoryJSON `json:"history,omitempty"`
-}
-
-type sshKeyPayloadJSON struct {
-	PrivateKey  string `json:"private_key"`
-	Passphrase  string `json:"passphrase,omitempty"`
-	PublicKey   string `json:"public_key"`
-	Fingerprint string `json:"fingerprint"`
-	Notes       string `json:"notes,omitempty"`
 }
 
 // NewEntryCipher derives distinct 256-bit HKDF-SHA256 Metadata and Secret subkeys from vaultKey.
@@ -143,42 +89,19 @@ func (c *EntryCipher) Zero() {
 	c.closed = true
 }
 
-// SealMetadata serializes Entry Metadata as a versioned JSON envelope and encrypts it under the Metadata subkey.
+// SealMetadata encodes Entry Metadata in the pinned Entry format and encrypts it under the Metadata subkey.
 func (c *EntryCipher) SealMetadata(meta entry.Metadata) ([]byte, error) {
 	if c == nil || c.closed {
 		return nil, ErrCipherClosed
 	}
-	if err := meta.Validate(); err != nil {
+	plain, err := entrycodec.EncodeMetadata(c.formatVersion, meta)
+	if err != nil {
 		return nil, err
 	}
-
-	dataBytes, err := json.Marshal(metadataPayloadJSON{
-		ID:         meta.ID.String(),
-		Title:      meta.Title,
-		Username:   meta.Username,
-		PrimaryURL: meta.PrimaryURL,
-		Tags:       entry.NormalizeTags(meta.Tags),
-		Status:     meta.Status,
-		CreatedAt:  meta.CreatedAt.UTC(),
-		UpdatedAt:  meta.UpdatedAt.UTC(),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("encode metadata payload: %w", err)
-	}
-	defer clear(dataBytes)
-
-	envBytes, err := json.Marshal(versionedEnvelope{
-		Version: c.formatVersion,
-		Kind:    meta.Kind,
-		Data:    dataBytes,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("encode metadata envelope: %w", err)
-	}
-	defer clear(envBytes)
+	defer clear(plain)
 
 	aad := encodeEntryAAD(c.formatVersion, c.vaultID, meta.ID, blobKindMetadata)
-	return sealXChaCha20Poly1305(c.entropy, c.metaKey, envBytes, aad)
+	return sealXChaCha20Poly1305(c.entropy, c.metaKey, plain, aad)
 }
 
 // OpenMetadata authenticates and decrypts Entry Metadata using the Metadata subkey without touching any Secret.
@@ -194,43 +117,20 @@ func (c *EntryCipher) OpenMetadata(entryID id.UUID, blob []byte) (entry.Metadata
 	}
 	defer clear(plain)
 
-	var env versionedEnvelope
-	if err := json.Unmarshal(plain, &env); err != nil {
-		return entry.Metadata{}, fmt.Errorf("decode metadata envelope: %w", err)
-	}
-	defer clear(env.Data)
-
-	if env.Version != c.formatVersion {
-		return entry.Metadata{}, fmt.Errorf("unexpected metadata envelope version: %d", env.Version)
-	}
-
-	var payload metadataPayloadJSON
-	if err := json.Unmarshal(env.Data, &payload); err != nil {
-		return entry.Metadata{}, fmt.Errorf("decode metadata payload: %w", err)
-	}
-	parsedID, err := id.Parse(payload.ID)
-	if err != nil || parsedID != entryID {
+	meta, err := entrycodec.DecodeMetadata(c.formatVersion, plain)
+	if errors.Is(err, entrycodec.ErrInvalidEntryID) {
 		return entry.Metadata{}, ErrAuthenticationFailed
 	}
-
-	meta := entry.Metadata{
-		ID:         entryID,
-		Title:      payload.Title,
-		Kind:       env.Kind,
-		Username:   payload.Username,
-		PrimaryURL: payload.PrimaryURL,
-		Tags:       entry.NormalizeTags(payload.Tags),
-		Status:     payload.Status,
-		CreatedAt:  payload.CreatedAt.UTC(),
-		UpdatedAt:  payload.UpdatedAt.UTC(),
-	}
-	if err := meta.Validate(); err != nil {
+	if err != nil {
 		return entry.Metadata{}, err
+	}
+	if meta.ID != entryID {
+		return entry.Metadata{}, ErrAuthenticationFailed
 	}
 	return meta, nil
 }
 
-// SealSecret serializes a typed Entry Secret as a versioned, kind-discriminated JSON envelope and encrypts it under the Secret subkey.
+// SealSecret encodes a typed Entry Secret in the pinned Entry format and encrypts it under the Secret subkey.
 func (c *EntryCipher) SealSecret(entryID id.UUID, sec secret.Value) ([]byte, error) {
 	if c == nil || c.closed {
 		return nil, ErrCipherClosed
@@ -238,87 +138,14 @@ func (c *EntryCipher) SealSecret(entryID id.UUID, sec secret.Value) ([]byte, err
 	if entryID.IsZero() {
 		return nil, errors.New("entry ID is required")
 	}
-	if sec == nil {
-		return nil, entry.ErrMissingSecret
-	}
-	if err := sec.Validate(); err != nil {
+	plain, err := entrycodec.EncodeSecret(c.formatVersion, sec)
+	if err != nil {
 		return nil, err
 	}
-
-	var (
-		dataBytes []byte
-		err       error
-	)
-	switch v := sec.(type) {
-	case *secret.Login:
-		hist := make([]passwordHistoryJSON, 0, len(v.History))
-		for _, h := range v.History {
-			hist = append(hist, passwordHistoryJSON{
-				Password:  h.Value.UnsafeString(),
-				RotatedAt: h.RotatedAt.UTC(),
-			})
-		}
-		dataBytes, err = json.Marshal(loginPayloadJSON{
-			Password: v.Password.UnsafeString(),
-			Notes:    v.Notes,
-			History:  hist,
-		})
-	case *secret.SecureNote:
-		dataBytes, err = json.Marshal(secureNotePayloadJSON{
-			Content: v.Content.UnsafeString(),
-		})
-	case *secret.APIToken:
-		hist := make([]tokenHistoryJSON, 0, len(v.History))
-		for _, h := range v.History {
-			hist = append(hist, tokenHistoryJSON{
-				Token:     h.Value.UnsafeString(),
-				RotatedAt: h.RotatedAt.UTC(),
-			})
-		}
-		var expUTC *time.Time
-		if v.ExpiresAt != nil {
-			u := v.ExpiresAt.UTC()
-			expUTC = &u
-		}
-		dataBytes, err = json.Marshal(apiTokenPayloadJSON{
-			Token:     v.Token.UnsafeString(),
-			Scopes:    secret.NormalizeScopes(v.Scopes),
-			ExpiresAt: expUTC,
-			Notes:     v.Notes,
-			History:   hist,
-		})
-	case *secret.SSHKey:
-		var passStr string
-		if v.Passphrase != nil {
-			passStr = v.Passphrase.UnsafeString()
-		}
-		dataBytes, err = json.Marshal(sshKeyPayloadJSON{
-			PrivateKey:  v.PrivateKey.UnsafeString(),
-			Passphrase:  passStr,
-			PublicKey:   v.PublicKey,
-			Fingerprint: v.Fingerprint,
-			Notes:       v.Notes,
-		})
-	default:
-		return nil, fmt.Errorf("%w: %q", secret.ErrUnsupportedKind, sec.Kind())
-	}
-	if err != nil {
-		return nil, fmt.Errorf("encode secret payload: %w", err)
-	}
-	defer clear(dataBytes)
-
-	envBytes, err := json.Marshal(versionedEnvelope{
-		Version: c.formatVersion,
-		Kind:    sec.Kind(),
-		Data:    dataBytes,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("encode secret envelope: %w", err)
-	}
-	defer clear(envBytes)
+	defer clear(plain)
 
 	aad := encodeEntryAAD(c.formatVersion, c.vaultID, entryID, blobKindSecret)
-	return sealXChaCha20Poly1305(c.entropy, c.secretKey, envBytes, aad)
+	return sealXChaCha20Poly1305(c.entropy, c.secretKey, plain, aad)
 }
 
 // OpenSecret authenticates and decrypts an Entry's Secret ciphertext into its concrete domain Secret type.
@@ -334,85 +161,7 @@ func (c *EntryCipher) OpenSecret(entryID id.UUID, blob []byte) (secret.Value, er
 	}
 	defer clear(plain)
 
-	var env versionedEnvelope
-	if err := json.Unmarshal(plain, &env); err != nil {
-		return nil, fmt.Errorf("decode secret envelope: %w", err)
-	}
-	defer clear(env.Data)
-
-	if env.Version != c.formatVersion {
-		return nil, fmt.Errorf("unexpected secret envelope version: %d", env.Version)
-	}
-
-	switch env.Kind {
-	case secret.KindLogin:
-		var payload loginPayloadJSON
-		if err := json.Unmarshal(env.Data, &payload); err != nil {
-			return nil, fmt.Errorf("decode login secret: %w", err)
-		}
-		login, err := secret.NewLogin(secret.NewString(payload.Password), payload.Notes)
-		if err != nil {
-			return nil, err
-		}
-		if len(payload.History) > 0 {
-			hist := make([]secret.RotationHistoryEntry, 0, len(payload.History))
-			for _, h := range payload.History {
-				hist = append(hist, secret.RotationHistoryEntry{
-					Value:     secret.NewString(h.Password),
-					RotatedAt: h.RotatedAt.UTC(),
-				})
-			}
-			login.History = hist
-		}
-		return login, nil
-	case secret.KindSecureNote:
-		var payload secureNotePayloadJSON
-		if err := json.Unmarshal(env.Data, &payload); err != nil {
-			return nil, fmt.Errorf("decode secure note secret: %w", err)
-		}
-		return secret.NewSecureNote(secret.NewString(payload.Content))
-	case secret.KindAPIToken:
-		var payload apiTokenPayloadJSON
-		if err := json.Unmarshal(env.Data, &payload); err != nil {
-			return nil, fmt.Errorf("decode api token secret: %w", err)
-		}
-		tok, err := secret.NewAPIToken(secret.NewString(payload.Token), payload.Scopes, payload.ExpiresAt, payload.Notes)
-		if err != nil {
-			return nil, err
-		}
-		if len(payload.History) > 0 {
-			hist := make([]secret.RotationHistoryEntry, 0, len(payload.History))
-			for _, h := range payload.History {
-				hist = append(hist, secret.RotationHistoryEntry{
-					Value:     secret.NewString(h.Token),
-					RotatedAt: h.RotatedAt.UTC(),
-				})
-			}
-			tok.History = hist
-		}
-		return tok, nil
-	case secret.KindSSHKey:
-		var payload sshKeyPayloadJSON
-		if err := json.Unmarshal(env.Data, &payload); err != nil {
-			return nil, fmt.Errorf("decode ssh key secret: %w", err)
-		}
-		var passBytes *secret.Bytes
-		if payload.Passphrase != "" {
-			passBytes = secret.NewString(payload.Passphrase)
-		}
-		material, err := secret.NewSSHKeyMaterial(
-			secret.NewString(payload.PrivateKey),
-			passBytes,
-			payload.PublicKey,
-			payload.Fingerprint,
-		)
-		if err != nil {
-			return nil, err
-		}
-		return secret.NewSSHKey(material, payload.Notes)
-	default:
-		return nil, fmt.Errorf("%w: %q", secret.ErrUnsupportedKind, env.Kind)
-	}
+	return entrycodec.DecodeSecret(c.formatVersion, plain)
 }
 
 func encodeEntryAAD(version uint32, vaultID, entryID id.UUID, blobKind string) []byte {

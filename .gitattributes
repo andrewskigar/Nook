@@ -1,1 +1,2 @@
 *.golden text eol=lf
+internal/adapter/entrycodec/testdata/*.json -text
