@@ -74,15 +74,16 @@ func run() int {
 	}
 
 	err := cli.Execute(ctx, os.Args[1:], cli.Dependencies{
-		Actions:   actions,
-		Clipboard: clipboard.NewOS(),
-		Prompter:  cli.NewTerminalPrompter(os.Stdin, os.Stderr),
-		Clock:     clock,
-		Getenv:    os.Getenv,
-		In:        os.Stdin,
-		Out:       os.Stdout,
-		Err:       os.Stderr,
-		Version:   resolveVersion(),
+		Actions:     actions,
+		Clipboard:   clipboard.NewOS(),
+		Prompter:    cli.NewTerminalPrompter(os.Stdin, os.Stderr),
+		Clock:       clock,
+		Getenv:      os.Getenv,
+		UserHomeDir: os.UserHomeDir,
+		In:          os.Stdin,
+		Out:         os.Stdout,
+		Err:         os.Stderr,
+		Version:     resolveVersion(),
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)

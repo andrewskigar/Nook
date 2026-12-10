@@ -63,6 +63,8 @@ type cliVaultHarness struct {
 	passkeys  *cliFakePasskeyProvider
 	clock     app.Clock
 	extraEnv  map[string]string
+	// home is returned by the injected UserHomeDir lookup; when empty the lookup fails so tests never touch the real home.
+	home string
 }
 
 func newCLIVaultHarness(t *testing.T, masterPassword string) cliVaultHarness {
@@ -136,6 +138,12 @@ func (h cliVaultHarness) deps(in string, out, errOut *bytes.Buffer, prompter cli
 				return h.vaultPath
 			}
 			return ""
+		},
+		UserHomeDir: func() (string, error) {
+			if h.home == "" {
+				return "", errors.New("home directory not configured in test harness")
+			}
+			return h.home, nil
 		},
 		In:  strings.NewReader(in),
 		Out: out,
