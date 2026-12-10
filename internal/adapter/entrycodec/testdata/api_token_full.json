@@ -1,0 +1,1 @@
+{"v":1,"kind":"api-token","data":{"token":"tok-\u003clive\u003e\u0026","scopes":["repo","User.Read"],"expires_at":"2027-02-28T23:00:00Z","notes":"rotate quarterly","history":[{"token":"tok-old","rotated_at":"2026-12-02T09:30:00Z"}]}}
