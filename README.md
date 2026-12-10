@@ -17,9 +17,10 @@ It protects secrets offline inside a single portable SQLite-backed **Vault** usi
 - **Metadata-Only Browsing**: **Entry Metadata** and **Secrets** are encrypted under distinct HKDF-SHA256 subkeys as separate `XChaCha20-Poly1305` ciphertexts bound via Associated Data (`VaultID || EntryID || BlobKind || FormatVersion`). `nook list` and ambiguous selector checks never even read or decrypt `secret_ciphertext` blobs.
 - **Three-State Entry Lifecycle**: Manage Entries across `Active`, `Archived` (read-only historical reference), and `Trashed` (soft-deleted, Secret access blocked) with uniform `Restore` and explicit `Purge`.
 - **Typed Secret Kinds**: Store and manage **Logins** (`login`), multi-line **Secure Notes** (`secure-note`), **API Tokens** (`api-token`) with case-preserving scopes and advisory expiration tracking, and **SSH Keys** (`ssh-key`) with inline Ed25519 keypair generation, OpenSSH/PEM import validation (Ed25519, RSA, ECDSA), derived `authorized_keys` public keys and `SHA256:...` fingerprints, and safe public-key clipboard defaults.
+- **SSH Key Export**: `nook ssh export <selector> [path]` writes a stored SSH Key out as ready-to-use OpenSSH identity files: the private key exactly as stored (key passphrase encryption preserved, LF line endings, trailing newline) plus `<path>.pub`, defaulting to `~/.ssh/id_ed25519` / `id_rsa` / `id_ecdsa` by key type. Private keys are created owner-only from the first byte (Unix `0600`; Windows protected DACL for the user, SYSTEM, and Administrators), so `ssh` accepts them immediately. Existing files are never overwritten unless `--force`, which replaces both files atomically via temporary files.
 - **Bounded Rotation History**: Rotating a **Login** password or **API Token** value via `nook update` automatically retains up to the 5 most recent prior credentials with rotation timestamps inside the encrypted Secret envelope (`nook get --history`).
 - **Standalone Secret Generator**: Generate unbiased `crypto/rand` character passwords or multi-word EFF **Passphrases** (`nook generate`) under a validated **Password Policy** without needing an initialized or unlocked Vault.
-- **Strict CLI & Memory Hygiene**: Plaintext secrets are never accepted via CLI flags (`os.Args`), `nook get` masks sensitive fields (`••••••••`) by default, `nook get <ssh-key> --clip` safely copies the public key by default, and sensitive buffers (`*secret.Bytes`, `Vault Key`, HKDF subkeys) wipe backing memory via `clear()` on cleanup and redact `fmt` output as `[REDACTED]`.
+- **Strict CLI & Memory Hygiene**: Plaintext secrets are never accepted via CLI flags (`os.Args`), `nook get` masks sensitive fields (`••••••••`) by default, `nook get <ssh-key> --clip` safely copies the public key by default, `nook ssh export` writes key material only to the identity file (never to stdout or stderr), and sensitive buffers (`*secret.Bytes`, `Vault Key`, HKDF subkeys, exported key buffers) wipe backing memory via `clear()` on cleanup and redact `fmt` output as `[REDACTED]`.
 - **100% Pure Go & Adapter-Isolated Core**: `internal/domain` imports **zero** external packages; the entire binary compiles with `CGO_ENABLED=0` across Windows, Linux, and macOS, and `app.Actions` can be driven in-process by future Web Service (HTTP/gRPC) or Desktop GUI adapters without touching domain or application code.
 
 ---
@@ -40,8 +41,8 @@ flowchart TB
     end
 
     subgraph App["internal/app (Usecase / Action Layer)"]
-        Actions["app.Actions (GeneratePassword, InitVault, UnlockVault, AddEntry, GetEntry, ListEntries, UpdateEntry, ArchiveEntry, DeleteEntry, RestoreEntry, PurgeEntries, ListKeySlots, AddPasskeySlot, ChangeMasterPassword, RemoveKeySlot)"]
-        Ports["Narrow Consumer-Defined Ports (VaultSession, VaultCreator, VaultMetadataReader, PasskeyProvider, SSHKeyCodec, EntropySource, Clock)"]
+        Actions["app.Actions (GeneratePassword, InitVault, UnlockVault, AddEntry, GetEntry, ListEntries, UpdateEntry, ArchiveEntry, DeleteEntry, RestoreEntry, PurgeEntries, ListKeySlots, AddPasskeySlot, ChangeMasterPassword, RemoveKeySlot, ExportSSHKey)"]
+        Ports["Narrow Consumer-Defined Ports (VaultSession, VaultCreator, VaultMetadataReader, PasskeyProvider, SSHKeyCodec, IdentityFileWriter, EntropySource, Clock)"]
     end
 
     subgraph Domain["internal/domain (Pure Go Stdlib DDD Core)"]
@@ -56,6 +57,7 @@ flowchart TB
         ACrypto["internal/adapter/crypto (Argon2id + HKDF + XChaCha20-Poly1305 + OpenSSH)"]
         APasskey["internal/adapter/passkey (Windows webauthn.dll PRF)"]
         AClip["internal/adapter/clipboard (Win32 / POSIX Clipboard)"]
+        AIdent["internal/adapter/identityfile (OpenSSH identity files: owner-only modes / Windows DACL)"]
     end
 
     Main --> CLI
@@ -64,6 +66,7 @@ flowchart TB
     Main --> ACrypto
     Main --> APasskey
     Main --> AClip
+    Main --> AIdent
 
     CLI --> Actions
     CLI --> AClip
@@ -78,6 +81,7 @@ flowchart TB
     ASQL -.->|implements| Ports
     ACrypto -.->|implements| Ports
     APasskey -.->|implements| Ports
+    AIdent -.->|implements| Ports
 ```
 
 ### 2. Cryptographic Envelope & Split Ciphertexts
@@ -115,8 +119,8 @@ stateDiagram-v2
 ```
 
 - **Active**: Shown in default `nook list`, readable via `nook get`, and mutable via `nook update`.
-- **Archived**: Omitted from default listings (`nook list --archived`), readable via `nook get`, and read-only until Restored.
-- **Trashed**: Soft-deleted (`nook list --trashed`), blocked from both `nook update` and `nook get` Secret access until Restored, and permanently erased only via explicit `nook purge`.
+- **Archived**: Omitted from default listings (`nook list --archived`), readable via `nook get` (and exportable via `nook ssh export`), and read-only until Restored.
+- **Trashed**: Soft-deleted (`nook list --trashed`), blocked from `nook update`, `nook get`, and `nook ssh export` Secret access until Restored, and permanently erased only via explicit `nook purge`.
 
 ---
 
