@@ -32,20 +32,19 @@ func WithUpdateEntrySSHCodec(codec SSHKeyCodec) UpdateEntryOption {
 
 // UpdateLoginInput carries optional partial modifications for a Login Secret.
 type UpdateLoginInput struct {
-	Notes          *string
-	NewPassword    *secret.Bytes
-	GeneratePolicy *secret.PasswordPolicy
+	Notes       *string
+	NewPassword LoginPasswordSource
 }
 
 func (in *UpdateLoginInput) hasChanges() bool {
-	return in != nil && (in.Notes != nil || in.NewPassword != nil || in.GeneratePolicy != nil)
+	return in != nil && (in.Notes != nil || in.NewPassword != nil)
 }
 
 func (in *UpdateLoginInput) zeroSecrets() {
-	if in == nil {
+	if in == nil || in.NewPassword == nil {
 		return
 	}
-	in.NewPassword.Zero()
+	in.NewPassword.zero()
 }
 
 // UpdateSecureNoteInput carries optional replacement content for a Secure Note Secret.
@@ -84,25 +83,21 @@ func (in *UpdateAPITokenInput) zeroSecrets() {
 	in.NewToken.Zero()
 }
 
-// UpdateSSHKeyInput carries optional partial modifications or key replacement parameters for an SSH Key Secret.
+// UpdateSSHKeyInput carries optional notes and an optional replacement key source for an SSH Key Secret.
 type UpdateSSHKeyInput struct {
-	Generate   bool
-	Comment    string
-	PrivateKey *secret.Bytes
-	Passphrase *secret.Bytes
-	Notes      *string
+	NewKey SSHKeySource
+	Notes  *string
 }
 
 func (in *UpdateSSHKeyInput) hasChanges() bool {
-	return in != nil && (in.Generate || in.Comment != "" || in.PrivateKey != nil || in.Passphrase != nil || in.Notes != nil)
+	return in != nil && (in.NewKey != nil || in.Notes != nil)
 }
 
 func (in *UpdateSSHKeyInput) zeroSecrets() {
-	if in == nil {
+	if in == nil || in.NewKey == nil {
 		return
 	}
-	in.PrivateKey.Zero()
-	in.Passphrase.Zero()
+	in.NewKey.zero()
 }
 
 // UpdateEntryInput specifies the selector and optional partial updates for an Active Entry.
@@ -190,9 +185,6 @@ func (a *UpdateEntry) Execute(ctx context.Context, session VaultSession, in Upda
 	if session == nil {
 		return UpdateEntryOutput{}, errors.New("unlocked vault session is required")
 	}
-	if in.Login != nil && in.Login.NewPassword != nil && in.Login.GeneratePolicy != nil {
-		return UpdateEntryOutput{}, errors.New("cannot supply both explicit password and generate policy")
-	}
 	if !in.hasChanges() {
 		return UpdateEntryOutput{}, ErrNoUpdateFields
 	}
@@ -223,17 +215,11 @@ func (a *UpdateEntry) Execute(ctx context.Context, session VaultSession, in Upda
 
 	if in.Login.hasChanges() {
 		var nextPw *secret.Bytes
-		if in.Login.GeneratePolicy != nil {
-			gen, err := in.Login.GeneratePolicy.Generate(a.entropy)
+		if in.Login.NewPassword != nil {
+			nextPw, err = acquireLoginPassword(a.entropy, in.Login.NewPassword)
 			if err != nil {
 				return UpdateEntryOutput{}, err
 			}
-			nextPw = gen
-		} else if in.Login.NewPassword != nil {
-			if in.Login.NewPassword.Len() == 0 {
-				return UpdateEntryOutput{}, secret.ErrEmptyLoginPassword
-			}
-			nextPw = secret.TakeBytes(in.Login.NewPassword.CloneBytes())
 		}
 		params.Login = &entry.LoginUpdate{
 			Notes:       in.Login.Notes,
@@ -265,12 +251,14 @@ func (a *UpdateEntry) Execute(ctx context.Context, session VaultSession, in Upda
 		}
 	}
 	if in.SSHKey.hasChanges() {
-		sshUpd, err := a.buildSSHKeyUpdate(in.SSHKey)
-		if err != nil {
-			params.Zero()
-			return UpdateEntryOutput{}, err
+		params.SSHKey = &entry.SSHKeyUpdate{Notes: in.SSHKey.Notes}
+		if in.SSHKey.NewKey != nil {
+			material, err := acquireSSHKeyMaterial(a.sshCodec, in.SSHKey.NewKey)
+			if err != nil {
+				return UpdateEntryOutput{}, err
+			}
+			params.SSHKey.Replacement = &material
 		}
-		params.SSHKey = sshUpd
 	}
 
 	sec, err := session.LoadSecret(ctx, matchedMeta.ID)
@@ -298,64 +286,4 @@ func (a *UpdateEntry) Execute(ctx context.Context, session VaultSession, in Upda
 	return UpdateEntryOutput{
 		Metadata: rehydrated.Metadata,
 	}, nil
-}
-
-func (a *UpdateEntry) buildSSHKeyUpdate(in *UpdateSSHKeyInput) (*entry.SSHKeyUpdate, error) {
-	if in.Generate && in.PrivateKey != nil {
-		return nil, errors.New("cannot combine ssh key generation with explicit private key")
-	}
-	if !in.Generate && in.Comment != "" {
-		return nil, errors.New("ssh key comment is only valid when generating a new key")
-	}
-	if !in.Generate && in.PrivateKey == nil && in.Passphrase != nil {
-		return nil, errors.New("updating an ssh key passphrase requires supplying or generating a private key")
-	}
-
-	upd := &entry.SSHKeyUpdate{
-		Notes: in.Notes,
-	}
-	if !in.Generate && in.PrivateKey == nil {
-		return upd, nil
-	}
-
-	if a.sshCodec == nil {
-		return nil, errors.New("ssh key codec is not configured")
-	}
-
-	var storedPass *secret.Bytes
-	if in.Passphrase != nil && in.Passphrase.Len() > 0 {
-		storedPass = secret.TakeBytes(in.Passphrase.CloneBytes())
-	}
-
-	if in.Generate {
-		privKey, pubKey, fp, err := a.sshCodec.GenerateEd25519(in.Comment, in.Passphrase)
-		if err != nil {
-			storedPass.Zero()
-			return nil, err
-		}
-		upd.Replacement = &entry.SSHKeyReplacement{
-			PrivateKey:  privKey,
-			Passphrase:  storedPass,
-			PublicKey:   pubKey,
-			Fingerprint: fp,
-		}
-		return upd, nil
-	}
-
-	if in.PrivateKey.Len() == 0 {
-		storedPass.Zero()
-		return nil, secret.ErrEmptySSHPrivateKey
-	}
-	pubKey, fp, err := a.sshCodec.ParsePrivateKey(in.PrivateKey, in.Passphrase)
-	if err != nil {
-		storedPass.Zero()
-		return nil, err
-	}
-	upd.Replacement = &entry.SSHKeyReplacement{
-		PrivateKey:  secret.TakeBytes(in.PrivateKey.CloneBytes()),
-		Passphrase:  storedPass,
-		PublicKey:   pubKey,
-		Fingerprint: fp,
-	}
-	return upd, nil
 }

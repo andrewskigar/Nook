@@ -204,32 +204,15 @@ func (u *APITokenUpdate) Zero() {
 	u.NewToken.Zero()
 }
 
-// SSHKeyReplacement carries pre-validated replacement key material for an SSHKey Secret.
-type SSHKeyReplacement struct {
-	PrivateKey  *secret.Bytes
-	Passphrase  *secret.Bytes
-	PublicKey   string
-	Fingerprint string
-}
-
-// Zero clears any sensitive buffers held in SSHKeyReplacement.
-func (r *SSHKeyReplacement) Zero() {
-	if r == nil {
-		return
-	}
-	r.PrivateKey.Zero()
-	r.Passphrase.Zero()
-}
-
 // SSHKeyUpdate specifies optional partial modifications to an SSHKey Secret.
 type SSHKeyUpdate struct {
-	Replacement *SSHKeyReplacement
+	Replacement *secret.SSHKeyMaterial
 	Notes       *string
 }
 
 // Zero clears any sensitive buffers held in SSHKeyUpdate.
 func (u *SSHKeyUpdate) Zero() {
-	if u == nil {
+	if u == nil || u.Replacement == nil {
 		return
 	}
 	u.Replacement.Zero()
@@ -392,12 +375,7 @@ func (e *Entry) Update(p UpdateParams) error {
 	}
 	if p.SSHKey != nil {
 		if p.SSHKey.Replacement != nil {
-			if err := sshKey.ReplaceKeyMaterial(
-				p.SSHKey.Replacement.PrivateKey,
-				p.SSHKey.Replacement.Passphrase,
-				p.SSHKey.Replacement.PublicKey,
-				p.SSHKey.Replacement.Fingerprint,
-			); err != nil {
+			if err := sshKey.ReplaceKeyMaterial(*p.SSHKey.Replacement); err != nil {
 				return err
 			}
 		}

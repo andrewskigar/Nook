@@ -411,13 +411,16 @@ func TestSSHKeyEntry_UpdateNotesAloneOrReplaceKeyMaterialInPlace(t *testing.T) {
 	eid, _ := id.NewV7(t0, rand.Reader)
 
 	rawPriv1 := []byte("-----BEGIN OPENSSH PRIVATE KEY-----\ninitial\n-----END OPENSSH PRIVATE KEY-----")
-	sshSec, err := secret.NewSSHKey(
+	material1, err := secret.NewSSHKeyMaterial(
 		secret.TakeBytes(rawPriv1),
 		nil,
 		"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEluaXRpYWw=",
 		"SHA256:initialFP12345",
-		"prod bastion",
 	)
+	if err != nil {
+		t.Fatalf("NewSSHKeyMaterial: %v", err)
+	}
+	sshSec, err := secret.NewSSHKey(material1, "prod bastion")
 	if err != nil {
 		t.Fatalf("NewSSHKey: %v", err)
 	}
@@ -448,16 +451,18 @@ func TestSSHKeyEntry_UpdateNotesAloneOrReplaceKeyMaterialInPlace(t *testing.T) {
 	}
 
 	// 2. Replacing key material wipes outgoing private key and updates PublicKey + Fingerprint.
+	material2, err := secret.NewSSHKeyMaterial(
+		secret.NewString("-----BEGIN OPENSSH PRIVATE KEY-----\nsecond\n-----END OPENSSH PRIVATE KEY-----"),
+		secret.NewString("new-pass"),
+		"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFNlY29uZA==",
+		"SHA256:secondFP67890",
+	)
+	if err != nil {
+		t.Fatalf("NewSSHKeyMaterial: %v", err)
+	}
 	if err := e.Update(entry.UpdateParams{
-		SSHKey: &entry.SSHKeyUpdate{
-			Replacement: &entry.SSHKeyReplacement{
-				PrivateKey:  secret.NewString("-----BEGIN OPENSSH PRIVATE KEY-----\nsecond\n-----END OPENSSH PRIVATE KEY-----"),
-				Passphrase:  secret.NewString("new-pass"),
-				PublicKey:   "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFNlY29uZA==",
-				Fingerprint: "SHA256:secondFP67890",
-			},
-		},
-		Now: t0.Add(5 * time.Minute),
+		SSHKey: &entry.SSHKeyUpdate{Replacement: &material2},
+		Now:    t0.Add(5 * time.Minute),
 	}); err != nil {
 		t.Fatalf("Update SSHKey replacement failed: %v", err)
 	}

@@ -65,7 +65,7 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 		Title:    "ProductionDB",
 		Username: "postgres",
 		Login: &app.AddLoginInput{
-			Password: secret.NewString("db-super-secret"),
+			Password: app.ExplicitPassword{Value: secret.NewString("db-super-secret")},
 			Notes:    "do not lose",
 		},
 	})

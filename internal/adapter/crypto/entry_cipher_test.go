@@ -159,13 +159,16 @@ func TestEntryCipher_SSHKeyRehydratesDirectlyWithoutReParsingEncryptedPEMOnRead(
 	eid, _ := id.NewV7(now, rand.Reader)
 	// Synthetic non-PEM PrivateKey proves OpenSecret rehydrates directly from authenticated fields
 	// rather than running bcrypt_pbkdf PEM decryption on every read (ADR-0003).
-	sshSec, err := secret.NewSSHKey(
+	material, err := secret.NewSSHKeyMaterial(
 		secret.NewString("SYNTHETIC-ENCRYPTED-OPENSSH-BLOCK"),
 		secret.NewString("stored-passphrase"),
 		"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDirectRehydrate",
 		"SHA256:directRehydrateFP123",
-		"fast read note",
 	)
+	if err != nil {
+		t.Fatalf("NewSSHKeyMaterial: %v", err)
+	}
+	sshSec, err := secret.NewSSHKey(material, "fast read note")
 	if err != nil {
 		t.Fatalf("NewSSHKey: %v", err)
 	}

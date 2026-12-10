@@ -57,8 +57,12 @@ A Secret type representing an access token issued by an external service (token 
 _Avoid_: API key, personal access token, bearer secret
 
 **SSH Key**:
-A Secret type representing an SSH keypair credential (private key, optional key passphrase, derived public key and fingerprint, and notes, paired with the optional username and host URL in Entry Metadata).
+A Secret type representing an SSH keypair credential (its SSH Key Material and notes, paired with the optional username and host URL in Entry Metadata).
 _Avoid_: Keypair, certificate, identity file
+
+**SSH Key Material**:
+The validated private key, optional key passphrase, derived public key, and fingerprint that together form an SSH Key's credential, whether newly generated or imported; replacing it discards the old material without Rotation History.
+_Avoid_: Keypair, key data, key blob
 
 **SSH Key Export**:
 Writing an SSH Key's private key (exactly as stored, including any key passphrase encryption) and its public key out of the Vault as OpenSSH identity files on disk, leaving the Entry unchanged.

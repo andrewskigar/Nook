@@ -30,34 +30,69 @@ var (
 	ErrInvalidSSHPassphrase = errors.New("incorrect ssh private key passphrase")
 )
 
-// SSHKey is the Secret variant representing an SSH keypair credential.
-type SSHKey struct {
+// SSHKeyMaterial is the validated private key, optional key passphrase, derived public key, and fingerprint that
+// together form an SSH Key's credential. It owns its buffers: whoever holds it must Zero it or hand it on.
+type SSHKeyMaterial struct {
 	PrivateKey  *Bytes
 	Passphrase  *Bytes
 	PublicKey   string
 	Fingerprint string
-	Notes       string
 }
 
-// NewSSHKey validates and constructs a new SSHKey Secret transferring ownership of privateKey and passphrase.
-func NewSSHKey(privateKey, passphrase *Bytes, publicKey, fingerprint, notes string) (*SSHKey, error) {
+// NewSSHKeyMaterial validates and normalizes SSH Key Material, taking ownership of privateKey and passphrase.
+// An empty passphrase means none. On failure both buffers are wiped.
+func NewSSHKeyMaterial(privateKey, passphrase *Bytes, publicKey, fingerprint string) (SSHKeyMaterial, error) {
 	if passphrase != nil && passphrase.Len() == 0 {
 		passphrase.Zero()
 		passphrase = nil
 	}
-	k := &SSHKey{
+	m := SSHKeyMaterial{
 		PrivateKey:  privateKey,
 		Passphrase:  passphrase,
 		PublicKey:   strings.TrimSpace(publicKey),
 		Fingerprint: strings.TrimSpace(fingerprint),
-		Notes:       notes,
 	}
-	if err := k.Validate(); err != nil {
-		privateKey.Zero()
-		passphrase.Zero()
+	if err := m.Validate(); err != nil {
+		m.Zero()
+		return SSHKeyMaterial{}, err
+	}
+	return m, nil
+}
+
+// Validate enforces structural domain invariants on SSH Key Material.
+func (m SSHKeyMaterial) Validate() error {
+	if hasBlankBytes(m.PrivateKey) {
+		return ErrEmptySSHPrivateKey
+	}
+	if strings.TrimSpace(m.PublicKey) == "" {
+		return ErrEmptySSHPublicKey
+	}
+	fp := strings.TrimSpace(m.Fingerprint)
+	if !strings.HasPrefix(fp, sshFingerprintPrefix) || len(fp) <= len(sshFingerprintPrefix) {
+		return ErrInvalidSSHFingerprint
+	}
+	return nil
+}
+
+// Zero overwrites the private key and optional key passphrase buffers in memory.
+func (m SSHKeyMaterial) Zero() {
+	m.PrivateKey.Zero()
+	m.Passphrase.Zero()
+}
+
+// SSHKey is the Secret variant representing an SSH keypair credential: its SSH Key Material plus notes.
+type SSHKey struct {
+	SSHKeyMaterial
+	Notes string
+}
+
+// NewSSHKey constructs an SSHKey Secret taking ownership of material, which is re-validated (and wiped on failure).
+func NewSSHKey(material SSHKeyMaterial, notes string) (*SSHKey, error) {
+	if err := material.Validate(); err != nil {
+		material.Zero()
 		return nil, err
 	}
-	return k, nil
+	return &SSHKey{SSHKeyMaterial: material, Notes: notes}, nil
 }
 
 // Kind returns KindSSHKey.
@@ -67,37 +102,25 @@ func (k *SSHKey) Kind() Kind {
 
 // Validate enforces structural domain invariants on an SSHKey Secret.
 func (k *SSHKey) Validate() error {
-	if k == nil || hasBlankBytes(k.PrivateKey) {
+	if k == nil {
 		return ErrEmptySSHPrivateKey
 	}
-	if strings.TrimSpace(k.PublicKey) == "" {
-		return ErrEmptySSHPublicKey
-	}
-	fp := strings.TrimSpace(k.Fingerprint)
-	if !strings.HasPrefix(fp, sshFingerprintPrefix) || len(fp) <= len(sshFingerprintPrefix) {
-		return ErrInvalidSSHFingerprint
-	}
-	return nil
+	return k.SSHKeyMaterial.Validate()
 }
 
-// ReplaceKeyMaterial overwrites the SSH Key's private key, optional passphrase, derived public key, and fingerprint in place,
-// immediately zeroing the outgoing key buffers without retaining Rotation History.
-func (k *SSHKey) ReplaceKeyMaterial(privateKey, passphrase *Bytes, publicKey, fingerprint string) error {
+// ReplaceKeyMaterial swaps in new SSH Key Material, taking ownership of it and immediately zeroing the outgoing
+// buffers without retaining Rotation History. Material that fails validation is wiped and the key is left unchanged.
+func (k *SSHKey) ReplaceKeyMaterial(material SSHKeyMaterial) error {
 	if k == nil {
-		privateKey.Zero()
-		passphrase.Zero()
+		material.Zero()
 		return errors.New("ssh key secret is nil")
 	}
-	cand, err := NewSSHKey(privateKey, passphrase, publicKey, fingerprint, k.Notes)
-	if err != nil {
+	if err := material.Validate(); err != nil {
+		material.Zero()
 		return err
 	}
-	k.PrivateKey.Zero()
-	k.Passphrase.Zero()
-	k.PrivateKey = cand.PrivateKey
-	k.Passphrase = cand.Passphrase
-	k.PublicKey = cand.PublicKey
-	k.Fingerprint = cand.Fingerprint
+	k.SSHKeyMaterial.Zero()
+	k.SSHKeyMaterial = material
 	return nil
 }
 
@@ -106,6 +129,5 @@ func (k *SSHKey) Zero() {
 	if k == nil {
 		return
 	}
-	k.PrivateKey.Zero()
-	k.Passphrase.Zero()
+	k.SSHKeyMaterial.Zero()
 }

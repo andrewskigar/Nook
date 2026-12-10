@@ -185,7 +185,7 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 					if err != nil {
 						return err
 					}
-					ensureLogin().GeneratePolicy = &p
+					ensureLogin().NewPassword = app.GeneratedPassword{Policy: p}
 				}
 				if hasNotesChange {
 					v := flags.notes
@@ -208,7 +208,7 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 						}
 					}
 					defer newPw.Zero()
-					ensureLogin().NewPassword = newPw
+					ensureLogin().NewPassword = app.ExplicitPassword{Value: newPw}
 				}
 				in.Login = loginIn
 
@@ -320,10 +320,7 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				defer sshPass.Zero()
 
 				if flags.generate {
-					u := ensureSSH()
-					u.Generate = true
-					u.Comment = flags.comment
-					u.Passphrase = sshPass
+					ensureSSH().NewKey = app.GenerateSSHKey{Comment: flags.comment, Passphrase: sshPass}
 				} else if flags.fromFile != "" || wantsStdinSecret || wantsInteractivePrompt {
 					var pemBytes *secret.Bytes
 					switch {
@@ -343,9 +340,7 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 						retrySSHPEM = secret.TakeBytes(pemBytes.CloneBytes())
 						defer retrySSHPEM.Zero()
 					}
-					u := ensureSSH()
-					u.PrivateKey = pemBytes
-					u.Passphrase = sshPass
+					ensureSSH().NewKey = app.ImportSSHKey{PrivateKey: pemBytes, Passphrase: sshPass}
 				}
 				in.SSHKey = sshIn
 			}
@@ -363,9 +358,8 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 					notesPtr = &v
 				}
 				in.SSHKey = &app.UpdateSSHKeyInput{
-					PrivateKey: retrySSHPEM,
-					Passphrase: promptedPass,
-					Notes:      notesPtr,
+					NewKey: app.ImportSSHKey{PrivateKey: retrySSHPEM, Passphrase: promptedPass},
+					Notes:  notesPtr,
 				}
 				out, err = deps.Actions.UpdateEntry.Execute(cmd.Context(), sess, in)
 			}
