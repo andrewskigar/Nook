@@ -120,34 +120,15 @@ func newKeyAddPasskeyCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Co
 				return err
 			}
 
-			masterFromStdin := flags.passwordStdin || flags.masterPasswordStdin
-			usePasskey, passkeySelector, err := resolveUnlockPreference(rootOpts, deps.Getenv, masterFromStdin)
+			cred, err := resolveUnlockCredential(deps, rootOpts, deps.In, flags.passwordStdin || flags.masterPasswordStdin)
 			if err != nil {
 				return err
 			}
 
-			var masterPw *secret.Bytes
-			if !usePasskey {
-				if masterFromStdin {
-					masterPw, err = readSecretLine(deps.In)
-				} else {
-					if deps.Prompter == nil {
-						return errors.New("interactive secret prompter is not configured; use --password-stdin or --passkey")
-					}
-					masterPw, err = deps.Prompter.PromptSecret("Enter Master Password: ")
-				}
-				if err != nil {
-					return err
-				}
-				defer masterPw.Zero()
-			}
-
 			out, err := deps.Actions.AddPasskeySlot.Execute(cmd.Context(), app.AddPasskeySlotInput{
-				Path:                vaultPath,
-				MasterPassword:      masterPw,
-				UsePasskey:          usePasskey,
-				PasskeySlotSelector: passkeySelector,
-				Label:               flags.label,
+				Path:       vaultPath,
+				Credential: cred,
+				Label:      flags.label,
 			})
 			if err != nil {
 				return err
@@ -199,36 +180,33 @@ func newKeyChangePasswordCommand(deps Dependencies, rootOpts *rootOptions) *cobr
 				return err
 			}
 
+			// Here --password-stdin also carries the new Master Password, so unlike other commands it may be combined with --passkey.
 			usePasskey, passkeySelector, err := resolveUnlockPreference(rootOpts, deps.Getenv, false)
 			if err != nil {
 				return err
 			}
 
 			var (
-				currentPw *secret.Bytes
-				newPw     *secret.Bytes
+				cred  app.UnlockCredential
+				newPw *secret.Bytes
 			)
 			if usePasskey {
+				cred = app.PasskeyCredential{Selector: passkeySelector}
 				newPw, err = acquireNewMasterPassword(deps, flags.passwordStdin)
-				if err != nil {
-					return err
-				}
 			} else {
+				var currentPw *secret.Bytes
 				currentPw, newPw, err = acquireRotatedMasterPasswords(deps, flags.passwordStdin)
-				if err != nil {
-					return err
-				}
-				defer currentPw.Zero()
+				cred = app.MasterPasswordCredential{Password: currentPw}
 			}
-			defer newPw.Zero()
+			if err != nil {
+				return err
+			}
 
 			out, err := deps.Actions.ChangeMasterPassword.Execute(cmd.Context(), app.ChangeMasterPasswordInput{
-				Path:                  vaultPath,
-				CurrentMasterPassword: currentPw,
-				UsePasskey:            usePasskey,
-				PasskeySlotSelector:   passkeySelector,
-				NewMasterPassword:     newPw,
-				Label:                 flags.label,
+				Path:              vaultPath,
+				Credential:        cred,
+				NewMasterPassword: newPw,
+				Label:             flags.label,
 			})
 			if err != nil {
 				return err

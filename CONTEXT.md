@@ -15,7 +15,7 @@ The primary symmetric secret that encrypts and decrypts all Entries inside a Vau
 _Avoid_: Master key, data key
 
 **Key Slot**:
-An independently wrapped copy of the Vault Key bound to one specific unlock credential.
+An independently wrapped copy of the Vault Key bound to one specific Unlock Credential.
 _Avoid_: Auth method, login method, wrapper
 
 **Master Password**:
@@ -25,6 +25,10 @@ _Avoid_: Master key, PIN
 **Passkey**:
 A FIDO2 hardware or platform authenticator credential used to unlock a passkey-protected Key Slot.
 _Avoid_: Security key, token, biometric
+
+**Unlock Credential**:
+What a user presents to open a Key Slot and recover the Vault Key: a Master Password, or a Passkey (optionally naming which Passkey Key Slot to use).
+_Avoid_: Auth method, login, factor
 
 **Vault Session**:
 An active, unlocked capability granting Actions access to a Vault's Entries without exposing raw key material or unlock mechanics.
