@@ -40,3 +40,24 @@ func TestWriter_UnixModesAreExactRegardlessOfUmask(t *testing.T) {
 		}()
 	}
 }
+
+func TestWriter_UnixPrivateDirModeIsExactRegardlessOfUmask(t *testing.T) {
+	for _, umask := range []int{0o022, 0o077, 0o000} {
+		old := syscall.Umask(umask)
+		func() {
+			defer syscall.Umask(old)
+
+			dir := filepath.Join(t.TempDir(), ".ssh")
+			if err := identityfile.NewWriter().CreatePrivateDir(dir); err != nil {
+				t.Fatalf("CreatePrivateDir: %v", err)
+			}
+			info, err := os.Stat(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.Mode().Perm(); got != 0o700 {
+				t.Fatalf("umask %#o: .ssh mode = %#o, want 0700", umask, got)
+			}
+		}()
+	}
+}
