@@ -42,6 +42,7 @@ flowchart TB
 
     subgraph App["internal/app (Usecase / Action Layer)"]
         Actions["app.Actions (GeneratePassword, InitVault, UnlockVault, AddEntry, GetEntry, ListEntries, UpdateEntry, ArchiveEntry, DeleteEntry, RestoreEntry, PurgeEntries, ListKeySlots, AddPasskeySlot, ChangeMasterPassword, RemoveKeySlot, ExportSSHKey)"]
+        Auth["VaultKeyAuthenticator (Vault path + Unlock Credential → Vault Key; shared by UnlockVault, AddPasskeySlot, ChangeMasterPassword)"]
         Ports["Narrow Consumer-Defined Ports (VaultSession, VaultCreator, VaultMetadataReader, PasskeyProvider, SSHKeyCodec, IdentityFileWriter, EntropySource, Clock)"]
     end
 
@@ -72,6 +73,8 @@ flowchart TB
     CLI --> AClip
     Future -.-> Actions
 
+    Actions --> Auth
+    Auth --> Ports
     Actions --> Ports
     Actions --> DID
     Actions --> DSecret
@@ -276,7 +279,7 @@ nook key change-password
 | `nook purge [<selector>]` | Permanently destroy one or `--all` Trashed Entries | `-a/--all`, `-f/--force`, `--json` |
 | `nook key list` | List enrolled Key Slot summaries (no salts or wrapped keys) | `--json` |
 | `nook key add-passkey` | Enroll a FIDO2 PRF / `hmac-secret` Passkey Key Slot | `--label`, `--json` |
-| `nook key change-password` | Rotate the Master Password in `O(1)` by re-wrapping the Vault Key | `--label`, `--password-stdin`, `--json` |
+| `nook key change-password` | Rotate the Master Password in `O(1)` by re-wrapping the Vault Key; authenticate with the current Master Password or a Passkey (`-k`), and without `--label` the replaced Master Password Key Slot keeps its label | `--label`, `--password-stdin`, `--json` |
 | `nook key remove <selector>` | Revoke a Key Slot (enforces last-slot lockout guard) | `-f/--force`, `--json` |
 
 Global persistent flags available on all Vault commands: `--vault <path>`, `-k/--passkey`, `--passkey-slot <selector>`.
