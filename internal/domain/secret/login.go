@@ -94,3 +94,16 @@ func (c LoginChange) applyTo(v Value, at time.Time) error {
 	}
 	return nil
 }
+
+// Fields lists the Login's Secret Fields; its password is the Primary Field and keeps Rotation History.
+func (l *Login) Fields(time.Time) SecretFields {
+	return SecretFields{
+		Fields: []Field{
+			sensitiveField("password", "Password", l.Password),
+			textField("notes", "Notes", l.Notes),
+		},
+		Primary:      "password",
+		KeepsHistory: true,
+		History:      l.History,
+	}
+}

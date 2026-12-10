@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,28 +28,6 @@ type getFlags struct {
 	noNewline           bool
 	passwordStdin       bool
 	masterPasswordStdin bool
-}
-
-type historyItemJSON struct {
-	Password  string    `json:"password,omitempty"`
-	Token     string    `json:"token,omitempty"`
-	RotatedAt time.Time `json:"rotated_at"`
-}
-
-type getEntryJSON struct {
-	entryMetadataJSON
-	Password    string             `json:"password,omitempty"`
-	Content     string             `json:"content,omitempty"`
-	Token       string             `json:"token,omitempty"`
-	Scopes      []string           `json:"scopes,omitempty"`
-	ExpiresAt   *time.Time         `json:"expires_at,omitempty"`
-	Expired     *bool              `json:"expired,omitempty"`
-	PublicKey   string             `json:"public_key,omitempty"`
-	Fingerprint string             `json:"fingerprint,omitempty"`
-	PrivateKey  string             `json:"private_key,omitempty"`
-	Passphrase  string             `json:"passphrase,omitempty"`
-	Notes       string             `json:"notes,omitempty"`
-	History     *[]historyItemJSON `json:"history,omitempty"`
 }
 
 func newGetCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
@@ -85,7 +64,8 @@ func newGetCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			}
 			defer out.Entry.Zero()
 
-			if flags.history && !supportsRotationHistory(out.Entry.Metadata.Kind) {
+			fields := out.Entry.Secret.Fields(deps.Clock.Now().UTC())
+			if flags.history && !fields.KeepsHistory {
 				return fmt.Errorf("%w: rotation history is not supported for %q entries", entry.ErrKindMismatch, out.Entry.Metadata.Kind)
 			}
 
@@ -99,12 +79,14 @@ func newGetCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				)
 				if strings.TrimSpace(flags.field) != "" {
 					label = strings.ToLower(strings.TrimSpace(flags.field))
-					val, err = resolveEntryField(out.Entry, flags.field)
+					val, err = resolveEntryField(out.Entry.Metadata, fields, flags.field)
+					if err != nil {
+						return err
+					}
 				} else {
-					label, val, err = defaultClipField(out.Entry)
-				}
-				if err != nil {
-					return err
+					primary := fields.PrimaryField()
+					label = strings.ReplaceAll(primary.Name, "_", "-")
+					val = primary.Reveal()
 				}
 				if err := deps.Clipboard.WriteAll(val); err != nil {
 					return fmt.Errorf("copy %s to clipboard: %w", label, err)
@@ -114,15 +96,14 @@ func newGetCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			}
 
 			if flags.field != "" {
-				return writeSingleEntryField(cmd.OutOrStdout(), out.Entry, flags.field, flags.noNewline)
+				return writeSingleEntryField(cmd.OutOrStdout(), out.Entry.Metadata, fields, flags.field, flags.noNewline)
 			}
 
-			now := deps.Clock.Now().UTC()
 			if flags.asJSON {
-				return writeEntryJSON(cmd.OutOrStdout(), out.Entry, now, flags.history)
+				return writeEntryJSON(cmd.OutOrStdout(), out.Entry.Metadata, fields, flags.history)
 			}
 
-			return writeHumanEntrySummary(cmd.OutOrStdout(), out.Entry, now, flags.reveal, flags.history)
+			return writeHumanEntrySummary(cmd.OutOrStdout(), out.Entry.Metadata, fields, flags.reveal, flags.history)
 		},
 	}
 
@@ -159,30 +140,11 @@ func validateGetModeFlags(flags getFlags) error {
 	return nil
 }
 
-func supportsRotationHistory(kind secret.Kind) bool {
-	return kind == secret.KindLogin || kind == secret.KindAPIToken
-}
+// entryMetadataLabelWidth fits "Username:" plus one space; every kind's human summary shares at least this label column.
+const entryMetadataLabelWidth = len("Username: ")
 
-func defaultClipField(e *entry.Entry) (string, string, error) {
-	switch sec := e.Secret.(type) {
-	case *secret.Login:
-		return "password", sec.Password.UnsafeString(), nil
-	case *secret.SecureNote:
-		return "content", sec.Content.UnsafeString(), nil
-	case *secret.APIToken:
-		return "token", sec.Token.UnsafeString(), nil
-	case *secret.SSHKey:
-		return "public-key", sec.PublicKey, nil
-	default:
-		return "", "", fmt.Errorf("%w: %q", secret.ErrUnsupportedKind, e.Secret.Kind())
-	}
-}
-
-func resolveEntryField(e *entry.Entry, field string) (string, error) {
-	meta := e.Metadata
-	normField := strings.ToLower(strings.TrimSpace(field))
-
-	switch normField {
+func resolveEntryField(meta entry.Metadata, fields secret.SecretFields, field string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(field)) {
 	case "id":
 		return meta.ID.String(), nil
 	case "short_id", "short-id":
@@ -200,55 +162,14 @@ func resolveEntryField(e *entry.Entry, field string) (string, error) {
 	case "tags":
 		return strings.Join(meta.Tags, ","), nil
 	}
-
-	switch sec := e.Secret.(type) {
-	case *secret.Login:
-		switch normField {
-		case "password":
-			return sec.Password.UnsafeString(), nil
-		case "notes":
-			return sec.Notes, nil
-		}
-	case *secret.SecureNote:
-		if normField == "content" {
-			return sec.Content.UnsafeString(), nil
-		}
-	case *secret.APIToken:
-		switch normField {
-		case "token":
-			return sec.Token.UnsafeString(), nil
-		case "scopes":
-			return strings.Join(sec.Scopes, ","), nil
-		case "expires-at", "expires_at":
-			if sec.ExpiresAt == nil {
-				return "", nil
-			}
-			return sec.ExpiresAt.UTC().Format(time.RFC3339), nil
-		case "notes":
-			return sec.Notes, nil
-		}
-	case *secret.SSHKey:
-		switch normField {
-		case "public-key", "public_key":
-			return sec.PublicKey, nil
-		case "fingerprint":
-			return sec.Fingerprint, nil
-		case "private-key", "private_key":
-			return sec.PrivateKey.UnsafeString(), nil
-		case "passphrase":
-			return sec.Passphrase.UnsafeString(), nil
-		case "notes":
-			return sec.Notes, nil
-		}
-	default:
-		return "", fmt.Errorf("%w: %q", secret.ErrUnsupportedKind, e.Secret.Kind())
+	if f, ok := fields.Lookup(field); ok {
+		return f.Reveal(), nil
 	}
-
 	return "", fmt.Errorf("unknown Entry field %q for kind %q", field, meta.Kind)
 }
 
-func writeSingleEntryField(w io.Writer, e *entry.Entry, field string, noNewline bool) error {
-	val, err := resolveEntryField(e, field)
+func writeSingleEntryField(w io.Writer, meta entry.Metadata, fields secret.SecretFields, field string, noNewline bool) error {
+	val, err := resolveEntryField(meta, fields, field)
 	if err != nil {
 		return err
 	}
@@ -260,169 +181,152 @@ func writeSingleEntryField(w io.Writer, e *entry.Entry, field string, noNewline 
 	return err
 }
 
-func writeEntryJSON(w io.Writer, e *entry.Entry, now time.Time, showHistory bool) error {
-	switch sec := e.Secret.(type) {
-	case *secret.Login:
-		payload := getEntryJSON{
-			entryMetadataJSON: toEntryMetadataJSON(e.Metadata),
-			Password:          sec.Password.UnsafeString(),
-			Notes:             sec.Notes,
-		}
-		if showHistory {
-			hist := make([]historyItemJSON, 0, len(sec.History))
-			for _, h := range sec.History {
-				hist = append(hist, historyItemJSON{
-					Password:  h.Value.UnsafeString(),
-					RotatedAt: h.RotatedAt.UTC(),
-				})
-			}
-			payload.History = &hist
-		}
-		return json.NewEncoder(w).Encode(payload)
-	case *secret.SecureNote:
-		return json.NewEncoder(w).Encode(getEntryJSON{
-			entryMetadataJSON: toEntryMetadataJSON(e.Metadata),
-			Content:           sec.Content.UnsafeString(),
-		})
-	case *secret.APIToken:
-		payload := getEntryJSON{
-			entryMetadataJSON: toEntryMetadataJSON(e.Metadata),
-			Token:             sec.Token.UnsafeString(),
-			Scopes:            sec.Scopes,
-			Notes:             sec.Notes,
-		}
-		if sec.ExpiresAt != nil {
-			expUTC := sec.ExpiresAt.UTC()
-			expired := sec.IsExpired(now)
-			payload.ExpiresAt = &expUTC
-			payload.Expired = &expired
-		}
-		if showHistory {
-			hist := make([]historyItemJSON, 0, len(sec.History))
-			for _, h := range sec.History {
-				hist = append(hist, historyItemJSON{
-					Token:     h.Value.UnsafeString(),
-					RotatedAt: h.RotatedAt.UTC(),
-				})
-			}
-			payload.History = &hist
-		}
-		return json.NewEncoder(w).Encode(payload)
-	case *secret.SSHKey:
-		var passStr string
-		if sec.Passphrase != nil {
-			passStr = sec.Passphrase.UnsafeString()
-		}
-		return json.NewEncoder(w).Encode(getEntryJSON{
-			entryMetadataJSON: toEntryMetadataJSON(e.Metadata),
-			PublicKey:         sec.PublicKey,
-			Fingerprint:       sec.Fingerprint,
-			PrivateKey:        sec.PrivateKey.UnsafeString(),
-			Passphrase:        passStr,
-			Notes:             sec.Notes,
-		})
-	default:
-		return fmt.Errorf("%w: %q", secret.ErrUnsupportedKind, e.Secret.Kind())
+// writeEntryJSON emits the Entry Metadata object extended with every non-empty Secret Field, keyed by its canonical name.
+// An expiry timestamp is followed by its "expired" mark; Rotation History items key each previous value by the Primary Field's name.
+func writeEntryJSON(w io.Writer, meta entry.Metadata, fields secret.SecretFields, showHistory bool) error {
+	obj, err := json.Marshal(toEntryMetadataJSON(meta))
+	if err != nil {
+		return err
 	}
+	buf := bytes.NewBuffer(obj[:len(obj)-1]) // reopen the object
+	members := jsonMemberWriter{buf: buf}
+	for _, f := range fields.Fields {
+		if f.IsEmpty() {
+			continue
+		}
+		switch f.Kind {
+		case secret.FieldSensitive:
+			members.add(f.Name, f.Reveal())
+		case secret.FieldList:
+			members.add(f.Name, f.List)
+		case secret.FieldTime:
+			members.add(f.Name, f.Time.UTC())
+			members.add("expired", f.Expired)
+		default:
+			members.add(f.Name, f.Text)
+		}
+	}
+	if showHistory {
+		buf.WriteString(`,"history":[`)
+		for i, h := range fields.History {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			item := jsonMemberWriter{buf: buf, first: true}
+			buf.WriteByte('{')
+			item.add(fields.Primary, h.Value.UnsafeString())
+			item.add("rotated_at", h.RotatedAt.UTC())
+			buf.WriteByte('}')
+		}
+		buf.WriteByte(']')
+	}
+	if members.err != nil {
+		return members.err
+	}
+	buf.WriteString("}\n")
+	_, err = w.Write(buf.Bytes())
+	return err
 }
 
-func writeHumanEntrySummary(w io.Writer, e *entry.Entry, now time.Time, reveal, showHistory bool) error {
-	meta := e.Metadata
+// jsonMemberWriter appends `"name":value` members to an open JSON object, encoding values as encoding/json does.
+type jsonMemberWriter struct {
+	buf   *bytes.Buffer
+	first bool
+	err   error
+}
 
-	var b strings.Builder
-	fmt.Fprintf(&b, "ID:       %s\n", meta.ID.String())
-	fmt.Fprintf(&b, "Title:    %s\n", meta.Title)
-	fmt.Fprintf(&b, "Kind:     %s\n", meta.Kind)
-	fmt.Fprintf(&b, "Status:   %s\n", meta.Status)
+func (m *jsonMemberWriter) add(name string, value any) {
+	if m.err != nil {
+		return
+	}
+	key, err := json.Marshal(name)
+	if err != nil {
+		m.err = err
+		return
+	}
+	val, err := json.Marshal(value)
+	if err != nil {
+		m.err = err
+		return
+	}
+	if !m.first {
+		m.buf.WriteByte(',')
+	}
+	m.first = false
+	m.buf.Write(key)
+	m.buf.WriteByte(':')
+	m.buf.Write(val)
+}
+
+type summaryLine struct {
+	label string
+	value string
+}
+
+// writeHumanEntrySummary prints Entry Metadata then every non-empty Secret Field, masking sensitive ones unless reveal is set.
+// A value spanning several lines starts on the line after its label.
+func writeHumanEntrySummary(w io.Writer, meta entry.Metadata, fields secret.SecretFields, reveal, showHistory bool) error {
+	lines := []summaryLine{
+		{"ID", meta.ID.String()},
+		{"Title", meta.Title},
+		{"Kind", string(meta.Kind)},
+		{"Status", string(meta.Status)},
+	}
 	if meta.Username != "" {
-		fmt.Fprintf(&b, "Username: %s\n", meta.Username)
+		lines = append(lines, summaryLine{"Username", meta.Username})
 	}
 	if meta.PrimaryURL != "" {
-		fmt.Fprintf(&b, "URL:      %s\n", meta.PrimaryURL)
+		lines = append(lines, summaryLine{"URL", meta.PrimaryURL})
 	}
 	if len(meta.Tags) > 0 {
-		fmt.Fprintf(&b, "Tags:     %s\n", strings.Join(meta.Tags, ", "))
+		lines = append(lines, summaryLine{"Tags", strings.Join(meta.Tags, ", ")})
+	}
+	for _, f := range fields.Fields {
+		if f.IsEmpty() {
+			continue
+		}
+		lines = append(lines, summaryLine{f.Label, humanFieldValue(f, reveal)})
+	}
+	lines = append(lines, summaryLine{"Updated", meta.UpdatedAt.UTC().Format(time.RFC3339)})
+
+	width := entryMetadataLabelWidth
+	for _, l := range lines {
+		width = max(width, len(l.label)+len(": "))
 	}
 
-	switch sec := e.Secret.(type) {
-	case *secret.Login:
-		pwDisplay := maskedPasswordPlaceholder
-		if reveal {
-			pwDisplay = sec.Password.UnsafeString()
+	var b strings.Builder
+	for _, l := range lines {
+		if strings.ContainsRune(l.value, '\n') {
+			fmt.Fprintf(&b, "%s:\n%s\n", l.label, l.value)
+			continue
 		}
-		fmt.Fprintf(&b, "Password: %s\n", pwDisplay)
-		if sec.Notes != "" {
-			fmt.Fprintf(&b, "Notes:    %s\n", sec.Notes)
-		}
-		fmt.Fprintf(&b, "Updated:  %s\n", meta.UpdatedAt.UTC().Format(time.RFC3339))
-		if showHistory {
-			writeHumanRotationHistory(&b, sec.History, reveal)
-		}
-
-	case *secret.SecureNote:
-		if !reveal {
-			fmt.Fprintf(&b, "Content:  %s\n", maskedPasswordPlaceholder)
-		} else {
-			content := sec.Content.UnsafeString()
-			if strings.ContainsRune(content, '\n') {
-				fmt.Fprintf(&b, "Content:\n%s\n", content)
-			} else {
-				fmt.Fprintf(&b, "Content:  %s\n", content)
-			}
-		}
-		fmt.Fprintf(&b, "Updated:  %s\n", meta.UpdatedAt.UTC().Format(time.RFC3339))
-
-	case *secret.APIToken:
-		tokDisplay := maskedPasswordPlaceholder
-		if reveal {
-			tokDisplay = sec.Token.UnsafeString()
-		}
-		fmt.Fprintf(&b, "Token:    %s\n", tokDisplay)
-		if len(sec.Scopes) > 0 {
-			fmt.Fprintf(&b, "Scopes:   %s\n", strings.Join(sec.Scopes, ", "))
-		}
-		if sec.ExpiresAt != nil {
-			expStr := sec.ExpiresAt.UTC().Format(time.RFC3339)
-			if sec.IsExpired(now) {
-				fmt.Fprintf(&b, "Expires:  %s [EXPIRED]\n", expStr)
-			} else {
-				fmt.Fprintf(&b, "Expires:  %s\n", expStr)
-			}
-		}
-		if sec.Notes != "" {
-			fmt.Fprintf(&b, "Notes:    %s\n", sec.Notes)
-		}
-		fmt.Fprintf(&b, "Updated:  %s\n", meta.UpdatedAt.UTC().Format(time.RFC3339))
-		if showHistory {
-			writeHumanRotationHistory(&b, sec.History, reveal)
-		}
-
-	case *secret.SSHKey:
-		fmt.Fprintf(&b, "Public Key:  %s\n", sec.PublicKey)
-		fmt.Fprintf(&b, "Fingerprint: %s\n", sec.Fingerprint)
-		if !reveal {
-			fmt.Fprintf(&b, "Private Key: %s\n", maskedPasswordPlaceholder)
-		} else {
-			fmt.Fprintf(&b, "Private Key:\n%s\n", sec.PrivateKey.UnsafeString())
-		}
-		if sec.Passphrase != nil && sec.Passphrase.Len() > 0 {
-			passDisplay := maskedPasswordPlaceholder
-			if reveal {
-				passDisplay = sec.Passphrase.UnsafeString()
-			}
-			fmt.Fprintf(&b, "Passphrase:  %s\n", passDisplay)
-		}
-		if sec.Notes != "" {
-			fmt.Fprintf(&b, "Notes:       %s\n", sec.Notes)
-		}
-		fmt.Fprintf(&b, "Updated:     %s\n", meta.UpdatedAt.UTC().Format(time.RFC3339))
-
-	default:
-		return fmt.Errorf("%w: %q", secret.ErrUnsupportedKind, e.Secret.Kind())
+		fmt.Fprintf(&b, "%-*s%s\n", width, l.label+":", l.value)
+	}
+	if showHistory {
+		writeHumanRotationHistory(&b, fields.History, reveal)
 	}
 
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+func humanFieldValue(f secret.Field, reveal bool) string {
+	switch f.Kind {
+	case secret.FieldSensitive:
+		if !reveal {
+			return maskedPasswordPlaceholder
+		}
+		return f.Reveal()
+	case secret.FieldList:
+		return strings.Join(f.List, ", ")
+	case secret.FieldTime:
+		if f.Expired {
+			return f.Reveal() + " [EXPIRED]"
+		}
+		return f.Reveal()
+	default:
+		return f.Text
+	}
 }
 
 func writeHumanRotationHistory(b *strings.Builder, history []secret.RotationHistoryEntry, reveal bool) {

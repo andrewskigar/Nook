@@ -164,3 +164,19 @@ func (c APITokenChange) applyTo(v Value, at time.Time) error {
 	}
 	return nil
 }
+
+// Fields lists the API Token's Secret Fields as of at; its token is the Primary Field and keeps Rotation History,
+// and expires_at is marked Expired when the token had expired at that moment.
+func (t *APIToken) Fields(at time.Time) SecretFields {
+	return SecretFields{
+		Fields: []Field{
+			sensitiveField("token", "Token", t.Token),
+			{Name: "scopes", Label: "Scopes", Kind: FieldList, List: t.Scopes},
+			{Name: "expires_at", Label: "Expires", Kind: FieldTime, Time: t.ExpiresAt, Expired: t.IsExpired(at)},
+			textField("notes", "Notes", t.Notes),
+		},
+		Primary:      "token",
+		KeepsHistory: true,
+		History:      t.History,
+	}
+}

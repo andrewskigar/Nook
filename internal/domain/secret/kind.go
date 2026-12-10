@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Kind identifies the concrete variant of an Entry's Secret.
@@ -24,6 +25,8 @@ type Value interface {
 	Kind() Kind
 	Validate() error
 	Zero()
+	// Fields lists the Secret's Secret Fields as of at, which decides time-dependent marks such as expiry.
+	Fields(at time.Time) SecretFields
 }
 
 // IsValid reports whether k is one of the canonical supported Secret kinds.

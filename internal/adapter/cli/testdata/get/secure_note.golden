@@ -1,0 +1,32 @@
+$ nook Backup Codes --json
+stdout: {"id":"{{ID}}","short_id":"{{SHORT_ID}}","title":"Backup Codes","kind":"secure-note","status":"active","created_at":"2026-12-10T13:00:00Z","updated_at":"2026-12-10T13:00:00Z","content":"line one\nline two"}
+
+stderr: 
+clipboard: 
+
+$ nook Backup Codes --field content
+stdout: line one
+line two
+
+stderr: 
+clipboard: 
+
+$ nook Backup Codes --field notes
+stdout: 
+stderr: 
+clipboard: 
+error: unknown Entry field "notes" for kind "secure-note"
+
+$ nook Backup Codes --clip
+stdout: 
+stderr: Copied content for "Backup Codes" to clipboard.
+
+clipboard: line one
+line two
+
+$ nook Backup Codes --history
+stdout: 
+stderr: 
+clipboard: 
+error: update fields do not match entry secret kind: rotation history is not supported for "secure-note" entries
+

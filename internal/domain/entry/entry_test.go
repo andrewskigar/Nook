@@ -211,9 +211,10 @@ func TestEntry_UpdatePartialFieldsPasswordRotationAndActiveOnlyInvariant(t *test
 
 type stubNonLoginSecret struct{}
 
-func (stubNonLoginSecret) Kind() secret.Kind { return secret.KindSecureNote }
-func (stubNonLoginSecret) Validate() error   { return nil }
-func (stubNonLoginSecret) Zero()             {}
+func (stubNonLoginSecret) Kind() secret.Kind                    { return secret.KindSecureNote }
+func (stubNonLoginSecret) Validate() error                      { return nil }
+func (stubNonLoginSecret) Zero()                                {}
+func (stubNonLoginSecret) Fields(time.Time) secret.SecretFields { return secret.SecretFields{} }
 
 func TestEntry_UpdateRejectsMismatchedKindInputAndZeroesSecretBuffers(t *testing.T) {
 	t0 := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
