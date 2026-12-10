@@ -28,18 +28,17 @@ func WithAddEntrySSHCodec(codec SSHKeyCodec) AddEntryOption {
 	}
 }
 
-// AddLoginInput carries the explicit or policy-generated Login Secret inputs for a new Login Entry.
+// AddLoginInput carries the password source and notes for a new Login Entry.
 type AddLoginInput struct {
-	Notes          string
-	Password       *secret.Bytes
-	GeneratePolicy *secret.PasswordPolicy
+	Notes    string
+	Password LoginPasswordSource
 }
 
 func (in *AddLoginInput) zeroSecrets() {
-	if in == nil {
+	if in == nil || in.Password == nil {
 		return
 	}
-	in.Password.Zero()
+	in.Password.zero()
 }
 
 // AddSecureNoteInput carries the multi-line content for a new Secure Note Entry.
@@ -69,21 +68,17 @@ func (in *AddAPITokenInput) zeroSecrets() {
 	in.Token.Zero()
 }
 
-// AddSSHKeyInput carries inline generation or PEM import parameters for a new SSH Key Entry.
+// AddSSHKeyInput carries the SSH key source (generate or import) and notes for a new SSH Key Entry.
 type AddSSHKeyInput struct {
-	Generate   bool
-	Comment    string
-	PrivateKey *secret.Bytes
-	Passphrase *secret.Bytes
-	Notes      string
+	Source SSHKeySource
+	Notes  string
 }
 
 func (in *AddSSHKeyInput) zeroSecrets() {
-	if in == nil {
+	if in == nil || in.Source == nil {
 		return
 	}
-	in.PrivateKey.Zero()
-	in.Passphrase.Zero()
+	in.Source.zero()
 }
 
 // AddEntryInput describes the Metadata, target Secret Kind (defaulting to login), and per-kind Secret inputs for a new Entry.
@@ -211,21 +206,10 @@ func (a *AddEntry) buildSecret(kind secret.Kind, in AddEntryInput) (secret.Value
 		if in.Login != nil {
 			loginIn = *in.Login
 		}
-		if loginIn.Password != nil && loginIn.GeneratePolicy != nil {
-			return nil, errors.New("cannot supply both explicit password and generate policy")
+		pw, err := acquireLoginPassword(a.entropy, loginIn.Password)
+		if err != nil {
+			return nil, err
 		}
-
-		var pw *secret.Bytes
-		if loginIn.GeneratePolicy != nil {
-			gen, err := loginIn.GeneratePolicy.Generate(a.entropy)
-			if err != nil {
-				return nil, err
-			}
-			pw = gen
-		} else if loginIn.Password != nil {
-			pw = secret.TakeBytes(loginIn.Password.CloneBytes())
-		}
-
 		login, err := secret.NewLogin(pw, loginIn.Notes)
 		if err != nil {
 			pw.Zero()
@@ -249,50 +233,16 @@ func (a *AddEntry) buildSecret(kind secret.Kind, in AddEntryInput) (secret.Value
 		}
 		return secret.NewAPIToken(tokBytes, tokIn.Scopes, tokIn.ExpiresAt, tokIn.Notes)
 	case secret.KindSSHKey:
-		return a.buildSSHKeySecret(in.SSHKey)
+		var sshIn AddSSHKeyInput
+		if in.SSHKey != nil {
+			sshIn = *in.SSHKey
+		}
+		material, err := acquireSSHKeyMaterial(a.sshCodec, sshIn.Source)
+		if err != nil {
+			return nil, err
+		}
+		return secret.NewSSHKey(material, sshIn.Notes)
 	default:
 		return nil, fmt.Errorf("%w: %q", secret.ErrUnsupportedKind, kind)
 	}
-}
-
-func (a *AddEntry) buildSSHKeySecret(sshIn *AddSSHKeyInput) (secret.Value, error) {
-	if a.sshCodec == nil {
-		return nil, errors.New("ssh key codec is not configured")
-	}
-	var in AddSSHKeyInput
-	if sshIn != nil {
-		in = *sshIn
-	}
-	if in.Generate && in.PrivateKey != nil {
-		return nil, errors.New("cannot combine ssh key generation with explicit private key")
-	}
-	if !in.Generate && in.Comment != "" {
-		return nil, errors.New("ssh key comment is only valid when generating a new key")
-	}
-
-	var storedPass *secret.Bytes
-	if in.Passphrase != nil && in.Passphrase.Len() > 0 {
-		storedPass = secret.TakeBytes(in.Passphrase.CloneBytes())
-	}
-
-	if in.Generate {
-		privKey, pubKey, fp, err := a.sshCodec.GenerateEd25519(in.Comment, in.Passphrase)
-		if err != nil {
-			storedPass.Zero()
-			return nil, err
-		}
-		return secret.NewSSHKey(privKey, storedPass, pubKey, fp, in.Notes)
-	}
-
-	if in.PrivateKey == nil || in.PrivateKey.Len() == 0 {
-		storedPass.Zero()
-		return nil, secret.ErrEmptySSHPrivateKey
-	}
-	pubKey, fp, err := a.sshCodec.ParsePrivateKey(in.PrivateKey, in.Passphrase)
-	if err != nil {
-		storedPass.Zero()
-		return nil, err
-	}
-	privCopy := secret.TakeBytes(in.PrivateKey.CloneBytes())
-	return secret.NewSSHKey(privCopy, storedPass, pubKey, fp, in.Notes)
 }

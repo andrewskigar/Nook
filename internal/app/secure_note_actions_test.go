@@ -40,7 +40,7 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 	if _, err := h.add.Execute(ctx, sess, app.AddEntryInput{
 		Title:    "GitHub",
 		Username: "andrew",
-		Login:    &app.AddLoginInput{Password: secret.NewString("gh-pw")},
+		Login:    &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("gh-pw")}},
 	}); err != nil {
 		t.Fatalf("seed Login: %v", err)
 	}

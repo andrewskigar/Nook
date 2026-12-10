@@ -201,10 +201,15 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				Tags:       flags.tags,
 			}
 
+			// importedPEM and importedPass are kept for the encrypted-key passphrase retry below.
+			var importedPEM, importedPass *secret.Bytes
 			switch kind {
 			case secret.KindLogin:
-				var loginPw *secret.Bytes
-				if !flags.generate {
+				var pwSource app.LoginPasswordSource
+				if flags.generate {
+					pwSource = app.GeneratedPassword{Policy: *genPolicy}
+				} else {
+					var loginPw *secret.Bytes
 					if secretUsesStdin {
 						loginPw, err = readSecretLineBuffered(stdinBuf)
 						if err != nil {
@@ -220,11 +225,11 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 						}
 					}
 					defer loginPw.Zero()
+					pwSource = app.ExplicitPassword{Value: loginPw}
 				}
 				in.Login = &app.AddLoginInput{
-					Notes:          flags.notes,
-					Password:       loginPw,
-					GeneratePolicy: genPolicy,
+					Notes:    flags.notes,
+					Password: pwSource,
 				}
 			case secret.KindSecureNote:
 				var noteContent *secret.Bytes
@@ -280,10 +285,8 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 
 				if flags.generate {
 					in.SSHKey = &app.AddSSHKeyInput{
-						Generate:   true,
-						Comment:    flags.comment,
-						Passphrase: sshPass,
-						Notes:      flags.notes,
+						Source: app.GenerateSSHKey{Comment: flags.comment, Passphrase: sshPass},
+						Notes:  flags.notes,
 					}
 				} else {
 					var pemBytes *secret.Bytes
@@ -300,18 +303,18 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 					}
 					defer pemBytes.Zero()
 
+					importedPEM, importedPass = pemBytes, sshPass
 					in.SSHKey = &app.AddSSHKeyInput{
-						PrivateKey: pemBytes,
-						Passphrase: sshPass,
-						Notes:      flags.notes,
+						Source: app.ImportSSHKey{PrivateKey: pemBytes, Passphrase: sshPass},
+						Notes:  flags.notes,
 					}
 				}
 			}
 
+			// AddEntry wipes its inputs, so keep a copy of an imported key that may turn out to need a passphrase.
 			var retryPEM *secret.Bytes
-			if kind == secret.KindSSHKey && in.SSHKey != nil && !in.SSHKey.Generate &&
-				in.SSHKey.Passphrase == nil && !flags.passphraseStdin && !flags.promptPassphrase && deps.Prompter != nil && in.SSHKey.PrivateKey != nil {
-				retryPEM = secret.TakeBytes(in.SSHKey.PrivateKey.CloneBytes())
+			if importedPEM != nil && importedPass == nil && !flags.passphraseStdin && !flags.promptPassphrase && deps.Prompter != nil {
+				retryPEM = secret.TakeBytes(importedPEM.CloneBytes())
 				defer retryPEM.Zero()
 			}
 
@@ -323,9 +326,8 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				}
 				defer promptedPass.Zero()
 				in.SSHKey = &app.AddSSHKeyInput{
-					PrivateKey: retryPEM,
-					Passphrase: promptedPass,
-					Notes:      flags.notes,
+					Source: app.ImportSSHKey{PrivateKey: retryPEM, Passphrase: promptedPass},
+					Notes:  flags.notes,
 				}
 				out, err = deps.Actions.AddEntry.Execute(cmd.Context(), sess, in)
 			}

@@ -400,13 +400,16 @@ func (c *EntryCipher) OpenSecret(entryID id.UUID, blob []byte) (secret.Value, er
 		if payload.Passphrase != "" {
 			passBytes = secret.NewString(payload.Passphrase)
 		}
-		return secret.NewSSHKey(
+		material, err := secret.NewSSHKeyMaterial(
 			secret.NewString(payload.PrivateKey),
 			passBytes,
 			payload.PublicKey,
 			payload.Fingerprint,
-			payload.Notes,
 		)
+		if err != nil {
+			return nil, err
+		}
+		return secret.NewSSHKey(material, payload.Notes)
 	default:
 		return nil, fmt.Errorf("%w: %q", secret.ErrUnsupportedKind, env.Kind)
 	}

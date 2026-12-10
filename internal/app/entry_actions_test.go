@@ -90,7 +90,7 @@ func TestUnlockAddAndGetEntry_RoundTripInlineGenerationAndWrongPasswordRejection
 		PrimaryURL: "https://gitlab.com",
 		Tags:       []string{"Dev", "Code"},
 		Login: &app.AddLoginInput{
-			Password: secret.TakeBytes(rawPw),
+			Password: app.ExplicitPassword{Value: secret.TakeBytes(rawPw)},
 			Notes:    "personal token backup",
 		},
 	})
@@ -110,7 +110,7 @@ func TestUnlockAddAndGetEntry_RoundTripInlineGenerationAndWrongPasswordRejection
 		Title:    "AWS Production",
 		Username: "admin@corp.example",
 		Login: &app.AddLoginInput{
-			GeneratePolicy: &genPolicy,
+			Password: app.GeneratedPassword{Policy: genPolicy},
 		},
 	})
 	if err != nil {
@@ -159,7 +159,7 @@ func TestGetEntry_DuplicateTitleDisambiguatesWithoutDecryptingSecretsAndDetectsT
 	e1, err := h.add.Execute(ctx, sess, app.AddEntryInput{
 		Title:    "GitHub",
 		Username: "personal@example.com",
-		Login:    &app.AddLoginInput{Password: secret.NewString("pw-personal")},
+		Login:    &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw-personal")}},
 	})
 	if err != nil {
 		t.Fatalf("add GitHub 1: %v", err)
@@ -167,7 +167,7 @@ func TestGetEntry_DuplicateTitleDisambiguatesWithoutDecryptingSecretsAndDetectsT
 	e2, err := h.add.Execute(ctx, sess, app.AddEntryInput{
 		Title:    "GitHub",
 		Username: "work@corp.com",
-		Login:    &app.AddLoginInput{Password: secret.NewString("pw-work")},
+		Login:    &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw-work")}},
 	})
 	if err != nil {
 		t.Fatalf("add GitHub 2: %v", err)
@@ -236,7 +236,7 @@ func TestAddEntry_RejectsUnknownKindAndMismatchedKindInputsWhileZeroingSecrets(t
 	if _, err := h.add.Execute(ctx, sess, app.AddEntryInput{
 		Kind:  secret.Kind("totp"),
 		Title: "Bad Kind",
-		Login: &app.AddLoginInput{Password: secret.TakeBytes(raw1)},
+		Login: &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.TakeBytes(raw1)}},
 	}); !errors.Is(err, secret.ErrUnsupportedKind) {
 		t.Fatalf("expected ErrUnsupportedKind, got %v", err)
 	}
@@ -250,7 +250,7 @@ func TestAddEntry_RejectsUnknownKindAndMismatchedKindInputsWhileZeroingSecrets(t
 	if _, err := h.add.Execute(ctx, sess, app.AddEntryInput{
 		Kind:  secret.KindSecureNote,
 		Title: "Mismatched Note",
-		Login: &app.AddLoginInput{Password: secret.TakeBytes(raw2)},
+		Login: &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.TakeBytes(raw2)}},
 	}); !errors.Is(err, entry.ErrKindMismatch) {
 		t.Fatalf("expected ErrKindMismatch when Login input is passed for secure-note, got %v", err)
 	}
