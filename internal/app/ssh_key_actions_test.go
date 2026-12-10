@@ -42,11 +42,10 @@ func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteO
 
 	// 1. Inline Ed25519 generation (unencrypted default, empty comment -> no trailing comment in public key).
 	genUnenc, err := h.add.Execute(ctx, sess, app.AddEntryInput{
-		Kind:       secret.KindSSHKey,
 		Title:      "GitHub Deploy Key",
 		Username:   "git",
 		PrimaryURL: "ssh://github.com",
-		SSHKey: &app.AddSSHKeyInput{
+		Secret: &app.AddSSHKeyInput{
 			Source: app.GenerateSSHKey{},
 			Notes:  "read-only repo deploy key",
 		},
@@ -75,9 +74,8 @@ func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteO
 	// 2. Inline Ed25519 generation WITH passphrase + explicit comment encrypts the OpenSSH PEM block!
 	rawGenPass := []byte("ed25519-pem-pass-99")
 	genEnc, err := h.add.Execute(ctx, sess, app.AddEntryInput{
-		Kind:  secret.KindSSHKey,
 		Title: "Prod Bastion",
-		SSHKey: &app.AddSSHKeyInput{
+		Secret: &app.AddSSHKeyInput{
 			Source: app.GenerateSSHKey{
 				Comment:    "ops@prod",
 				Passphrase: secret.TakeBytes(rawGenPass),
@@ -124,9 +122,8 @@ func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteO
 
 	// Unencrypted RSA PEM + non-empty passphrase MUST fail with ErrSSHPassphraseForbidden.
 	if _, err := h.add.Execute(ctx, sess, app.AddEntryInput{
-		Kind:  secret.KindSSHKey,
 		Title: "Bad RSA",
-		SSHKey: &app.AddSSHKeyInput{
+		Secret: &app.AddSSHKeyInput{
 			Source: app.ImportSSHKey{
 				PrivateKey: secret.NewBytes(rsaPEM),
 				Passphrase: secret.NewString("unexpected-pass"),
@@ -138,9 +135,8 @@ func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteO
 
 	// Unencrypted RSA PEM without passphrase succeeds and derives ssh-rsa PublicKey + SHA256 Fingerprint.
 	if _, err := h.add.Execute(ctx, sess, app.AddEntryInput{
-		Kind:  secret.KindSSHKey,
 		Title: "Legacy RSA",
-		SSHKey: &app.AddSSHKeyInput{
+		Secret: &app.AddSSHKeyInput{
 			Source: app.ImportSSHKey{PrivateKey: secret.NewBytes(rsaPEM)},
 		},
 	}); err != nil {
@@ -159,9 +155,8 @@ func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteO
 	ecdsaPEM := pem.EncodeToMemory(ecdsaBlock)
 
 	if _, err := h.add.Execute(ctx, sess, app.AddEntryInput{
-		Kind:  secret.KindSSHKey,
 		Title: "Missing Pass ECDSA",
-		SSHKey: &app.AddSSHKeyInput{
+		Secret: &app.AddSSHKeyInput{
 			Source: app.ImportSSHKey{PrivateKey: secret.NewBytes(ecdsaPEM)},
 		},
 	}); !errors.Is(err, secret.ErrSSHPassphraseRequired) {
@@ -169,9 +164,8 @@ func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteO
 	}
 
 	if _, err := h.add.Execute(ctx, sess, app.AddEntryInput{
-		Kind:  secret.KindSSHKey,
 		Title: "Wrong Pass ECDSA",
-		SSHKey: &app.AddSSHKeyInput{
+		Secret: &app.AddSSHKeyInput{
 			Source: app.ImportSSHKey{
 				PrivateKey: secret.NewBytes(ecdsaPEM),
 				Passphrase: secret.NewString("wrong-pass"),
@@ -182,9 +176,8 @@ func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteO
 	}
 
 	if _, err := h.add.Execute(ctx, sess, app.AddEntryInput{
-		Kind:  secret.KindSSHKey,
 		Title: "Valid ECDSA",
-		SSHKey: &app.AddSSHKeyInput{
+		Secret: &app.AddSSHKeyInput{
 			Source: app.ImportSSHKey{
 				PrivateKey: secret.NewBytes(ecdsaPEM),
 				Passphrase: secret.NewString("ecdsa-pass-77"),
@@ -223,7 +216,7 @@ func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteO
 	rawWrongPass := []byte("wrong-pass")
 	if _, err := updateAct.Execute(ctx, sess, app.UpdateEntryInput{
 		Selector: "GitHub Deploy Key",
-		SSHKey: &app.UpdateSSHKeyInput{
+		Secret: &app.UpdateSSHKeyInput{
 			NewKey: app.ImportSSHKey{
 				PrivateKey: secret.NewBytes(ecdsaPEM),
 				Passphrase: secret.TakeBytes(rawWrongPass),
@@ -249,14 +242,14 @@ func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteO
 	updatedNotes := "rotated to new cluster"
 	if _, err := updateAct.Execute(ctx, sess, app.UpdateEntryInput{
 		Selector: "GitHub Deploy Key",
-		SSHKey:   &app.UpdateSSHKeyInput{Notes: &updatedNotes},
+		Secret:   &app.UpdateSSHKeyInput{Notes: &updatedNotes},
 	}); err != nil {
 		t.Fatalf("Notes-only SSHKey update failed: %v", err)
 	}
 
 	if _, err := updateAct.Execute(ctx, sess, app.UpdateEntryInput{
 		Selector: "GitHub Deploy Key",
-		SSHKey: &app.UpdateSSHKeyInput{
+		Secret: &app.UpdateSSHKeyInput{
 			NewKey: app.GenerateSSHKey{Comment: "deploy-v2"},
 		},
 	}); err != nil {
@@ -275,14 +268,14 @@ func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteO
 
 	// Cross-kind guard: applying SSHKey update to a Login fails with ErrKindMismatch.
 	if _, err := h.add.Execute(ctx, sess, app.AddEntryInput{
-		Title: "Regular Login",
-		Login: &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw")}},
+		Title:  "Regular Login",
+		Secret: &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw")}},
 	}); err != nil {
 		t.Fatalf("add login: %v", err)
 	}
 	if _, err := updateAct.Execute(ctx, sess, app.UpdateEntryInput{
 		Selector: "Regular Login",
-		SSHKey:   &app.UpdateSSHKeyInput{NewKey: app.GenerateSSHKey{}},
+		Secret:   &app.UpdateSSHKeyInput{NewKey: app.GenerateSSHKey{}},
 	}); !errors.Is(err, entry.ErrKindMismatch) {
 		t.Fatalf("expected ErrKindMismatch applying SSHKey update to Login, got %v", err)
 	}

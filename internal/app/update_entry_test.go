@@ -43,7 +43,7 @@ func TestUpdateEntry_PartialUpdatesFivePasswordHistoryCapAndActiveOnlyGuard(t *t
 		Username:   "old@example.com",
 		PrimaryURL: "https://github.com",
 		Tags:       []string{"personal"},
-		Login: &app.AddLoginInput{
+		Secret: &app.AddLoginInput{
 			Password: app.ExplicitPassword{Value: secret.NewString("pw-0")},
 			Notes:    "initial note",
 		},
@@ -66,7 +66,7 @@ func TestUpdateEntry_PartialUpdatesFivePasswordHistoryCapAndActiveOnlyGuard(t *t
 	updOut, err := updateAct.Execute(ctx, sess, app.UpdateEntryInput{
 		Selector: "github",
 		Username: &newUser,
-		Login:    &app.UpdateLoginInput{Notes: &newNotes},
+		Secret:   &app.UpdateLoginInput{Notes: &newNotes},
 	})
 	if err != nil {
 		t.Fatalf("UpdateEntry metadata/notes failed: %v", err)
@@ -90,7 +90,7 @@ func TestUpdateEntry_PartialUpdatesFivePasswordHistoryCapAndActiveOnlyGuard(t *t
 	rawSame := []byte("pw-0")
 	if _, err := updateAct.Execute(ctx, sess, app.UpdateEntryInput{
 		Selector: "GitHub",
-		Login:    &app.UpdateLoginInput{NewPassword: app.ExplicitPassword{Value: secret.TakeBytes(rawSame)}},
+		Secret:   &app.UpdateLoginInput{NewPassword: app.ExplicitPassword{Value: secret.TakeBytes(rawSame)}},
 	}); err != nil {
 		t.Fatalf("UpdateEntry same password failed: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestUpdateEntry_PartialUpdatesFivePasswordHistoryCapAndActiveOnlyGuard(t *t
 		clk.now = t0.Add(time.Duration(i) * time.Hour)
 		_, err := updateAct.Execute(ctx, sess, app.UpdateEntryInput{
 			Selector: "GitHub",
-			Login:    &app.UpdateLoginInput{NewPassword: app.ExplicitPassword{Value: secret.NewString(fmt.Sprintf("pw-%d", i))}},
+			Secret:   &app.UpdateLoginInput{NewPassword: app.ExplicitPassword{Value: secret.NewString(fmt.Sprintf("pw-%d", i))}},
 		})
 		if err != nil {
 			t.Fatalf("explicit rotation %d failed: %v", i, err)
@@ -116,7 +116,7 @@ func TestUpdateEntry_PartialUpdatesFivePasswordHistoryCapAndActiveOnlyGuard(t *t
 	genPolicy := secret.DefaultPassphrasePolicy()
 	if _, err := updateAct.Execute(ctx, sess, app.UpdateEntryInput{
 		Selector: "GitHub",
-		Login:    &app.UpdateLoginInput{NewPassword: app.GeneratedPassword{Policy: genPolicy}},
+		Secret:   &app.UpdateLoginInput{NewPassword: app.GeneratedPassword{Policy: genPolicy}},
 	}); err != nil {
 		t.Fatalf("inline generated rotation failed: %v", err)
 	}
@@ -192,7 +192,7 @@ func TestUpdateEntry_RejectsMismatchedKindBeforeDecryptingSecretAndZeroesBuffers
 	rawPw := []byte("should-be-zeroed")
 	_, err := updateAct.Execute(context.Background(), sess, app.UpdateEntryInput{
 		Selector: "Recovery Codes",
-		Login: &app.UpdateLoginInput{
+		Secret: &app.UpdateLoginInput{
 			NewPassword: app.ExplicitPassword{Value: secret.TakeBytes(rawPw)},
 		},
 	})

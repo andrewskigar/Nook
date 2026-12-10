@@ -30,7 +30,7 @@ var (
 	ErrEmptySelector                         = errors.New("entry selector is required")
 	ErrEntryNotFound                         = errors.New("entry not found")
 	ErrEntryNotActive                        = errors.New("only active entries can be updated")
-	ErrKindMismatch                          = errors.New("update fields do not match entry secret kind")
+	ErrKindMismatch                          = secret.ErrKindMismatch
 	ErrSecureNoteDisallowsCredentialMetadata = errors.New("secure note cannot have a username or primary URL")
 )
 
@@ -160,89 +160,27 @@ func (e *Entry) Zero() {
 	e.Secret.Zero()
 }
 
-// LoginUpdate specifies optional partial modifications to a Login Secret.
-type LoginUpdate struct {
-	Notes       *string
-	NewPassword *secret.Bytes
-}
-
-// Zero clears any sensitive buffers held in LoginUpdate.
-func (u *LoginUpdate) Zero() {
-	if u == nil {
-		return
-	}
-	u.NewPassword.Zero()
-}
-
-// SecureNoteUpdate specifies optional replacement content for a SecureNote Secret.
-type SecureNoteUpdate struct {
-	NewContent *secret.Bytes
-}
-
-// Zero clears any sensitive buffers held in SecureNoteUpdate.
-func (u *SecureNoteUpdate) Zero() {
-	if u == nil {
-		return
-	}
-	u.NewContent.Zero()
-}
-
-// APITokenUpdate specifies optional partial modifications to an APIToken Secret.
-type APITokenUpdate struct {
-	NewToken       *secret.Bytes
-	Scopes         *[]string
-	ExpiresAt      *time.Time
-	ClearExpiresAt bool
-	Notes          *string
-}
-
-// Zero clears any sensitive buffers held in APITokenUpdate.
-func (u *APITokenUpdate) Zero() {
-	if u == nil {
-		return
-	}
-	u.NewToken.Zero()
-}
-
-// SSHKeyUpdate specifies optional partial modifications to an SSHKey Secret.
-type SSHKeyUpdate struct {
-	Replacement *secret.SSHKeyMaterial
-	Notes       *string
-}
-
-// Zero clears any sensitive buffers held in SSHKeyUpdate.
-func (u *SSHKeyUpdate) Zero() {
-	if u == nil || u.Replacement == nil {
-		return
-	}
-	u.Replacement.Zero()
-}
-
-// UpdateParams specifies optional partial modifications to an Active Entry's Metadata and typed Secret.
+// UpdateParams specifies optional partial modifications to an Active Entry's Metadata and at most one Secret change.
 type UpdateParams struct {
 	Title      *string
 	Username   *string
 	PrimaryURL *string
 	Tags       *[]string
-	Login      *LoginUpdate
-	SecureNote *SecureNoteUpdate
-	APIToken   *APITokenUpdate
-	SSHKey     *SSHKeyUpdate
+	Secret     secret.Change
 	Now        time.Time
 }
 
 // Zero clears any sensitive buffers held in UpdateParams.
 func (p *UpdateParams) Zero() {
-	if p == nil {
+	if p == nil || p.Secret == nil {
 		return
 	}
-	p.Login.Zero()
-	p.SecureNote.Zero()
-	p.APIToken.Zero()
-	p.SSHKey.Zero()
+	p.Secret.Zero()
 }
 
-// Update applies partial modifications to an Active Entry atomically and advances UpdatedAt.
+// Update applies partial modifications to an Active Entry atomically and advances UpdatedAt. Metadata changes are
+// validated first, then the Secret change is applied (the Secret enforces its own rules), and only then is the new
+// Metadata committed. On failure the Entry is unchanged and the Secret change's buffers are wiped.
 func (e *Entry) Update(p UpdateParams) error {
 	if e == nil {
 		p.Zero()
@@ -252,151 +190,39 @@ func (e *Entry) Update(p UpdateParams) error {
 		p.Zero()
 		return fmt.Errorf("%w: current status is %q", ErrEntryNotActive, e.Metadata.Status)
 	}
+	// Setting these fields at all, even to empty, is not meaningful for a Secure Note.
 	if e.Metadata.Kind == secret.KindSecureNote && (p.Username != nil || p.PrimaryURL != nil) {
 		p.Zero()
 		return ErrSecureNoteDisallowsCredentialMetadata
 	}
 
-	var nextTitle string
-	if p.Title != nil {
-		nextTitle = strings.TrimSpace(*p.Title)
-		if nextTitle == "" {
-			p.Zero()
-			return ErrEmptyTitle
-		}
-	}
-
-	var login *secret.Login
-	if p.Login != nil {
-		if e.Metadata.Kind != secret.KindLogin {
-			p.Zero()
-			return fmt.Errorf("%w: entry kind is %q", ErrKindMismatch, e.Metadata.Kind)
-		}
-		var ok bool
-		login, ok = e.Secret.(*secret.Login)
-		if !ok {
-			p.Zero()
-			return fmt.Errorf("%w: entry kind is %q", ErrKindMismatch, e.Metadata.Kind)
-		}
-		if p.Login.NewPassword != nil && p.Login.NewPassword.Len() == 0 {
-			p.Zero()
-			return secret.ErrEmptyLoginPassword
-		}
-	}
-
-	var secureNote *secret.SecureNote
-	if p.SecureNote != nil {
-		if e.Metadata.Kind != secret.KindSecureNote {
-			p.Zero()
-			return fmt.Errorf("%w: entry kind is %q", ErrKindMismatch, e.Metadata.Kind)
-		}
-		var ok bool
-		secureNote, ok = e.Secret.(*secret.SecureNote)
-		if !ok {
-			p.Zero()
-			return fmt.Errorf("%w: entry kind is %q", ErrKindMismatch, e.Metadata.Kind)
-		}
-	}
-
-	var apiToken *secret.APIToken
-	if p.APIToken != nil {
-		if e.Metadata.Kind != secret.KindAPIToken {
-			p.Zero()
-			return fmt.Errorf("%w: entry kind is %q", ErrKindMismatch, e.Metadata.Kind)
-		}
-		var ok bool
-		apiToken, ok = e.Secret.(*secret.APIToken)
-		if !ok {
-			p.Zero()
-			return fmt.Errorf("%w: entry kind is %q", ErrKindMismatch, e.Metadata.Kind)
-		}
-		if p.APIToken.ExpiresAt != nil && p.APIToken.ClearExpiresAt {
-			p.Zero()
-			return errors.New("cannot specify both expires_at and clear_expires_at")
-		}
-		if p.APIToken.NewToken != nil && p.APIToken.NewToken.Len() == 0 {
-			p.Zero()
-			return secret.ErrEmptyAPIToken
-		}
-	}
-
-	var sshKey *secret.SSHKey
-	if p.SSHKey != nil {
-		if e.Metadata.Kind != secret.KindSSHKey {
-			p.Zero()
-			return fmt.Errorf("%w: entry kind is %q", ErrKindMismatch, e.Metadata.Kind)
-		}
-		var ok bool
-		sshKey, ok = e.Secret.(*secret.SSHKey)
-		if !ok {
-			p.Zero()
-			return fmt.Errorf("%w: entry kind is %q", ErrKindMismatch, e.Metadata.Kind)
-		}
-	}
-
 	ts := p.Now.UTC()
-	if p.Login != nil {
-		if p.Login.NewPassword != nil {
-			if err := login.RotatePassword(p.Login.NewPassword, ts); err != nil {
-				return err
-			}
-		}
-		if p.Login.Notes != nil {
-			login.Notes = *p.Login.Notes
-		}
+	next := e.Metadata
+	if p.Title != nil {
+		next.Title = strings.TrimSpace(*p.Title)
 	}
-	if p.SecureNote != nil && p.SecureNote.NewContent != nil {
-		if err := secureNote.ReplaceContent(p.SecureNote.NewContent); err != nil {
+	if p.Username != nil {
+		next.Username = strings.TrimSpace(*p.Username)
+	}
+	if p.PrimaryURL != nil {
+		next.PrimaryURL = strings.TrimSpace(*p.PrimaryURL)
+	}
+	if p.Tags != nil {
+		next.Tags = NormalizeTags(*p.Tags)
+	}
+	next.UpdatedAt = ts
+	if err := next.Validate(); err != nil {
+		p.Zero()
+		return err
+	}
+
+	if p.Secret != nil && !p.Secret.IsEmpty() {
+		if err := secret.Apply(e.Secret, p.Secret, ts); err != nil {
 			return err
 		}
 	}
-	if p.APIToken != nil {
-		if p.APIToken.NewToken != nil {
-			rotated, err := apiToken.RotateToken(p.APIToken.NewToken, ts)
-			if err != nil {
-				return err
-			}
-			if rotated && p.APIToken.ExpiresAt == nil {
-				apiToken.ExpiresAt = nil
-			}
-		}
-		if p.APIToken.ClearExpiresAt {
-			apiToken.ExpiresAt = nil
-		} else if p.APIToken.ExpiresAt != nil {
-			u := p.APIToken.ExpiresAt.UTC()
-			apiToken.ExpiresAt = &u
-		}
-		if p.APIToken.Scopes != nil {
-			apiToken.Scopes = secret.NormalizeScopes(*p.APIToken.Scopes)
-		}
-		if p.APIToken.Notes != nil {
-			apiToken.Notes = *p.APIToken.Notes
-		}
-	}
-	if p.SSHKey != nil {
-		if p.SSHKey.Replacement != nil {
-			if err := sshKey.ReplaceKeyMaterial(*p.SSHKey.Replacement); err != nil {
-				return err
-			}
-		}
-		if p.SSHKey.Notes != nil {
-			sshKey.Notes = *p.SSHKey.Notes
-		}
-	}
 
-	if p.Title != nil {
-		e.Metadata.Title = nextTitle
-	}
-	if p.Username != nil {
-		e.Metadata.Username = strings.TrimSpace(*p.Username)
-	}
-	if p.PrimaryURL != nil {
-		e.Metadata.PrimaryURL = strings.TrimSpace(*p.PrimaryURL)
-	}
-	if p.Tags != nil {
-		e.Metadata.Tags = NormalizeTags(*p.Tags)
-	}
-	e.Metadata.UpdatedAt = ts
+	e.Metadata = next
 	return nil
 }
 

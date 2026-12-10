@@ -30,14 +30,37 @@ func WithUpdateEntrySSHCodec(codec SSHKeyCodec) UpdateEntryOption {
 	}
 }
 
+// UpdateSecretInput is a partial modification of an Entry's typed Secret: exactly one of *UpdateLoginInput,
+// *UpdateSecureNoteInput, *UpdateAPITokenInput, or *UpdateSSHKeyInput. One that sets nothing counts as absent.
+type UpdateSecretInput interface {
+	kind() secret.Kind
+	hasChanges() bool
+	buildChange(acq acquirers) (secret.Change, error)
+	zeroSecrets()
+}
+
 // UpdateLoginInput carries optional partial modifications for a Login Secret.
 type UpdateLoginInput struct {
 	Notes       *string
 	NewPassword LoginPasswordSource
 }
 
+func (*UpdateLoginInput) kind() secret.Kind { return secret.KindLogin }
+
 func (in *UpdateLoginInput) hasChanges() bool {
 	return in != nil && (in.Notes != nil || in.NewPassword != nil)
+}
+
+func (in *UpdateLoginInput) buildChange(acq acquirers) (secret.Change, error) {
+	change := secret.LoginChange{Notes: in.Notes}
+	if in.NewPassword != nil {
+		pw, err := acquireLoginPassword(acq.entropy, in.NewPassword)
+		if err != nil {
+			return nil, err
+		}
+		change.NewPassword = pw
+	}
+	return change, nil
 }
 
 func (in *UpdateLoginInput) zeroSecrets() {
@@ -52,8 +75,14 @@ type UpdateSecureNoteInput struct {
 	NewContent *secret.Bytes
 }
 
+func (*UpdateSecureNoteInput) kind() secret.Kind { return secret.KindSecureNote }
+
 func (in *UpdateSecureNoteInput) hasChanges() bool {
 	return in != nil && in.NewContent != nil
+}
+
+func (in *UpdateSecureNoteInput) buildChange(acquirers) (secret.Change, error) {
+	return secret.SecureNoteChange{NewContent: cloneSecret(in.NewContent)}, nil
 }
 
 func (in *UpdateSecureNoteInput) zeroSecrets() {
@@ -72,8 +101,20 @@ type UpdateAPITokenInput struct {
 	Notes          *string
 }
 
+func (*UpdateAPITokenInput) kind() secret.Kind { return secret.KindAPIToken }
+
 func (in *UpdateAPITokenInput) hasChanges() bool {
 	return in != nil && (in.NewToken != nil || in.Scopes != nil || in.ExpiresAt != nil || in.ClearExpiresAt || in.Notes != nil)
+}
+
+func (in *UpdateAPITokenInput) buildChange(acquirers) (secret.Change, error) {
+	return secret.APITokenChange{
+		NewToken:       cloneSecret(in.NewToken),
+		Scopes:         in.Scopes,
+		ExpiresAt:      in.ExpiresAt,
+		ClearExpiresAt: in.ClearExpiresAt,
+		Notes:          in.Notes,
+	}, nil
 }
 
 func (in *UpdateAPITokenInput) zeroSecrets() {
@@ -89,8 +130,22 @@ type UpdateSSHKeyInput struct {
 	Notes  *string
 }
 
+func (*UpdateSSHKeyInput) kind() secret.Kind { return secret.KindSSHKey }
+
 func (in *UpdateSSHKeyInput) hasChanges() bool {
 	return in != nil && (in.NewKey != nil || in.Notes != nil)
+}
+
+func (in *UpdateSSHKeyInput) buildChange(acq acquirers) (secret.Change, error) {
+	change := secret.SSHKeyChange{Notes: in.Notes}
+	if in.NewKey != nil {
+		material, err := acquireSSHKeyMaterial(acq.sshCodec, in.NewKey)
+		if err != nil {
+			return nil, err
+		}
+		change.NewMaterial = &material
+	}
+	return change, nil
 }
 
 func (in *UpdateSSHKeyInput) zeroSecrets() {
@@ -107,50 +162,26 @@ type UpdateEntryInput struct {
 	Username   *string
 	PrimaryURL *string
 	Tags       *[]string
-	Login      *UpdateLoginInput
-	SecureNote *UpdateSecureNoteInput
-	APIToken   *UpdateAPITokenInput
-	SSHKey     *UpdateSSHKeyInput
+	Secret     UpdateSecretInput
+}
+
+// secretChange returns the Secret input when it modifies something, or nil.
+func (in UpdateEntryInput) secretChange() UpdateSecretInput {
+	if in.Secret == nil || !in.Secret.hasChanges() {
+		return nil
+	}
+	return in.Secret
 }
 
 func (in UpdateEntryInput) hasChanges() bool {
-	return in.Title != nil ||
-		in.Username != nil ||
-		in.PrimaryURL != nil ||
-		in.Tags != nil ||
-		in.Login.hasChanges() ||
-		in.SecureNote.hasChanges() ||
-		in.APIToken.hasChanges() ||
-		in.SSHKey.hasChanges()
+	return in.Title != nil || in.Username != nil || in.PrimaryURL != nil || in.Tags != nil || in.secretChange() != nil
 }
 
 func (in *UpdateEntryInput) zeroSecrets() {
-	if in == nil {
+	if in == nil || in.Secret == nil {
 		return
 	}
-	in.Login.zeroSecrets()
-	in.SecureNote.zeroSecrets()
-	in.APIToken.zeroSecrets()
-	in.SSHKey.zeroSecrets()
-}
-
-func (in UpdateEntryInput) validateForKind(kind secret.Kind) error {
-	if in.Login.hasChanges() && kind != secret.KindLogin {
-		return fmt.Errorf("%w: login update fields are not valid for %q entry", entry.ErrKindMismatch, kind)
-	}
-	if in.SecureNote.hasChanges() && kind != secret.KindSecureNote {
-		return fmt.Errorf("%w: secure note update fields are not valid for %q entry", entry.ErrKindMismatch, kind)
-	}
-	if in.APIToken.hasChanges() && kind != secret.KindAPIToken {
-		return fmt.Errorf("%w: api token update fields are not valid for %q entry", entry.ErrKindMismatch, kind)
-	}
-	if in.SSHKey.hasChanges() && kind != secret.KindSSHKey {
-		return fmt.Errorf("%w: ssh key update fields are not valid for %q entry", entry.ErrKindMismatch, kind)
-	}
-	if kind == secret.KindSecureNote && (in.Username != nil || in.PrimaryURL != nil) {
-		return entry.ErrSecureNoteDisallowsCredentialMetadata
-	}
-	return nil
+	in.Secret.zeroSecrets()
 }
 
 // UpdateEntryOutput reports the updated Entry Metadata without retaining raw Secret buffers in memory.
@@ -175,7 +206,8 @@ func NewUpdateEntry(entropy EntropySource, clock Clock, opts ...UpdateEntryOptio
 	return u
 }
 
-// Execute resolves the target Active Entry, validates kind compatibility, applies partial updates (including Rotation History), and persists the Entry.
+// Execute resolves the target Active Entry, rejects a Secret change of the wrong Kind before decrypting anything,
+// applies the partial update (the Entry and its Secret enforce their own rules), and persists the Entry.
 func (a *UpdateEntry) Execute(ctx context.Context, session VaultSession, in UpdateEntryInput) (UpdateEntryOutput, error) {
 	defer in.zeroSecrets()
 
@@ -193,16 +225,12 @@ func (a *UpdateEntry) Execute(ctx context.Context, session VaultSession, in Upda
 	if err != nil {
 		return UpdateEntryOutput{}, err
 	}
-
 	matchedMeta, err := entry.ResolveMetadataSelector(metas, in.Selector)
 	if err != nil {
 		return UpdateEntryOutput{}, err
 	}
 	if matchedMeta.Status != entry.StatusActive {
 		return UpdateEntryOutput{}, fmt.Errorf("%w: current status is %q", entry.ErrEntryNotActive, matchedMeta.Status)
-	}
-	if err := in.validateForKind(matchedMeta.Kind); err != nil {
-		return UpdateEntryOutput{}, err
 	}
 
 	params := entry.UpdateParams{
@@ -212,53 +240,15 @@ func (a *UpdateEntry) Execute(ctx context.Context, session VaultSession, in Upda
 		Tags:       in.Tags,
 		Now:        a.clock.Now().UTC(),
 	}
-
-	if in.Login.hasChanges() {
-		var nextPw *secret.Bytes
-		if in.Login.NewPassword != nil {
-			nextPw, err = acquireLoginPassword(a.entropy, in.Login.NewPassword)
-			if err != nil {
-				return UpdateEntryOutput{}, err
-			}
+	if secretIn := in.secretChange(); secretIn != nil {
+		if secretIn.kind() != matchedMeta.Kind {
+			return UpdateEntryOutput{}, fmt.Errorf("%w: %s update cannot apply to a %s entry", entry.ErrKindMismatch, secretIn.kind(), matchedMeta.Kind)
 		}
-		params.Login = &entry.LoginUpdate{
-			Notes:       in.Login.Notes,
-			NewPassword: nextPw,
+		change, err := secretIn.buildChange(acquirers{entropy: a.entropy, sshCodec: a.sshCodec})
+		if err != nil {
+			return UpdateEntryOutput{}, err
 		}
-	}
-	if in.SecureNote.hasChanges() {
-		params.SecureNote = &entry.SecureNoteUpdate{
-			NewContent: secret.TakeBytes(in.SecureNote.NewContent.CloneBytes()),
-		}
-	}
-	if in.APIToken.hasChanges() {
-		if in.APIToken.ExpiresAt != nil && in.APIToken.ClearExpiresAt {
-			return UpdateEntryOutput{}, errors.New("cannot specify both expires_at and clear_expires_at")
-		}
-		var nextTok *secret.Bytes
-		if in.APIToken.NewToken != nil {
-			if in.APIToken.NewToken.Len() == 0 {
-				return UpdateEntryOutput{}, secret.ErrEmptyAPIToken
-			}
-			nextTok = secret.TakeBytes(in.APIToken.NewToken.CloneBytes())
-		}
-		params.APIToken = &entry.APITokenUpdate{
-			NewToken:       nextTok,
-			Scopes:         in.APIToken.Scopes,
-			ExpiresAt:      in.APIToken.ExpiresAt,
-			ClearExpiresAt: in.APIToken.ClearExpiresAt,
-			Notes:          in.APIToken.Notes,
-		}
-	}
-	if in.SSHKey.hasChanges() {
-		params.SSHKey = &entry.SSHKeyUpdate{Notes: in.SSHKey.Notes}
-		if in.SSHKey.NewKey != nil {
-			material, err := acquireSSHKeyMaterial(a.sshCodec, in.SSHKey.NewKey)
-			if err != nil {
-				return UpdateEntryOutput{}, err
-			}
-			params.SSHKey.Replacement = &material
-		}
+		params.Secret = change
 	}
 
 	sec, err := session.LoadSecret(ctx, matchedMeta.ID)
@@ -266,7 +256,6 @@ func (a *UpdateEntry) Execute(ctx context.Context, session VaultSession, in Upda
 		params.Zero()
 		return UpdateEntryOutput{}, err
 	}
-
 	rehydrated, err := entry.Rehydrate(matchedMeta, sec)
 	if err != nil {
 		sec.Zero()
@@ -278,7 +267,6 @@ func (a *UpdateEntry) Execute(ctx context.Context, session VaultSession, in Upda
 	if err := rehydrated.Update(params); err != nil {
 		return UpdateEntryOutput{}, err
 	}
-
 	if err := session.SaveEntry(ctx, rehydrated); err != nil {
 		return UpdateEntryOutput{}, err
 	}

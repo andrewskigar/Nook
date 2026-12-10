@@ -38,12 +38,11 @@ func TestAPITokenActions_AddGetRotateExpiryClearingFiveHistoryCapAndSQLiteOpacit
 	pastExp := t0.Add(-24 * time.Hour)
 	rawTok := []byte("ghp_secret_token_0")
 	added, err := h.add.Execute(ctx, sess, app.AddEntryInput{
-		Kind:       secret.KindAPIToken,
 		Title:      "GitHub CI PAT",
 		Username:   "ci-runner",
 		PrimaryURL: "https://api.github.com",
 		Tags:       []string{"CI", "Work"},
-		APIToken: &app.AddAPITokenInput{
+		Secret: &app.AddAPITokenInput{
 			Token:     secret.TakeBytes(rawTok),
 			Scopes:    []string{"  repo ", "User.Read", "repo"},
 			ExpiresAt: &pastExp,
@@ -94,7 +93,7 @@ func TestAPITokenActions_AddGetRotateExpiryClearingFiveHistoryCapAndSQLiteOpacit
 	badNotes := "wrong-kind"
 	if _, err := updateAct.Execute(ctx, sess, app.UpdateEntryInput{
 		Selector: "GitHub CI PAT",
-		Login:    &app.UpdateLoginInput{Notes: &badNotes},
+		Secret:   &app.UpdateLoginInput{Notes: &badNotes},
 	}); !errors.Is(err, entry.ErrKindMismatch) {
 		t.Fatalf("expected ErrKindMismatch, got %v", err)
 	}
@@ -103,7 +102,7 @@ func TestAPITokenActions_AddGetRotateExpiryClearingFiveHistoryCapAndSQLiteOpacit
 	clk.now = t0.Add(1 * time.Hour)
 	if _, err := updateAct.Execute(ctx, sess, app.UpdateEntryInput{
 		Selector: "GitHub CI PAT",
-		APIToken: &app.UpdateAPITokenInput{
+		Secret: &app.UpdateAPITokenInput{
 			NewToken: secret.NewString("ghp_secret_token_1"),
 		},
 	}); err != nil {
@@ -135,7 +134,7 @@ func TestAPITokenActions_AddGetRotateExpiryClearingFiveHistoryCapAndSQLiteOpacit
 		}
 		if _, err := updateAct.Execute(ctx, sess, app.UpdateEntryInput{
 			Selector: "GitHub CI PAT",
-			APIToken: upd,
+			Secret:   upd,
 		}); err != nil {
 			t.Fatalf("rotation %d failed: %v", i, err)
 		}

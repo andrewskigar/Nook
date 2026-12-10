@@ -63,3 +63,34 @@ func (l *Login) Zero() {
 	l.Password.Zero()
 	ZeroRotationHistory(l.History)
 }
+
+// LoginChange modifies a Login: an optional new password (rotated into Rotation History) and optional notes.
+type LoginChange struct {
+	NewPassword *Bytes
+	Notes       *string
+}
+
+// Kind returns KindLogin.
+func (LoginChange) Kind() Kind { return KindLogin }
+
+// IsEmpty reports whether the change sets neither a password nor notes.
+func (c LoginChange) IsEmpty() bool { return c.NewPassword == nil && c.Notes == nil }
+
+// Zero wipes the new password buffer.
+func (c LoginChange) Zero() { c.NewPassword.Zero() }
+
+func (c LoginChange) applyTo(v Value, at time.Time) error {
+	l, ok := v.(*Login)
+	if !ok {
+		return rejectMismatch(c, v)
+	}
+	if c.NewPassword != nil {
+		if err := l.RotatePassword(c.NewPassword, at); err != nil {
+			return err
+		}
+	}
+	if c.Notes != nil {
+		l.Notes = *c.Notes
+	}
+	return nil
+}

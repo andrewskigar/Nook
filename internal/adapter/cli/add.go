@@ -149,9 +149,6 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 					return errors.New("password generation policy flags require --generate")
 				}
 			case secret.KindSecureNote:
-				if f.Changed("username") || f.Changed("url") {
-					return entry.ErrSecureNoteDisallowsCredentialMetadata
-				}
 				if f.Changed("notes") {
 					return fmt.Errorf("--notes is not supported for %q entries", kind)
 				}
@@ -194,7 +191,6 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			}()
 
 			in := app.AddEntryInput{
-				Kind:       kind,
 				Title:      title,
 				Username:   flags.username,
 				PrimaryURL: flags.primaryURL,
@@ -227,7 +223,7 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 					defer loginPw.Zero()
 					pwSource = app.ExplicitPassword{Value: loginPw}
 				}
-				in.Login = &app.AddLoginInput{
+				in.Secret = &app.AddLoginInput{
 					Notes:    flags.notes,
 					Password: pwSource,
 				}
@@ -245,7 +241,7 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 					return err
 				}
 				defer noteContent.Zero()
-				in.SecureNote = &app.AddSecureNoteInput{
+				in.Secret = &app.AddSecureNoteInput{
 					Content: noteContent,
 				}
 			case secret.KindAPIToken:
@@ -262,7 +258,7 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 					return err
 				}
 				defer tokBytes.Zero()
-				in.APIToken = &app.AddAPITokenInput{
+				in.Secret = &app.AddAPITokenInput{
 					Token:     tokBytes,
 					Scopes:    flags.scopes,
 					ExpiresAt: parsedExpAt,
@@ -284,7 +280,7 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				defer sshPass.Zero()
 
 				if flags.generate {
-					in.SSHKey = &app.AddSSHKeyInput{
+					in.Secret = &app.AddSSHKeyInput{
 						Source: app.GenerateSSHKey{Comment: flags.comment, Passphrase: sshPass},
 						Notes:  flags.notes,
 					}
@@ -304,7 +300,7 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 					defer pemBytes.Zero()
 
 					importedPEM, importedPass = pemBytes, sshPass
-					in.SSHKey = &app.AddSSHKeyInput{
+					in.Secret = &app.AddSSHKeyInput{
 						Source: app.ImportSSHKey{PrivateKey: pemBytes, Passphrase: sshPass},
 						Notes:  flags.notes,
 					}
@@ -325,7 +321,7 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 					return pErr
 				}
 				defer promptedPass.Zero()
-				in.SSHKey = &app.AddSSHKeyInput{
+				in.Secret = &app.AddSSHKeyInput{
 					Source: app.ImportSSHKey{PrivateKey: retryPEM, Passphrase: promptedPass},
 					Notes:  flags.notes,
 				}

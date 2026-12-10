@@ -3,6 +3,7 @@ package secret
 import (
 	"bytes"
 	"errors"
+	"time"
 )
 
 // ErrEmptySecureNoteContent reports an empty or whitespace-only Secure Note body.
@@ -63,4 +64,29 @@ func (n *SecureNote) Zero() {
 
 func hasBlankBytes(b *Bytes) bool {
 	return b == nil || len(bytes.TrimSpace(b.buf)) == 0
+}
+
+// SecureNoteChange modifies a Secure Note: optional replacement content, without Rotation History.
+type SecureNoteChange struct {
+	NewContent *Bytes
+}
+
+// Kind returns KindSecureNote.
+func (SecureNoteChange) Kind() Kind { return KindSecureNote }
+
+// IsEmpty reports whether the change sets no content.
+func (c SecureNoteChange) IsEmpty() bool { return c.NewContent == nil }
+
+// Zero wipes the replacement content buffer.
+func (c SecureNoteChange) Zero() { c.NewContent.Zero() }
+
+func (c SecureNoteChange) applyTo(v Value, _ time.Time) error {
+	n, ok := v.(*SecureNote)
+	if !ok {
+		return rejectMismatch(c, v)
+	}
+	if c.NewContent == nil {
+		return nil
+	}
+	return n.ReplaceContent(c.NewContent)
 }

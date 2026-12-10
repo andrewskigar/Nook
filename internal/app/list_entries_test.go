@@ -42,7 +42,7 @@ func TestListEntries_EmptyVaultFilteringAndSecretDecryptionIsolation(t *testing.
 		Username:   "personal@example.com",
 		PrimaryURL: "https://github.com",
 		Tags:       []string{"Personal", "Dev"},
-		Login:      &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw-1")}},
+		Secret:     &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw-1")}},
 	})
 	if err != nil {
 		t.Fatalf("add e1: %v", err)
@@ -52,7 +52,7 @@ func TestListEntries_EmptyVaultFilteringAndSecretDecryptionIsolation(t *testing.
 		Username:   "work@corp.internal",
 		PrimaryURL: "https://ghe.corp.internal",
 		Tags:       []string{"Work", "Dev"},
-		Login:      &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw-2")}},
+		Secret:     &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw-2")}},
 	})
 	if err != nil {
 		t.Fatalf("add e2: %v", err)
@@ -62,7 +62,7 @@ func TestListEntries_EmptyVaultFilteringAndSecretDecryptionIsolation(t *testing.
 		Username:   "ops@corp.internal",
 		PrimaryURL: "https://dash.cloudflare.com",
 		Tags:       []string{"Work", "Infra"},
-		Login:      &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw-3")}},
+		Secret:     &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw-3")}},
 	})
 	if err != nil {
 		t.Fatalf("add e3: %v", err)

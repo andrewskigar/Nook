@@ -210,12 +210,11 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 					defer newPw.Zero()
 					ensureLogin().NewPassword = app.ExplicitPassword{Value: newPw}
 				}
-				in.Login = loginIn
+				if loginIn != nil {
+					in.Secret = loginIn
+				}
 
 			case secret.KindSecureNote:
-				if in.Username != nil || in.PrimaryURL != nil {
-					return entry.ErrSecureNoteDisallowsCredentialMetadata
-				}
 				if hasNotesChange {
 					return fmt.Errorf("%w: --notes is not supported for %q entries", entry.ErrKindMismatch, matchedMeta.Kind)
 				}
@@ -236,7 +235,7 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 						return err
 					}
 					defer newContent.Zero()
-					in.SecureNote = &app.UpdateSecureNoteInput{
+					in.Secret = &app.UpdateSecureNoteInput{
 						NewContent: newContent,
 					}
 				}
@@ -290,7 +289,9 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 					defer newTok.Zero()
 					ensureToken().NewToken = newTok
 				}
-				in.APIToken = tokIn
+				if tokIn != nil {
+					in.Secret = tokIn
+				}
 
 			case secret.KindSSHKey:
 				var sshIn *app.UpdateSSHKeyInput
@@ -342,7 +343,9 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 					}
 					ensureSSH().NewKey = app.ImportSSHKey{PrivateKey: pemBytes, Passphrase: sshPass}
 				}
-				in.SSHKey = sshIn
+				if sshIn != nil {
+					in.Secret = sshIn
+				}
 			}
 
 			out, err := deps.Actions.UpdateEntry.Execute(cmd.Context(), sess, in)
@@ -357,7 +360,7 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 					v := flags.notes
 					notesPtr = &v
 				}
-				in.SSHKey = &app.UpdateSSHKeyInput{
+				in.Secret = &app.UpdateSSHKeyInput{
 					NewKey: app.ImportSSHKey{PrivateKey: retrySSHPEM, Passphrase: promptedPass},
 					Notes:  notesPtr,
 				}
