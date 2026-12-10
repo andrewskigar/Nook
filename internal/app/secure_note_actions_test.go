@@ -40,17 +40,16 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 	if _, err := h.add.Execute(ctx, sess, app.AddEntryInput{
 		Title:    "GitHub",
 		Username: "andrew",
-		Login:    &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("gh-pw")}},
+		Secret:   &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("gh-pw")}},
 	}); err != nil {
 		t.Fatalf("seed Login: %v", err)
 	}
 
 	// Reject Username or PrimaryURL when adding a Secure Note.
 	if _, err := h.add.Execute(ctx, sess, app.AddEntryInput{
-		Kind:     secret.KindSecureNote,
 		Title:    "Invalid Note",
 		Username: "andrew",
-		SecureNote: &app.AddSecureNoteInput{
+		Secret: &app.AddSecureNoteInput{
 			Content: secret.NewString("body"),
 		},
 	}); !errors.Is(err, entry.ErrSecureNoteDisallowsCredentialMetadata) {
@@ -59,10 +58,9 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 
 	rawBody := []byte("recovery-alpha-111\nrecovery-beta-222\n  indented-gamma-333")
 	added, err := h.add.Execute(ctx, sess, app.AddEntryInput{
-		Kind:  secret.KindSecureNote,
 		Title: "Vault Recovery Codes",
 		Tags:  []string{"Security", "Backup"},
-		SecureNote: &app.AddSecureNoteInput{
+		Secret: &app.AddSecureNoteInput{
 			Content: secret.TakeBytes(rawBody),
 		},
 	})
@@ -128,7 +126,7 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 	badNotes := "login-notes"
 	if _, err := updateAct.Execute(ctx, sess, app.UpdateEntryInput{
 		Selector: "Vault Recovery Codes",
-		Login:    &app.UpdateLoginInput{Notes: &badNotes},
+		Secret:   &app.UpdateLoginInput{Notes: &badNotes},
 	}); !errors.Is(err, entry.ErrKindMismatch) {
 		t.Fatalf("expected ErrKindMismatch when applying Login update to SecureNote, got %v", err)
 	}
@@ -140,7 +138,7 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 	if _, err := updateAct.Execute(ctx, sess, app.UpdateEntryInput{
 		Selector: added.Metadata.ShortID(),
 		Title:    &newTitle,
-		SecureNote: &app.UpdateSecureNoteInput{
+		Secret: &app.UpdateSecureNoteInput{
 			NewContent: secret.TakeBytes(rawReplaced),
 		},
 	}); err != nil {

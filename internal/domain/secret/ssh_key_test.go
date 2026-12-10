@@ -3,6 +3,7 @@ package secret_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/andrewskigar/nook/internal/domain/secret"
 )
@@ -131,5 +132,42 @@ func TestSSHKey_BuiltFromMaterialReplacedInPlaceAndZeroed(t *testing.T) {
 		if b != 0 {
 			t.Fatalf("expected active private key byte %d wiped on Zero(), got %d", i, b)
 		}
+	}
+}
+
+func TestSSHKeyChange_UpdatesNotesAloneOrReplacesMaterial(t *testing.T) {
+	m1, err := secret.NewSSHKeyMaterial(secret.NewString("-----BEGIN OPENSSH PRIVATE KEY-----\nkey1\n-----END OPENSSH PRIVATE KEY-----"), nil,
+		"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEluaXRpYWw=", "SHA256:initialFP12345")
+	if err != nil {
+		t.Fatalf("NewSSHKeyMaterial: %v", err)
+	}
+	key, err := secret.NewSSHKey(m1, "prod bastion")
+	if err != nil {
+		t.Fatalf("NewSSHKey: %v", err)
+	}
+	defer key.Zero()
+
+	if !(secret.SSHKeyChange{}).IsEmpty() {
+		t.Fatal("expected an SSHKeyChange with nothing set to be empty")
+	}
+
+	notes := "rotated bastion host"
+	if err := secret.Apply(key, secret.SSHKeyChange{Notes: &notes}, time.Time{}); err != nil {
+		t.Fatalf("Apply notes-only change: %v", err)
+	}
+	if key.Notes != notes || key.Fingerprint != "SHA256:initialFP12345" {
+		t.Fatalf("unexpected key after notes change: notes=%q fp=%q", key.Notes, key.Fingerprint)
+	}
+
+	m2, err := secret.NewSSHKeyMaterial(secret.NewString("-----BEGIN OPENSSH PRIVATE KEY-----\nkey2\n-----END OPENSSH PRIVATE KEY-----"),
+		secret.NewString("new-pass"), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFNlY29uZA==", "SHA256:secondFP67890")
+	if err != nil {
+		t.Fatalf("NewSSHKeyMaterial: %v", err)
+	}
+	if err := secret.Apply(key, secret.SSHKeyChange{NewMaterial: &m2}, time.Time{}); err != nil {
+		t.Fatalf("Apply material change: %v", err)
+	}
+	if key.Fingerprint != "SHA256:secondFP67890" || key.Passphrase.UnsafeString() != "new-pass" || key.Notes != notes {
+		t.Fatalf("unexpected key after replacement: fp=%q pass=%q notes=%q", key.Fingerprint, key.Passphrase.UnsafeString(), key.Notes)
 	}
 }

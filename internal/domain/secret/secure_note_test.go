@@ -3,6 +3,7 @@ package secret_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/andrewskigar/nook/internal/domain/secret"
 )
@@ -53,5 +54,32 @@ func TestSecureNote_ValidationInPlaceReplacementAndZeroing(t *testing.T) {
 		if b != 0 {
 			t.Fatalf("expected updated note byte %d wiped on Zero(), got %d", i, b)
 		}
+	}
+}
+
+func TestSecureNoteChange_ReplacesContentAndRejectsBlankContent(t *testing.T) {
+	note, err := secret.NewSecureNote(secret.NewString("original"))
+	if err != nil {
+		t.Fatalf("NewSecureNote: %v", err)
+	}
+	defer note.Zero()
+
+	if !(secret.SecureNoteChange{}).IsEmpty() {
+		t.Fatal("expected a SecureNoteChange with no content to be empty")
+	}
+
+	rawBlank := []byte("  \n ")
+	if err := secret.Apply(note, secret.SecureNoteChange{NewContent: secret.TakeBytes(rawBlank)}, time.Time{}); !errors.Is(err, secret.ErrEmptySecureNoteContent) {
+		t.Fatalf("expected ErrEmptySecureNoteContent, got %v", err)
+	}
+	if note.Content.UnsafeString() != "original" {
+		t.Fatalf("expected content untouched after rejected change, got %q", note.Content.UnsafeString())
+	}
+
+	if err := secret.Apply(note, secret.SecureNoteChange{NewContent: secret.NewString("replaced")}, time.Time{}); err != nil {
+		t.Fatalf("Apply SecureNoteChange: %v", err)
+	}
+	if note.Content.UnsafeString() != "replaced" {
+		t.Fatalf("expected replaced content, got %q", note.Content.UnsafeString())
 	}
 }

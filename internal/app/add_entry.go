@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/andrewskigar/nook/internal/domain/entry"
@@ -28,10 +27,37 @@ func WithAddEntrySSHCodec(codec SSHKeyCodec) AddEntryOption {
 	}
 }
 
+// AddSecretInput is the typed Secret of a new Entry: exactly one of *AddLoginInput, *AddSecureNoteInput,
+// *AddAPITokenInput, or *AddSSHKeyInput. Its type decides the Entry's Kind.
+type AddSecretInput interface {
+	buildSecret(acq acquirers) (secret.Value, error)
+	zeroSecrets()
+}
+
 // AddLoginInput carries the password source and notes for a new Login Entry.
 type AddLoginInput struct {
 	Notes    string
 	Password LoginPasswordSource
+}
+
+func (in *AddLoginInput) buildSecret(acq acquirers) (secret.Value, error) {
+	var (
+		src   LoginPasswordSource
+		notes string
+	)
+	if in != nil {
+		src, notes = in.Password, in.Notes
+	}
+	pw, err := acquireLoginPassword(acq.entropy, src)
+	if err != nil {
+		return nil, err
+	}
+	login, err := secret.NewLogin(pw, notes)
+	if err != nil {
+		pw.Zero()
+		return nil, err
+	}
+	return login, nil
 }
 
 func (in *AddLoginInput) zeroSecrets() {
@@ -44,6 +70,14 @@ func (in *AddLoginInput) zeroSecrets() {
 // AddSecureNoteInput carries the multi-line content for a new Secure Note Entry.
 type AddSecureNoteInput struct {
 	Content *secret.Bytes
+}
+
+func (in *AddSecureNoteInput) buildSecret(acquirers) (secret.Value, error) {
+	var content *secret.Bytes
+	if in != nil {
+		content = cloneSecret(in.Content)
+	}
+	return secret.NewSecureNote(content)
 }
 
 func (in *AddSecureNoteInput) zeroSecrets() {
@@ -61,6 +95,13 @@ type AddAPITokenInput struct {
 	Notes     string
 }
 
+func (in *AddAPITokenInput) buildSecret(acquirers) (secret.Value, error) {
+	if in == nil {
+		return secret.NewAPIToken(nil, nil, nil, "")
+	}
+	return secret.NewAPIToken(cloneSecret(in.Token), in.Scopes, in.ExpiresAt, in.Notes)
+}
+
 func (in *AddAPITokenInput) zeroSecrets() {
 	if in == nil {
 		return
@@ -74,6 +115,21 @@ type AddSSHKeyInput struct {
 	Notes  string
 }
 
+func (in *AddSSHKeyInput) buildSecret(acq acquirers) (secret.Value, error) {
+	var (
+		src   SSHKeySource
+		notes string
+	)
+	if in != nil {
+		src, notes = in.Source, in.Notes
+	}
+	material, err := acquireSSHKeyMaterial(acq.sshCodec, src)
+	if err != nil {
+		return nil, err
+	}
+	return secret.NewSSHKey(material, notes)
+}
+
 func (in *AddSSHKeyInput) zeroSecrets() {
 	if in == nil || in.Source == nil {
 		return
@@ -81,43 +137,20 @@ func (in *AddSSHKeyInput) zeroSecrets() {
 	in.Source.zero()
 }
 
-// AddEntryInput describes the Metadata, target Secret Kind (defaulting to login), and per-kind Secret inputs for a new Entry.
+// AddEntryInput describes the Metadata and typed Secret of a new Entry. A nil Secret means a Login.
 type AddEntryInput struct {
-	Kind       secret.Kind
 	Title      string
 	Username   string
 	PrimaryURL string
 	Tags       []string
-	Login      *AddLoginInput
-	SecureNote *AddSecureNoteInput
-	APIToken   *AddAPITokenInput
-	SSHKey     *AddSSHKeyInput
+	Secret     AddSecretInput
 }
 
 func (in *AddEntryInput) zeroSecrets() {
-	if in == nil {
+	if in == nil || in.Secret == nil {
 		return
 	}
-	in.Login.zeroSecrets()
-	in.SecureNote.zeroSecrets()
-	in.APIToken.zeroSecrets()
-	in.SSHKey.zeroSecrets()
-}
-
-func (in AddEntryInput) validateForKind(kind secret.Kind) error {
-	if in.Login != nil && kind != secret.KindLogin {
-		return fmt.Errorf("%w: login input is not valid for kind %q", entry.ErrKindMismatch, kind)
-	}
-	if in.SecureNote != nil && kind != secret.KindSecureNote {
-		return fmt.Errorf("%w: secure note input is not valid for kind %q", entry.ErrKindMismatch, kind)
-	}
-	if in.APIToken != nil && kind != secret.KindAPIToken {
-		return fmt.Errorf("%w: api token input is not valid for kind %q", entry.ErrKindMismatch, kind)
-	}
-	if in.SSHKey != nil && kind != secret.KindSSHKey {
-		return fmt.Errorf("%w: ssh key input is not valid for kind %q", entry.ErrKindMismatch, kind)
-	}
-	return nil
+	in.Secret.zeroSecrets()
 }
 
 // AddEntryOutput reports the persisted Entry Metadata without retaining raw Secret buffers in memory.
@@ -142,7 +175,8 @@ func NewAddEntry(entropy EntropySource, clock Clock, opts ...AddEntryOption) *Ad
 	return a
 }
 
-// Execute constructs a validated Active Entry of the requested Kind, encrypts and persists it via session, and zeroes raw Secret buffers.
+// Execute constructs a validated Active Entry from the typed Secret input, encrypts and persists it via session,
+// and zeroes raw Secret buffers.
 func (a *AddEntry) Execute(ctx context.Context, session VaultSession, in AddEntryInput) (AddEntryOutput, error) {
 	defer in.zeroSecrets()
 
@@ -153,18 +187,11 @@ func (a *AddEntry) Execute(ctx context.Context, session VaultSession, in AddEntr
 		return AddEntryOutput{}, errors.New("unlocked vault session is required")
 	}
 
-	kind := in.Kind
-	if kind == "" {
-		kind = secret.KindLogin
+	src := in.Secret
+	if src == nil {
+		src = &AddLoginInput{}
 	}
-	if !kind.IsValid() {
-		return AddEntryOutput{}, fmt.Errorf("%w: %q", secret.ErrUnsupportedKind, in.Kind)
-	}
-	if err := in.validateForKind(kind); err != nil {
-		return AddEntryOutput{}, err
-	}
-
-	sec, err := a.buildSecret(kind, in)
+	sec, err := src.buildSecret(acquirers{entropy: a.entropy, sshCodec: a.sshCodec})
 	if err != nil {
 		return AddEntryOutput{}, err
 	}
@@ -197,52 +224,4 @@ func (a *AddEntry) Execute(ctx context.Context, session VaultSession, in AddEntr
 	return AddEntryOutput{
 		Metadata: e.Metadata,
 	}, nil
-}
-
-func (a *AddEntry) buildSecret(kind secret.Kind, in AddEntryInput) (secret.Value, error) {
-	switch kind {
-	case secret.KindLogin:
-		var loginIn AddLoginInput
-		if in.Login != nil {
-			loginIn = *in.Login
-		}
-		pw, err := acquireLoginPassword(a.entropy, loginIn.Password)
-		if err != nil {
-			return nil, err
-		}
-		login, err := secret.NewLogin(pw, loginIn.Notes)
-		if err != nil {
-			pw.Zero()
-			return nil, err
-		}
-		return login, nil
-	case secret.KindSecureNote:
-		var content *secret.Bytes
-		if in.SecureNote != nil && in.SecureNote.Content != nil {
-			content = secret.TakeBytes(in.SecureNote.Content.CloneBytes())
-		}
-		return secret.NewSecureNote(content)
-	case secret.KindAPIToken:
-		var tokIn AddAPITokenInput
-		if in.APIToken != nil {
-			tokIn = *in.APIToken
-		}
-		var tokBytes *secret.Bytes
-		if tokIn.Token != nil {
-			tokBytes = secret.TakeBytes(tokIn.Token.CloneBytes())
-		}
-		return secret.NewAPIToken(tokBytes, tokIn.Scopes, tokIn.ExpiresAt, tokIn.Notes)
-	case secret.KindSSHKey:
-		var sshIn AddSSHKeyInput
-		if in.SSHKey != nil {
-			sshIn = *in.SSHKey
-		}
-		material, err := acquireSSHKeyMaterial(a.sshCodec, sshIn.Source)
-		if err != nil {
-			return nil, err
-		}
-		return secret.NewSSHKey(material, sshIn.Notes)
-	default:
-		return nil, fmt.Errorf("%w: %q", secret.ErrUnsupportedKind, kind)
-	}
 }

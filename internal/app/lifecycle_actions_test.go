@@ -35,9 +35,9 @@ func TestLifecycleActions_FullMatrixAcrossGetListUpdateAndPurge(t *testing.T) {
 	}
 	defer func() { _ = sess.Close() }()
 
-	e1, _ := h.add.Execute(ctx, sess, app.AddEntryInput{Title: "Alpha", Username: "a", Login: &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw-a")}}})
-	e2, _ := h.add.Execute(ctx, sess, app.AddEntryInput{Title: "Beta", Username: "b", Login: &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw-b")}}})
-	e3, _ := h.add.Execute(ctx, sess, app.AddEntryInput{Title: "Gamma", Username: "c", Login: &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw-c")}}})
+	e1, _ := h.add.Execute(ctx, sess, app.AddEntryInput{Title: "Alpha", Username: "a", Secret: &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw-a")}}})
+	e2, _ := h.add.Execute(ctx, sess, app.AddEntryInput{Title: "Beta", Username: "b", Secret: &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw-b")}}})
+	e3, _ := h.add.Execute(ctx, sess, app.AddEntryInput{Title: "Gamma", Username: "c", Secret: &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw-c")}}})
 
 	// 1. Archive Alpha: omitted from default list, shown in StatusArchived, readable via GetEntry, blocked from UpdateEntry and PurgeEntries.
 	clk.now = t0.Add(5 * time.Minute)

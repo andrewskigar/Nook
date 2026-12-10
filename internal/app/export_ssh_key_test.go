@@ -40,9 +40,8 @@ func TestExportSSHKey_FailedPublicWriteRemovesJustCreatedPrivateKey(t *testing.T
 	defer func() { _ = sess.Close() }()
 
 	if _, err := h.add.Execute(ctx, sess, app.AddEntryInput{
-		Kind:   secret.KindSSHKey,
 		Title:  "Deploy",
-		SSHKey: &app.AddSSHKeyInput{Source: app.GenerateSSHKey{}},
+		Secret: &app.AddSSHKeyInput{Source: app.GenerateSSHKey{}},
 	}); err != nil {
 		t.Fatalf("AddEntry: %v", err)
 	}

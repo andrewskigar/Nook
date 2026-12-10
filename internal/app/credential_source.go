@@ -111,3 +111,10 @@ func cloneSecret(b *secret.Bytes) *secret.Bytes {
 	}
 	return secret.TakeBytes(b.CloneBytes())
 }
+
+// acquirers carries the ports a Secret input may need to obtain its credential: entropy for generated passwords
+// and the SSHKeyCodec for SSH Key Material.
+type acquirers struct {
+	entropy  EntropySource
+	sshCodec SSHKeyCodec
+}

@@ -9,6 +9,9 @@ import (
 // ErrEmptyAPIToken reports an empty token value supplied to an APIToken Secret.
 var ErrEmptyAPIToken = errors.New("api token cannot be empty")
 
+// ErrConflictingAPITokenExpiry reports a change that both sets and clears an API Token expiration timestamp.
+var ErrConflictingAPITokenExpiry = errors.New("cannot specify both expires_at and clear_expires_at")
+
 // APIToken is the Secret variant representing an access token issued by an external service.
 type APIToken struct {
 	Token     *Bytes
@@ -106,4 +109,58 @@ func NormalizeScopes(scopes []string) []string {
 		return nil
 	}
 	return out
+}
+
+// APITokenChange modifies an API Token: an optional new token (rotated into Rotation History), scopes, expiration
+// timestamp (set or cleared, not both), and notes. Rotating to a new token without a new expiry clears the old one.
+type APITokenChange struct {
+	NewToken       *Bytes
+	Scopes         *[]string
+	ExpiresAt      *time.Time
+	ClearExpiresAt bool
+	Notes          *string
+}
+
+// Kind returns KindAPIToken.
+func (APITokenChange) Kind() Kind { return KindAPIToken }
+
+// IsEmpty reports whether the change sets nothing.
+func (c APITokenChange) IsEmpty() bool {
+	return c.NewToken == nil && c.Scopes == nil && c.ExpiresAt == nil && !c.ClearExpiresAt && c.Notes == nil
+}
+
+// Zero wipes the new token buffer.
+func (c APITokenChange) Zero() { c.NewToken.Zero() }
+
+func (c APITokenChange) applyTo(v Value, at time.Time) error {
+	t, ok := v.(*APIToken)
+	if !ok {
+		return rejectMismatch(c, v)
+	}
+	if c.ExpiresAt != nil && c.ClearExpiresAt {
+		c.Zero()
+		return ErrConflictingAPITokenExpiry
+	}
+	if c.NewToken != nil {
+		rotated, err := t.RotateToken(c.NewToken, at)
+		if err != nil {
+			return err
+		}
+		if rotated && c.ExpiresAt == nil {
+			t.ExpiresAt = nil
+		}
+	}
+	if c.ClearExpiresAt {
+		t.ExpiresAt = nil
+	} else if c.ExpiresAt != nil {
+		u := c.ExpiresAt.UTC()
+		t.ExpiresAt = &u
+	}
+	if c.Scopes != nil {
+		t.Scopes = NormalizeScopes(*c.Scopes)
+	}
+	if c.Notes != nil {
+		t.Notes = *c.Notes
+	}
+	return nil
 }

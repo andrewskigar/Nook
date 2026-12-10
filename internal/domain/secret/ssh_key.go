@@ -3,6 +3,7 @@ package secret
 import (
 	"errors"
 	"strings"
+	"time"
 )
 
 const sshFingerprintPrefix = "SHA256:"
@@ -130,4 +131,39 @@ func (k *SSHKey) Zero() {
 		return
 	}
 	k.SSHKeyMaterial.Zero()
+}
+
+// SSHKeyChange modifies an SSH Key: optional replacement SSH Key Material (without Rotation History) and notes.
+type SSHKeyChange struct {
+	NewMaterial *SSHKeyMaterial
+	Notes       *string
+}
+
+// Kind returns KindSSHKey.
+func (SSHKeyChange) Kind() Kind { return KindSSHKey }
+
+// IsEmpty reports whether the change sets neither new material nor notes.
+func (c SSHKeyChange) IsEmpty() bool { return c.NewMaterial == nil && c.Notes == nil }
+
+// Zero wipes the replacement material's buffers.
+func (c SSHKeyChange) Zero() {
+	if c.NewMaterial != nil {
+		c.NewMaterial.Zero()
+	}
+}
+
+func (c SSHKeyChange) applyTo(v Value, _ time.Time) error {
+	k, ok := v.(*SSHKey)
+	if !ok {
+		return rejectMismatch(c, v)
+	}
+	if c.NewMaterial != nil {
+		if err := k.ReplaceKeyMaterial(*c.NewMaterial); err != nil {
+			return err
+		}
+	}
+	if c.Notes != nil {
+		k.Notes = *c.Notes
+	}
+	return nil
 }

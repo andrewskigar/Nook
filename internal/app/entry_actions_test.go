@@ -89,7 +89,7 @@ func TestUnlockAddAndGetEntry_RoundTripInlineGenerationAndWrongPasswordRejection
 		Username:   "andrew",
 		PrimaryURL: "https://gitlab.com",
 		Tags:       []string{"Dev", "Code"},
-		Login: &app.AddLoginInput{
+		Secret: &app.AddLoginInput{
 			Password: app.ExplicitPassword{Value: secret.TakeBytes(rawPw)},
 			Notes:    "personal token backup",
 		},
@@ -106,10 +106,9 @@ func TestUnlockAddAndGetEntry_RoundTripInlineGenerationAndWrongPasswordRejection
 	// 2. Add Entry with inline PasswordPolicy generation and explicit KindLogin.
 	genPolicy := secret.DefaultPassphrasePolicy()
 	added2, err := h.add.Execute(ctx, sess, app.AddEntryInput{
-		Kind:     secret.KindLogin,
 		Title:    "AWS Production",
 		Username: "admin@corp.example",
-		Login: &app.AddLoginInput{
+		Secret: &app.AddLoginInput{
 			Password: app.GeneratedPassword{Policy: genPolicy},
 		},
 	})
@@ -159,7 +158,7 @@ func TestGetEntry_DuplicateTitleDisambiguatesWithoutDecryptingSecretsAndDetectsT
 	e1, err := h.add.Execute(ctx, sess, app.AddEntryInput{
 		Title:    "GitHub",
 		Username: "personal@example.com",
-		Login:    &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw-personal")}},
+		Secret:   &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw-personal")}},
 	})
 	if err != nil {
 		t.Fatalf("add GitHub 1: %v", err)
@@ -167,7 +166,7 @@ func TestGetEntry_DuplicateTitleDisambiguatesWithoutDecryptingSecretsAndDetectsT
 	e2, err := h.add.Execute(ctx, sess, app.AddEntryInput{
 		Title:    "GitHub",
 		Username: "work@corp.com",
-		Login:    &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw-work")}},
+		Secret:   &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw-work")}},
 	})
 	if err != nil {
 		t.Fatalf("add GitHub 2: %v", err)
@@ -218,7 +217,7 @@ func TestGetEntry_DuplicateTitleDisambiguatesWithoutDecryptingSecretsAndDetectsT
 	}
 }
 
-func TestAddEntry_RejectsUnknownKindAndMismatchedKindInputsWhileZeroingSecrets(t *testing.T) {
+func TestAddEntry_RejectedEntryWipesSecretInputBuffers(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	h := newEntryTestHarness(t, now)
@@ -232,31 +231,20 @@ func TestAddEntry_RejectsUnknownKindAndMismatchedKindInputsWhileZeroingSecrets(t
 	}
 	defer func() { _ = sess.Close() }()
 
-	raw1 := []byte("secret-1")
+	raw := []byte("secret-1")
 	if _, err := h.add.Execute(ctx, sess, app.AddEntryInput{
-		Kind:  secret.Kind("totp"),
-		Title: "Bad Kind",
-		Login: &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.TakeBytes(raw1)}},
-	}); !errors.Is(err, secret.ErrUnsupportedKind) {
-		t.Fatalf("expected ErrUnsupportedKind, got %v", err)
+		Title:  "   ",
+		Secret: &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.TakeBytes(raw)}},
+	}); !errors.Is(err, entry.ErrEmptyTitle) {
+		t.Fatalf("expected ErrEmptyTitle, got %v", err)
 	}
-	for i, b := range raw1 {
+	for i, b := range raw {
 		if b != 0 {
-			t.Fatalf("expected raw1 byte %d wiped on error, got %d", i, b)
+			t.Fatalf("expected raw byte %d wiped on error, got %d", i, b)
 		}
 	}
 
-	raw2 := []byte("secret-2")
-	if _, err := h.add.Execute(ctx, sess, app.AddEntryInput{
-		Kind:  secret.KindSecureNote,
-		Title: "Mismatched Note",
-		Login: &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.TakeBytes(raw2)}},
-	}); !errors.Is(err, entry.ErrKindMismatch) {
-		t.Fatalf("expected ErrKindMismatch when Login input is passed for secure-note, got %v", err)
-	}
-	for i, b := range raw2 {
-		if b != 0 {
-			t.Fatalf("expected raw2 byte %d wiped on mismatch error, got %d", i, b)
-		}
+	if _, err := h.add.Execute(ctx, sess, app.AddEntryInput{Title: "No Secret"}); !errors.Is(err, secret.ErrEmptyLoginPassword) {
+		t.Fatalf("expected an input without a Secret to default to a Login and fail with ErrEmptyLoginPassword, got %v", err)
 	}
 }

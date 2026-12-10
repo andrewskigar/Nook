@@ -131,3 +131,56 @@ func TestParseKind_AcceptsCanonicalKindsAndRejectsUnknown(t *testing.T) {
 		}
 	}
 }
+
+func TestLoginChange_RotatesPasswordSetsNotesAtomicallyAndRejectsOtherKinds(t *testing.T) {
+	t0 := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	login, err := secret.NewLogin(secret.NewString("initial-pw"), "initial-notes")
+	if err != nil {
+		t.Fatalf("NewLogin: %v", err)
+	}
+	defer login.Zero()
+
+	if !(secret.LoginChange{}).IsEmpty() {
+		t.Fatal("expected a LoginChange with nothing set to be empty")
+	}
+
+	// An empty replacement password fails before anything changes, and its buffer is wiped.
+	attempted := "should-not-apply"
+	rawEmpty := []byte{}
+	if err := secret.Apply(login, secret.LoginChange{NewPassword: secret.TakeBytes(rawEmpty), Notes: &attempted}, t0); !errors.Is(err, secret.ErrEmptyLoginPassword) {
+		t.Fatalf("expected ErrEmptyLoginPassword, got %v", err)
+	}
+	if login.Notes != "initial-notes" || login.Password.UnsafeString() != "initial-pw" {
+		t.Fatalf("expected failed change to leave login untouched, got pw=%q notes=%q", login.Password.UnsafeString(), login.Notes)
+	}
+
+	// A password and notes change rotates the old password into Rotation History.
+	notes := "rotated note"
+	if err := secret.Apply(login, secret.LoginChange{NewPassword: secret.NewString("rotated-pw"), Notes: &notes}, t0); err != nil {
+		t.Fatalf("Apply LoginChange: %v", err)
+	}
+	if login.Password.UnsafeString() != "rotated-pw" || login.Notes != "rotated note" {
+		t.Fatalf("unexpected login after change: pw=%q notes=%q", login.Password.UnsafeString(), login.Notes)
+	}
+	if len(login.History) != 1 || login.History[0].Value.UnsafeString() != "initial-pw" || !login.History[0].RotatedAt.Equal(t0) {
+		t.Fatalf("unexpected Rotation History: %+v", login.History)
+	}
+
+	// A Login change aimed at another kind is rejected and its buffers wiped.
+	note, err := secret.NewSecureNote(secret.NewString("note body"))
+	if err != nil {
+		t.Fatalf("NewSecureNote: %v", err)
+	}
+	rawPw := []byte("should-be-wiped")
+	if err := secret.Apply(note, secret.LoginChange{NewPassword: secret.TakeBytes(rawPw)}, t0); !errors.Is(err, secret.ErrKindMismatch) {
+		t.Fatalf("expected ErrKindMismatch, got %v", err)
+	}
+	for i, b := range rawPw {
+		if b != 0 {
+			t.Fatalf("expected mismatched change buffer byte %d wiped, got %d", i, b)
+		}
+	}
+	if note.Content.UnsafeString() != "note body" {
+		t.Fatalf("expected secure note untouched, got %q", note.Content.UnsafeString())
+	}
+}
