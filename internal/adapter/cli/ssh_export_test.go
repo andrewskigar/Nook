@@ -2,6 +2,8 @@ package cli_test
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/pem"
@@ -302,4 +304,119 @@ func TestSSHExportCLI_MissingParentDirectoryIsAnErrorAndCreatesNothing(t *testin
 		t.Fatal("expected an error for a missing parent directory")
 	}
 	assertNotExist(t, parent)
+}
+
+func writeImportPEM(t *testing.T, key any) string {
+	t.Helper()
+	block, err := ssh.MarshalPrivateKey(key, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "import.pem")
+	if err := os.WriteFile(path, pem.EncodeToMemory(block), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestSSHExportCLI_DefaultPathFollowsKeyTypeUnderInjectedHome(t *testing.T) {
+	h := newCLIVaultHarness(t, exportMaster)
+	h.home = t.TempDir()
+	sshDir := filepath.Join(h.home, ".ssh")
+
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecdsaKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustRunCLI(t, h, "", "add", "Ed", "--kind", "ssh-key", "--generate")
+	mustRunCLI(t, h, "", "add", "RSA", "--kind", "ssh-key", "--from-file", writeImportPEM(t, rsaKey))
+	mustRunCLI(t, h, "", "add", "ECDSA", "--kind", "ssh-key", "--from-file", writeImportPEM(t, ecdsaKey))
+
+	// First default export creates the missing ~/.ssh and writes id_ed25519 + .pub.
+	_, stderr := mustRunCLI(t, h, "", "ssh", "export", "Ed")
+	edPath := filepath.Join(sshDir, "id_ed25519")
+	if info, err := os.Stat(sshDir); err != nil || !info.IsDir() {
+		t.Fatalf("expected %s to be created as a directory (err=%v)", sshDir, err)
+	}
+	if readFile(t, edPath) != storedField(t, h, "Ed", "private-key")+"\n" {
+		t.Fatal("default Ed25519 private key content mismatch")
+	}
+	if readFile(t, edPath+".pub") != storedField(t, h, "Ed", "public-key")+"\n" {
+		t.Fatal("default Ed25519 public key content mismatch")
+	}
+	for _, want := range []string{"Created directory " + sshDir, edPath, edPath + ".pub"} {
+		if !strings.Contains(stderr, want) {
+			t.Fatalf("confirmation %q does not mention %q", stderr, want)
+		}
+	}
+
+	// Imported RSA and ECDSA keys get id_rsa and id_ecdsa inside the now-existing ~/.ssh.
+	_, stderr = mustRunCLI(t, h, "", "ssh", "export", "RSA")
+	if strings.Contains(stderr, "Created directory") {
+		t.Fatalf("existing ~/.ssh reported as created: %q", stderr)
+	}
+	if readFile(t, filepath.Join(sshDir, "id_rsa")) != storedField(t, h, "RSA", "private-key")+"\n" {
+		t.Fatal("default RSA private key content mismatch")
+	}
+	if !strings.HasPrefix(readFile(t, filepath.Join(sshDir, "id_rsa.pub")), "ssh-rsa ") {
+		t.Fatal("default RSA public key file mismatch")
+	}
+
+	mustRunCLI(t, h, "", "ssh", "export", "ECDSA", "--no-public")
+	if readFile(t, filepath.Join(sshDir, "id_ecdsa")) != storedField(t, h, "ECDSA", "private-key")+"\n" {
+		t.Fatal("default ECDSA private key content mismatch")
+	}
+	assertNotExist(t, filepath.Join(sshDir, "id_ecdsa.pub"))
+
+	// An existing default identity is refused exactly like an explicit path, leaving both files untouched.
+	mustRunCLI(t, h, "", "add", "Ed Two", "--kind", "ssh-key", "--generate")
+	beforePriv, beforePub := readFile(t, edPath), readFile(t, edPath+".pub")
+	if _, _, err := runCLI(t, h, "", "ssh", "export", "Ed Two"); !errors.Is(err, app.ErrIdentityFileExists) {
+		t.Fatalf("expected ErrIdentityFileExists for an existing default identity, got %v", err)
+	}
+	if readFile(t, edPath) != beforePriv || readFile(t, edPath+".pub") != beforePub {
+		t.Fatal("existing default identity files were modified")
+	}
+}
+
+func TestSSHExportCLI_DefaultPathFailures(t *testing.T) {
+	t.Run("unknown home directory", func(t *testing.T) {
+		h := newCLIVaultHarness(t, exportMaster)
+		mustRunCLI(t, h, "", "add", "Ed", "--kind", "ssh-key", "--generate")
+		_, _, err := runCLI(t, h, "", "ssh", "export", "Ed")
+		if err == nil || !strings.Contains(err.Error(), "home directory") {
+			t.Fatalf("expected a home directory error, got %v", err)
+		}
+	})
+
+	t.Run("~/.ssh is a file", func(t *testing.T) {
+		h := newCLIVaultHarness(t, exportMaster)
+		h.home = t.TempDir()
+		mustRunCLI(t, h, "", "add", "Ed", "--kind", "ssh-key", "--generate")
+		sshPath := filepath.Join(h.home, ".ssh")
+		if err := os.WriteFile(sshPath, []byte("not a dir"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := runCLI(t, h, "", "ssh", "export", "Ed"); err == nil {
+			t.Fatal("expected an error when ~/.ssh is a regular file")
+		}
+		if readFile(t, sshPath) != "not a dir" {
+			t.Fatal("~/.ssh file was modified")
+		}
+	})
+
+	t.Run("explicit path never creates directories even with a home", func(t *testing.T) {
+		h := newCLIVaultHarness(t, exportMaster)
+		h.home = t.TempDir()
+		mustRunCLI(t, h, "", "add", "Ed", "--kind", "ssh-key", "--generate")
+		keyPath := filepath.Join(h.home, ".ssh", "id_custom")
+		if _, _, err := runCLI(t, h, "", "ssh", "export", "Ed", keyPath); err == nil {
+			t.Fatal("expected an error for an explicit path whose parent is missing")
+		}
+		assertNotExist(t, filepath.Join(h.home, ".ssh"))
+	})
 }

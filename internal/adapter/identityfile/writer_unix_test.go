@@ -61,3 +61,26 @@ func TestWriter_UnixPrivateDirModeIsExactRegardlessOfUmask(t *testing.T) {
 		}()
 	}
 }
+
+func TestWriter_EnsurePrivateDirAcceptsSymlinkedDirectoryUntouched(t *testing.T) {
+	base := t.TempDir()
+	target := filepath.Join(base, "dotfiles-ssh")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, ".ssh")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	created, err := identityfile.NewWriter().EnsurePrivateDir(link)
+	if err != nil || created {
+		t.Fatalf("EnsurePrivateDir(symlink) = %v, %v; want false, nil", created, err)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o755 {
+		t.Fatalf("existing directory mode changed to %#o", got)
+	}
+}

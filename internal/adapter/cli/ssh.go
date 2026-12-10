@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"fmt"
 	"strings"
@@ -32,15 +33,32 @@ func newSSHExportCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Comman
 	var flags sshExportFlags
 
 	cmd := &cobra.Command{
-		Use:   "export <selector> <path>",
-		Short: "Write an SSH Key Entry to disk as an OpenSSH identity file (<path>) and public key (<path>.pub)",
-		Long: "Write an SSH Key Entry's private key, exactly as stored (including any key passphrase encryption), to <path>\n" +
-			"with owner-only permissions, and its public key to <path>.pub. Existing files are never overwritten.\n" +
+		Use:   "export <selector> [path]",
+		Short: "Write an SSH Key Entry to disk as an OpenSSH identity file and public key (<path>.pub)",
+		Long: "Write an SSH Key Entry's private key, exactly as stored (including any key passphrase encryption), to [path]\n" +
+			"with owner-only permissions, and its public key to [path].pub. Existing files are never overwritten.\n" +
+			"Without [path], the ssh-keygen default for the key type is used (~/.ssh/id_ed25519, id_rsa, or id_ecdsa),\n" +
+			"creating ~/.ssh owner-only if needed. A missing parent directory of an explicit path is an error.\n" +
 			"Retrieve a key passphrase separately with `nook get <selector> --field passphrase`.",
-		Args: cobra.ExactArgs(2),
+		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if deps.Actions.ExportSSHKey == nil {
 				return errors.New("ssh export action is not configured")
+			}
+
+			in := app.ExportSSHKeyInput{
+				Selector:      args[0],
+				IncludePublic: !flags.noPublic,
+			}
+			if len(args) == 2 {
+				in.Path = args[1]
+			} else {
+				home, err := deps.UserHomeDir()
+				if err != nil || strings.TrimSpace(home) == "" {
+					return fmt.Errorf("cannot determine home directory for the default ~/.ssh path (pass an explicit path): %w",
+						cmp.Or(err, errors.New("home directory is empty")))
+				}
+				in.HomeDir = home
 			}
 
 			stdinBuf := bufio.NewReader(deps.In)
@@ -54,16 +72,15 @@ func newSSHExportCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Comman
 				_ = sess.Close()
 			}()
 
-			out, err := deps.Actions.ExportSSHKey.Execute(cmd.Context(), sess, app.ExportSSHKeyInput{
-				Selector:      args[0],
-				Path:          args[1],
-				IncludePublic: !flags.noPublic,
-			})
+			out, err := deps.Actions.ExportSSHKey.Execute(cmd.Context(), sess, in)
 			if err != nil {
 				return err
 			}
 
 			var b strings.Builder
+			if out.CreatedDir != "" {
+				fmt.Fprintf(&b, "Created directory %s (owner-only)\n", out.CreatedDir)
+			}
 			fmt.Fprintf(&b, "Exported SSH Key %q:\n", out.Title)
 			fmt.Fprintf(&b, "  private key: %s\n", out.PrivateKeyPath)
 			if out.PublicKeyPath != "" {

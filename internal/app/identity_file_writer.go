@@ -13,6 +13,10 @@ type IdentityFileWriter interface {
 	WritePrivate(path string, content []byte) error
 	// WritePublic creates path readable by everyone and writable by the owner, and writes content to it.
 	WritePublic(path string, content []byte) error
+	// EnsurePrivateDir makes sure the directory path exists, creating it (but never its parent) with owner-only
+	// permissions applied at creation when it is missing. It reports whether it created the directory, and fails
+	// when something other than a directory (or a symlink to one) is present at path.
+	EnsurePrivateDir(path string) (created bool, err error)
 	// Remove deletes a file this export created, used to roll back a partially written keypair.
 	Remove(path string) error
 }

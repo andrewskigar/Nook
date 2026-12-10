@@ -59,6 +59,32 @@ func (w *Writer) CreatePrivateDir(path string) error {
 	return createOwnerOnlyDir(path)
 }
 
+// EnsurePrivateDir leaves an existing directory (or symlink to one) untouched and reports created=false; when path
+// is missing it creates it owner-only via CreatePrivateDir. Anything else at path is an error.
+func (w *Writer) EnsurePrivateDir(path string) (bool, error) {
+	if info, err := os.Stat(path); err == nil {
+		if !info.IsDir() {
+			return false, &fs.PathError{Op: "mkdir", Path: path, Err: errNotDirectory}
+		}
+		return false, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+
+	if err := createOwnerOnlyDir(path); err != nil {
+		// A racing process may have created it in the meantime; accept it only if it is a directory.
+		if errors.Is(err, fs.ErrExist) {
+			if info, statErr := os.Stat(path); statErr == nil && info.IsDir() {
+				return false, nil
+			}
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+var errNotDirectory = errors.New("exists and is not a directory")
+
 // writeExclusive creates path through create, which must fail with an error matching fs.ErrExist when path
 // already exists, so an existing file (or one created by a racing process after the caller's existence check) is
 // never overwritten. A failure after creation removes the partially written file.
