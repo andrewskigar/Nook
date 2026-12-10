@@ -54,7 +54,7 @@ func newEntryTestHarness(t *testing.T, now time.Time) entryTestHarness {
 	return entryTestHarness{
 		vaultPath: vaultPath,
 		init:      initAct,
-		unlock:    app.NewUnlockVault(store, env, openSession),
+		unlock:    app.NewUnlockVault(app.NewVaultKeyAuthenticator(store, env), openSession),
 		add:       app.NewAddEntry(rand.Reader, clock, app.WithAddEntrySSHCodec(env)),
 		get:       app.NewGetEntry(),
 	}
@@ -67,15 +67,15 @@ func TestUnlockAddAndGetEntry_RoundTripInlineGenerationAndWrongPasswordRejection
 
 	// Wrong Master Password must fail cleanly with ErrInvalidUnlockCredential.
 	if _, err := h.unlock.Execute(ctx, app.UnlockVaultInput{
-		Path:           h.vaultPath,
-		MasterPassword: secret.NewString("wrong-password"),
+		Path:       h.vaultPath,
+		Credential: app.MasterPasswordCredential{Password: secret.NewString("wrong-password")},
 	}); !errors.Is(err, app.ErrInvalidUnlockCredential) {
 		t.Fatalf("expected ErrInvalidUnlockCredential, got %v", err)
 	}
 
 	sess, err := h.unlock.Execute(ctx, app.UnlockVaultInput{
-		Path:           h.vaultPath,
-		MasterPassword: secret.NewString("master-secret-123"),
+		Path:       h.vaultPath,
+		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-secret-123")},
 	})
 	if err != nil {
 		t.Fatalf("UnlockVault failed: %v", err)
@@ -147,8 +147,8 @@ func TestGetEntry_DuplicateTitleDisambiguatesWithoutDecryptingSecretsAndDetectsT
 	h := newEntryTestHarness(t, now)
 
 	sess, err := h.unlock.Execute(ctx, app.UnlockVaultInput{
-		Path:           h.vaultPath,
-		MasterPassword: secret.NewString("master-secret-123"),
+		Path:       h.vaultPath,
+		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-secret-123")},
 	})
 	if err != nil {
 		t.Fatalf("UnlockVault: %v", err)
@@ -223,8 +223,8 @@ func TestAddEntry_RejectedEntryWipesSecretInputBuffers(t *testing.T) {
 	h := newEntryTestHarness(t, now)
 
 	sess, err := h.unlock.Execute(ctx, app.UnlockVaultInput{
-		Path:           h.vaultPath,
-		MasterPassword: secret.NewString("master-secret-123"),
+		Path:       h.vaultPath,
+		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-secret-123")},
 	})
 	if err != nil {
 		t.Fatalf("UnlockVault: %v", err)

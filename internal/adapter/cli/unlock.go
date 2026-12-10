@@ -50,37 +50,39 @@ func unlockVaultSession(
 		return nil, err
 	}
 
+	cred, err := resolveUnlockCredential(deps, rootOpts, stdinReader, masterFromStdin)
+	if err != nil {
+		return nil, err
+	}
+
+	return deps.Actions.UnlockVault.Execute(ctx, app.UnlockVaultInput{
+		Path:       vaultPath,
+		Credential: cred,
+	})
+}
+
+// resolveUnlockCredential returns the Unlock Credential the user chose: a Passkey (via --passkey, --passkey-slot or
+// NOOK_UNLOCK=passkey), otherwise a Master Password read from stdin or prompted for. The receiving Action zeroes it.
+func resolveUnlockCredential(deps Dependencies, rootOpts *rootOptions, stdin io.Reader, masterFromStdin bool) (app.UnlockCredential, error) {
 	usePasskey, passkeySelector, err := resolveUnlockPreference(rootOpts, deps.Getenv, masterFromStdin)
 	if err != nil {
 		return nil, err
 	}
 	if usePasskey {
-		return deps.Actions.UnlockVault.Execute(ctx, app.UnlockVaultInput{
-			Path:                vaultPath,
-			UsePasskey:          true,
-			PasskeySlotSelector: passkeySelector,
-		})
+		return app.PasskeyCredential{Selector: passkeySelector}, nil
 	}
 
 	var masterPw *secret.Bytes
-	if masterFromStdin {
-		masterPw, err = readSecretLine(stdinReader)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		if deps.Prompter == nil {
-			return nil, errors.New("interactive secret prompter is not configured; use --password-stdin or --passkey")
-		}
+	switch {
+	case masterFromStdin:
+		masterPw, err = readSecretLine(stdin)
+	case deps.Prompter == nil:
+		return nil, errors.New("interactive secret prompter is not configured; use --password-stdin or --passkey")
+	default:
 		masterPw, err = deps.Prompter.PromptSecret("Enter Master Password: ")
-		if err != nil {
-			return nil, err
-		}
 	}
-	defer masterPw.Zero()
-
-	return deps.Actions.UnlockVault.Execute(ctx, app.UnlockVaultInput{
-		Path:           vaultPath,
-		MasterPassword: masterPw,
-	})
+	if err != nil {
+		return nil, err
+	}
+	return app.MasterPasswordCredential{Password: masterPw}, nil
 }

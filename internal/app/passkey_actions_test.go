@@ -85,10 +85,10 @@ func TestPasskeyActions_InitWithPasskeyMultiPasskeySelectionRevocationLockoutAnd
 
 	vaultPath := filepath.Join(t.TempDir(), "passkey-vault.nook")
 	initAct := app.NewInitVault(store, env, rand.Reader, clk, app.WithInitPasskey(env, passkeys))
-	unlockAct := app.NewUnlockVault(store, env, openSession, app.WithUnlockPasskey(env, passkeys))
+	unlockAct := app.NewUnlockVault(app.NewVaultKeyAuthenticator(store, env, app.WithPasskeyAuthentication(env, passkeys)), openSession)
 	addEntryAct := app.NewAddEntry(rand.Reader, clk)
 	getEntryAct := app.NewGetEntry()
-	addPasskeyAct := app.NewAddPasskeySlot(store, store, env, env, env, passkeys, rand.Reader, clk)
+	addPasskeyAct := app.NewAddPasskeySlot(app.NewVaultKeyAuthenticator(store, env, app.WithPasskeyAuthentication(env, passkeys)), store, env, passkeys, rand.Reader, clk)
 	removeSlotAct := app.NewRemoveKeySlot()
 
 	// 1. InitVault with --with-passkey creates both Master Password KeySlot and initial Passkey KeySlot!
@@ -107,8 +107,8 @@ func TestPasskeyActions_InitWithPasskeyMultiPasskeySelectionRevocationLockoutAnd
 
 	// Add an Entry while unlocked via Master Password.
 	pwSess, err := unlockAct.Execute(ctx, app.UnlockVaultInput{
-		Path:           vaultPath,
-		MasterPassword: secret.NewString("master-pw-1"),
+		Path:       vaultPath,
+		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-pw-1")},
 	})
 	if err != nil {
 		t.Fatalf("UnlockVault via Master Password: %v", err)
@@ -125,7 +125,7 @@ func TestPasskeyActions_InitWithPasskeyMultiPasskeySelectionRevocationLockoutAnd
 	// 2. Unlock via Passkey (single Passkey enrolled -> auto-selected!) and verify identical Entry decrypts!
 	pkSess, err := unlockAct.Execute(ctx, app.UnlockVaultInput{
 		Path:       vaultPath,
-		UsePasskey: true,
+		Credential: app.PasskeyCredential{},
 	})
 	if err != nil {
 		t.Fatalf("UnlockVault via single Passkey failed: %v", err)
@@ -144,7 +144,7 @@ func TestPasskeyActions_InitWithPasskeyMultiPasskeySelectionRevocationLockoutAnd
 	passkeys.corruptPRF = true
 	if _, err := unlockAct.Execute(ctx, app.UnlockVaultInput{
 		Path:       vaultPath,
-		UsePasskey: true,
+		Credential: app.PasskeyCredential{},
 	}); !errors.Is(err, app.ErrInvalidUnlockCredential) {
 		t.Fatalf("expected ErrInvalidUnlockCredential on wrong PRF output, got %v", err)
 	}
@@ -154,30 +154,29 @@ func TestPasskeyActions_InitWithPasskeyMultiPasskeySelectionRevocationLockoutAnd
 	clk.now = t0.Add(5 * time.Minute)
 	secondPK, err := addPasskeyAct.Execute(ctx, app.AddPasskeySlotInput{
 		Path:       vaultPath,
-		UsePasskey: true,
+		Credential: app.PasskeyCredential{},
 		Label:      "YubiKey 5C",
 	})
 	if err != nil {
 		t.Fatalf("AddPasskeySlot second Passkey failed: %v", err)
 	}
 
-	// With 2 Passkeys enrolled, unlocking with UsePasskey=true and no selector returns AmbiguousKeySlotError;
-	// specifying PasskeySlotSelector by label or ShortID unlocks cleanly!
+	// With 2 Passkeys enrolled, unlocking with a PasskeyCredential and no Selector returns AmbiguousKeySlotError;
+	// specifying a Selector by label or ShortID unlocks cleanly!
 	var ambSlotErr *vault.AmbiguousKeySlotError
 	if _, err := unlockAct.Execute(ctx, app.UnlockVaultInput{
 		Path:       vaultPath,
-		UsePasskey: true,
+		Credential: app.PasskeyCredential{},
 	}); !errors.As(err, &ambSlotErr) || len(ambSlotErr.Matches) != 2 {
 		t.Fatalf("expected AmbiguousKeySlotError when 2 Passkey slots exist without selector, got %v", err)
 	}
 
 	yubiSess, err := unlockAct.Execute(ctx, app.UnlockVaultInput{
-		Path:                vaultPath,
-		UsePasskey:          true,
-		PasskeySlotSelector: "yubikey 5c",
+		Path:       vaultPath,
+		Credential: app.PasskeyCredential{Selector: "yubikey 5c"},
 	})
 	if err != nil {
-		t.Fatalf("UnlockVault with PasskeySlotSelector failed: %v", err)
+		t.Fatalf("UnlockVault with Passkey Selector failed: %v", err)
 	}
 
 	// 5. Revoke "Windows Hello", then revoke "Master Password", leaving ONLY "YubiKey 5C":
@@ -187,9 +186,8 @@ func TestPasskeyActions_InitWithPasskeyMultiPasskeySelectionRevocationLockoutAnd
 		t.Fatalf("RemoveKeySlot Windows Hello failed: %v", err)
 	}
 	if _, err := unlockAct.Execute(ctx, app.UnlockVaultInput{
-		Path:                vaultPath,
-		UsePasskey:          true,
-		PasskeySlotSelector: "Windows Hello",
+		Path:       vaultPath,
+		Credential: app.PasskeyCredential{Selector: "Windows Hello"},
 	}); err == nil {
 		t.Fatal("expected revoked Windows Hello Passkey slot to fail unlock")
 	}

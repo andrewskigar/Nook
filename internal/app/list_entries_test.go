@@ -19,8 +19,8 @@ func TestListEntries_EmptyVaultFilteringAndSecretDecryptionIsolation(t *testing.
 	listAct := app.NewListEntries()
 
 	sess, err := h.unlock.Execute(ctx, app.UnlockVaultInput{
-		Path:           h.vaultPath,
-		MasterPassword: secret.NewString("master-secret-123"),
+		Path:       h.vaultPath,
+		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-secret-123")},
 	})
 	if err != nil {
 		t.Fatalf("UnlockVault: %v", err)

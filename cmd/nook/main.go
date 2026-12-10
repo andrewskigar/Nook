@@ -44,6 +44,7 @@ func run() int {
 	store := sqlite.NewStore()
 	envelope := crypto.NewEnvelope(rand.Reader)
 	passkeys := passkey.NewOSProvider()
+	auth := app.NewVaultKeyAuthenticator(store, envelope, app.WithPasskeyAuthentication(envelope, passkeys))
 	clock := app.SystemClock{}
 
 	openSession := func(ctx context.Context, path string, header vault.Header, vaultKey *secret.Bytes) (app.VaultSession, error) {
@@ -57,7 +58,7 @@ func run() int {
 	actions := app.Actions{
 		GeneratePassword:     app.NewGeneratePassword(rand.Reader),
 		InitVault:            app.NewInitVault(store, envelope, rand.Reader, clock, app.WithInitPasskey(envelope, passkeys)),
-		UnlockVault:          app.NewUnlockVault(store, envelope, openSession, app.WithUnlockPasskey(envelope, passkeys)),
+		UnlockVault:          app.NewUnlockVault(auth, openSession),
 		AddEntry:             app.NewAddEntry(rand.Reader, clock, app.WithAddEntrySSHCodec(envelope)),
 		GetEntry:             app.NewGetEntry(),
 		ListEntries:          app.NewListEntries(),
@@ -67,8 +68,8 @@ func run() int {
 		RestoreEntry:         app.NewRestoreEntry(clock),
 		PurgeEntries:         app.NewPurgeEntries(),
 		ListKeySlots:         app.NewListKeySlots(),
-		AddPasskeySlot:       app.NewAddPasskeySlot(store, store, envelope, envelope, envelope, passkeys, rand.Reader, clock),
-		ChangeMasterPassword: app.NewChangeMasterPassword(store, store, envelope, envelope, clock, app.WithChangePasswordPasskey(envelope, passkeys)),
+		AddPasskeySlot:       app.NewAddPasskeySlot(auth, store, envelope, passkeys, rand.Reader, clock),
+		ChangeMasterPassword: app.NewChangeMasterPassword(auth, store, envelope, clock),
 		RemoveKeySlot:        app.NewRemoveKeySlot(),
 		ExportSSHKey:         app.NewExportSSHKey(identityfile.NewWriter()),
 	}

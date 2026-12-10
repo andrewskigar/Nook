@@ -106,11 +106,12 @@ func (h cliVaultHarness) deps(in string, out, errOut *bytes.Buffer, prompter cli
 	if clk == nil {
 		clk = app.SystemClock{}
 	}
+	auth := app.NewVaultKeyAuthenticator(h.store, h.env, app.WithPasskeyAuthentication(h.env, h.passkeys))
 	return cli.Dependencies{
 		Actions: app.Actions{
 			GeneratePassword:     app.NewGeneratePassword(rand.Reader),
 			InitVault:            app.NewInitVault(h.store, h.env, rand.Reader, clk, app.WithInitPasskey(h.env, h.passkeys)),
-			UnlockVault:          app.NewUnlockVault(h.store, h.env, openSession, app.WithUnlockPasskey(h.env, h.passkeys)),
+			UnlockVault:          app.NewUnlockVault(auth, openSession),
 			AddEntry:             app.NewAddEntry(rand.Reader, clk, app.WithAddEntrySSHCodec(h.env)),
 			GetEntry:             app.NewGetEntry(),
 			ListEntries:          app.NewListEntries(),
@@ -120,8 +121,8 @@ func (h cliVaultHarness) deps(in string, out, errOut *bytes.Buffer, prompter cli
 			RestoreEntry:         app.NewRestoreEntry(clk),
 			PurgeEntries:         app.NewPurgeEntries(),
 			ListKeySlots:         app.NewListKeySlots(),
-			AddPasskeySlot:       app.NewAddPasskeySlot(h.store, h.store, h.env, h.env, h.env, h.passkeys, rand.Reader, clk),
-			ChangeMasterPassword: app.NewChangeMasterPassword(h.store, h.store, h.env, h.env, clk, app.WithChangePasswordPasskey(h.env, h.passkeys)),
+			AddPasskeySlot:       app.NewAddPasskeySlot(auth, h.store, h.env, h.passkeys, rand.Reader, clk),
+			ChangeMasterPassword: app.NewChangeMasterPassword(auth, h.store, h.env, clk),
 			RemoveKeySlot:        app.NewRemoveKeySlot(),
 			ExportSSHKey:         app.NewExportSSHKey(identityfile.NewWriter()),
 		},

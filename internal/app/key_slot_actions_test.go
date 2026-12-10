@@ -38,11 +38,11 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 
 	vaultPath := filepath.Join(t.TempDir(), "vault.nook")
 	initAct := app.NewInitVault(store, env, rand.Reader, clk)
-	unlockAct := app.NewUnlockVault(store, env, openSession)
+	unlockAct := app.NewUnlockVault(app.NewVaultKeyAuthenticator(store, env), openSession)
 	addAct := app.NewAddEntry(rand.Reader, clk)
 	getAct := app.NewGetEntry()
 	listSlotsAct := app.NewListKeySlots()
-	changePwAct := app.NewChangeMasterPassword(store, store, env, env, clk)
+	changePwAct := app.NewChangeMasterPassword(app.NewVaultKeyAuthenticator(store, env), store, env, clk)
 	removeSlotAct := app.NewRemoveKeySlot()
 
 	initOut, err := initAct.Execute(ctx, app.InitVaultInput{
@@ -55,8 +55,8 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 
 	// Seed an Entry before rotating the Master Password.
 	sess1, err := unlockAct.Execute(ctx, app.UnlockVaultInput{
-		Path:           vaultPath,
-		MasterPassword: secret.NewString("old-master-pw"),
+		Path:       vaultPath,
+		Credential: app.MasterPasswordCredential{Password: secret.NewString("old-master-pw")},
 	})
 	if err != nil {
 		t.Fatalf("UnlockVault 1: %v", err)
@@ -99,9 +99,9 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 
 	// 2. Wrong current password fails ChangeMasterPassword cleanly.
 	if _, err := changePwAct.Execute(ctx, app.ChangeMasterPasswordInput{
-		Path:                  vaultPath,
-		CurrentMasterPassword: secret.NewString("wrong-current-pw"),
-		NewMasterPassword:     secret.NewString("new-master-pw"),
+		Path:              vaultPath,
+		Credential:        app.MasterPasswordCredential{Password: secret.NewString("wrong-current-pw")},
+		NewMasterPassword: secret.NewString("new-master-pw"),
 	}); !errors.Is(err, app.ErrInvalidUnlockCredential) {
 		t.Fatalf("expected ErrInvalidUnlockCredential on wrong current password, got %v", err)
 	}
@@ -111,16 +111,16 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 	rawCur := []byte("old-master-pw")
 	rawNew := []byte("new-master-pw")
 	rotOut, err := changePwAct.Execute(ctx, app.ChangeMasterPasswordInput{
-		Path:                  vaultPath,
-		CurrentMasterPassword: secret.TakeBytes(rawCur),
-		NewMasterPassword:     secret.TakeBytes(rawNew),
+		Path:              vaultPath,
+		Credential:        app.MasterPasswordCredential{Password: secret.TakeBytes(rawCur)},
+		NewMasterPassword: secret.TakeBytes(rawNew),
 	})
 	if err != nil {
 		t.Fatalf("ChangeMasterPassword failed: %v", err)
 	}
 	for i, b := range rawCur {
 		if b != 0 {
-			t.Fatalf("expected CurrentMasterPassword byte %d zeroed, got %d", i, b)
+			t.Fatalf("expected current Master Password byte %d zeroed, got %d", i, b)
 		}
 	}
 	for i, b := range rawNew {
@@ -134,8 +134,8 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 
 	// Old Master Password must immediately fail!
 	if _, err := unlockAct.Execute(ctx, app.UnlockVaultInput{
-		Path:           vaultPath,
-		MasterPassword: secret.NewString("old-master-pw"),
+		Path:       vaultPath,
+		Credential: app.MasterPasswordCredential{Password: secret.NewString("old-master-pw")},
 	}); !errors.Is(err, app.ErrInvalidUnlockCredential) {
 		t.Fatalf("expected old Master Password rejected after rotation, got %v", err)
 	}
@@ -151,8 +151,8 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 
 	// New Master Password unlocks and decrypts the pre-existing Entry cleanly!
 	sess2, err := unlockAct.Execute(ctx, app.UnlockVaultInput{
-		Path:           vaultPath,
-		MasterPassword: secret.NewString("new-master-pw"),
+		Path:       vaultPath,
+		Credential: app.MasterPasswordCredential{Password: secret.NewString("new-master-pw")},
 	})
 	if err != nil {
 		t.Fatalf("UnlockVault with new password failed: %v", err)
@@ -195,8 +195,8 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 
 	// Revoked backup slot can no longer unlock the Vault, and remaining slot is once again protected by ErrLastKeySlot.
 	if _, err := unlockAct.Execute(ctx, app.UnlockVaultInput{
-		Path:           vaultPath,
-		MasterPassword: secret.NewString("backup-recovery-pw"),
+		Path:       vaultPath,
+		Credential: app.MasterPasswordCredential{Password: secret.NewString("backup-recovery-pw")},
 	}); !errors.Is(err, app.ErrInvalidUnlockCredential) {
 		t.Fatalf("expected revoked KeySlot credential rejected, got %v", err)
 	}

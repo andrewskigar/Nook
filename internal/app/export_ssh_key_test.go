@@ -31,8 +31,8 @@ func TestExportSSHKey_FailedPublicWriteRemovesJustCreatedPrivateKey(t *testing.T
 	ctx := t.Context()
 	h := newEntryTestHarness(t, time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC))
 	sess, err := h.unlock.Execute(ctx, app.UnlockVaultInput{
-		Path:           h.vaultPath,
-		MasterPassword: secret.NewString("master-secret-123"),
+		Path:       h.vaultPath,
+		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-secret-123")},
 	})
 	if err != nil {
 		t.Fatalf("UnlockVault: %v", err)
