@@ -14,6 +14,7 @@ import (
 
 type sshExportFlags struct {
 	noPublic            bool
+	force               bool
 	passwordStdin       bool
 	masterPasswordStdin bool
 }
@@ -36,7 +37,8 @@ func newSSHExportCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Comman
 		Use:   "export <selector> [path]",
 		Short: "Write an SSH Key Entry to disk as an OpenSSH identity file and public key (<path>.pub)",
 		Long: "Write an SSH Key Entry's private key, exactly as stored (including any key passphrase encryption), to [path]\n" +
-			"with owner-only permissions, and its public key to [path].pub. Existing files are never overwritten.\n" +
+			"with owner-only permissions, and its public key to [path].pub. Existing files are never overwritten unless\n" +
+			"--force is given, which replaces them atomically via temporary files.\n" +
 			"Without [path], the ssh-keygen default for the key type is used (~/.ssh/id_ed25519, id_rsa, or id_ecdsa),\n" +
 			"creating ~/.ssh owner-only if needed. A missing parent directory of an explicit path is an error.\n" +
 			"Retrieve a key passphrase separately with `nook get <selector> --field passphrase`.",
@@ -49,6 +51,7 @@ func newSSHExportCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Comman
 			in := app.ExportSSHKeyInput{
 				Selector:      args[0],
 				IncludePublic: !flags.noPublic,
+				Force:         flags.force,
 			}
 			if len(args) == 2 {
 				in.Path = args[1]
@@ -74,6 +77,9 @@ func newSSHExportCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Comman
 
 			out, err := deps.Actions.ExportSSHKey.Execute(cmd.Context(), sess, in)
 			if err != nil {
+				if errors.Is(err, app.ErrIdentityFileExists) {
+					return fmt.Errorf("%w (pass --force to overwrite)", err)
+				}
 				return err
 			}
 
@@ -93,6 +99,7 @@ func newSSHExportCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Comman
 
 	f := cmd.Flags()
 	f.BoolVar(&flags.noPublic, "no-public", false, "Write only the private key file, skipping <path>.pub")
+	f.BoolVarP(&flags.force, "force", "f", false, "Overwrite existing identity files (replaced atomically via temporary files)")
 	f.BoolVar(&flags.passwordStdin, "password-stdin", false, "Read Master Password from standard input")
 	f.BoolVar(&flags.masterPasswordStdin, "master-password-stdin", false, "Read Master Password from standard input")
 

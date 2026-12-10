@@ -5,9 +5,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/andrewskigar/nook/internal/adapter/identityfile"
+	"github.com/andrewskigar/nook/internal/app"
 )
 
 func TestWriter_WritesExactContentAndReportsExistence(t *testing.T) {
@@ -156,5 +158,97 @@ func TestWriter_EnsurePrivateDir(t *testing.T) {
 	}
 	if _, err := os.Lstat(missingParent); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("missing parent directory was created (err=%v)", err)
+	}
+}
+
+func assertNoTempFiles(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".nook-tmp-") {
+			t.Fatalf("temporary file left behind: %s", e.Name())
+		}
+	}
+}
+
+func TestWriter_StageAndCommitReplacesTargetsAtomically(t *testing.T) {
+	w := identityfile.NewWriter()
+	stagers := map[string]func(string, []byte) (app.StagedIdentityFile, error){
+		"private": w.StagePrivate,
+		"public":  w.StagePublic,
+	}
+	for name, stageFn := range stagers {
+		t.Run(name+" over existing file", func(t *testing.T) {
+			dir := t.TempDir()
+			target := filepath.Join(dir, "id_ed25519")
+			if err := os.WriteFile(target, []byte("old"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			staged, err := stageFn(target, []byte("new\n"))
+			if err != nil {
+				t.Fatalf("stage: %v", err)
+			}
+			if got, _ := os.ReadFile(target); string(got) != "old" {
+				t.Fatalf("target changed before commit: %q", got)
+			}
+			if err := staged.Commit(); err != nil {
+				t.Fatalf("commit: %v", err)
+			}
+			if got, _ := os.ReadFile(target); string(got) != "new\n" {
+				t.Fatalf("target after commit = %q, want %q", got, "new\n")
+			}
+			assertNoTempFiles(t, dir)
+		})
+
+		t.Run(name+" onto missing target", func(t *testing.T) {
+			dir := t.TempDir()
+			target := filepath.Join(dir, "id_ed25519")
+			staged, err := stageFn(target, []byte("new\n"))
+			if err != nil {
+				t.Fatalf("stage: %v", err)
+			}
+			if err := staged.Commit(); err != nil {
+				t.Fatalf("commit: %v", err)
+			}
+			if got, _ := os.ReadFile(target); string(got) != "new\n" {
+				t.Fatalf("target after commit = %q", got)
+			}
+			assertNoTempFiles(t, dir)
+		})
+
+		t.Run(name+" discard leaves target intact", func(t *testing.T) {
+			dir := t.TempDir()
+			target := filepath.Join(dir, "id_ed25519")
+			if err := os.WriteFile(target, []byte("old"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			staged, err := stageFn(target, []byte("new\n"))
+			if err != nil {
+				t.Fatalf("stage: %v", err)
+			}
+			if err := staged.Discard(); err != nil {
+				t.Fatalf("discard: %v", err)
+			}
+			if got, _ := os.ReadFile(target); string(got) != "old" {
+				t.Fatalf("target changed by discard: %q", got)
+			}
+			assertNoTempFiles(t, dir)
+		})
+
+		t.Run(name+" refuses a directory target", func(t *testing.T) {
+			dir := t.TempDir()
+			target := filepath.Join(dir, "id_ed25519")
+			if err := os.Mkdir(target, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := stageFn(target, []byte("new\n")); err == nil {
+				t.Fatal("expected staging over a directory to fail")
+			}
+			assertNoTempFiles(t, dir)
+		})
 	}
 }

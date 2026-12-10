@@ -159,3 +159,24 @@ func TestWriter_WindowsEnsurePrivateDirCreatesOwnerOnlyDACL(t *testing.T) {
 	}
 	assertOwnerOnly(t, dir, objectAndContainerInherit)
 }
+
+func TestWriter_WindowsReplacedPrivateKeyGetsOwnerOnlyDACL(t *testing.T) {
+	dir := looseDir(t)
+	target := filepath.Join(dir, "id_ed25519")
+	// The original inherits the loose directory ACL (Everyone can read).
+	if err := os.WriteFile(target, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, aces := readDACL(t, target); !slices.Contains(sids(aces), sidEveryone) {
+		t.Fatalf("precondition: original should inherit Everyone read, got %v", sids(aces))
+	}
+
+	staged, err := identityfile.NewWriter().StagePrivate(target, []byte("new\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := staged.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	assertOwnerOnly(t, target, 0)
+}
