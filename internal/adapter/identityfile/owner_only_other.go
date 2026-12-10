@@ -30,3 +30,13 @@ func createOwnerOnlyDir(path string) error {
 	}
 	return nil
 }
+
+// syncDir fsyncs a directory so a rename inside it is durable across a crash.
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	return d.Sync()
+}

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/andrewskigar/nook/internal/adapter/identityfile"
+	"github.com/andrewskigar/nook/internal/app"
 )
 
 func TestWriter_UnixModesAreExactRegardlessOfUmask(t *testing.T) {
@@ -82,5 +83,44 @@ func TestWriter_EnsurePrivateDirAcceptsSymlinkedDirectoryUntouched(t *testing.T)
 	}
 	if got := info.Mode().Perm(); got != 0o755 {
 		t.Fatalf("existing directory mode changed to %#o", got)
+	}
+}
+
+func TestWriter_UnixReplacementTakesFinalModeNotTheOriginals(t *testing.T) {
+	w := identityfile.NewWriter()
+	dir := t.TempDir()
+	privatePath := filepath.Join(dir, "id_ed25519")
+	// Originals with the "wrong" modes: a world-readable private key and an owner-only public key.
+	if err := os.WriteFile(privatePath, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(privatePath+".pub", []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(privatePath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for path, stageFn := range map[string]func(string, []byte) (app.StagedIdentityFile, error){
+		privatePath:          w.StagePrivate,
+		privatePath + ".pub": w.StagePublic,
+	} {
+		staged, err := stageFn(path, []byte("new\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := staged.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for path, want := range map[string]fs.FileMode{privatePath: 0o600, privatePath + ".pub": 0o644} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Fatalf("%s mode after replacement = %#o, want %#o", filepath.Base(path), got, want)
+		}
 	}
 }

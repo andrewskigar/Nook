@@ -22,6 +22,10 @@ const defaultSSHDirName = ".ssh"
 // ErrIdentityFileExists reports an SSH Key Export target that is already present on disk.
 var ErrIdentityFileExists = errors.New("identity file already exists")
 
+// ErrIdentityKeypairMismatch reports a forced replacement that replaced the private key file but failed to replace
+// its public key file, leaving a mismatched pair on disk.
+var ErrIdentityKeypairMismatch = errors.New("identity files left mismatched")
+
 // ExportSSHKey is the Usecase Action performing SSH Key Export: it writes an SSH Key's private key (exactly as
 // stored, including any key passphrase encryption) and its public key to disk as OpenSSH identity files,
 // leaving the Entry unchanged.
@@ -30,12 +34,14 @@ type ExportSSHKey struct {
 }
 
 // ExportSSHKeyInput carries the Entry selector, the private identity file path, and whether to write <path>.pub.
+// Force replaces existing targets via temporary files renamed into place instead of refusing.
 // When Path is empty, the ssh-keygen default for the key's type under HomeDir/.ssh is used, and HomeDir/.ssh is
 // created owner-only if it does not exist.
 type ExportSSHKeyInput struct {
 	Selector      string
 	Path          string
 	HomeDir       string
+	Force         bool
 	IncludePublic bool
 }
 
@@ -55,7 +61,8 @@ func NewExportSSHKey(files IdentityFileWriter) *ExportSSHKey {
 	return &ExportSSHKey{files: files}
 }
 
-// Execute resolves the SSH Key Entry and its target paths, refuses before writing anything if any target exists,
+// Execute resolves the SSH Key Entry and its target paths, refuses before writing anything if any target exists
+// (unless Force, which replaces targets through staged temporary files),
 // then writes the private key followed by the public key, removing the private key file again if the public
 // write fails.
 func (a *ExportSSHKey) Execute(ctx context.Context, session VaultSession, in ExportSSHKeyInput) (ExportSSHKeyOutput, error) {
@@ -115,7 +122,7 @@ func (a *ExportSSHKey) Execute(ctx context.Context, session VaultSession, in Exp
 		if err != nil {
 			return ExportSSHKeyOutput{}, fmt.Errorf("check identity file %s: %w", target, err)
 		}
-		if exists {
+		if exists && !in.Force {
 			return ExportSSHKeyOutput{}, fmt.Errorf("%w: %s", ErrIdentityFileExists, target)
 		}
 	}
@@ -134,19 +141,17 @@ func (a *ExportSSHKey) Execute(ctx context.Context, session VaultSession, in Exp
 
 	privateContent := identityFileBytes(key.PrivateKey.CloneBytes())
 	defer clear(privateContent)
-	if err := a.files.WritePrivate(privatePath, privateContent); err != nil {
-		return ExportSSHKeyOutput{}, identityWriteError("private key", privatePath, err)
-	}
-
+	var publicContent []byte
 	if publicPath != "" {
-		publicContent := identityFileBytes([]byte(key.PublicKey))
-		if err := a.files.WritePublic(publicPath, publicContent); err != nil {
-			writeErr := identityWriteError("public key", publicPath, err)
-			if rmErr := a.files.Remove(privatePath); rmErr != nil {
-				return ExportSSHKeyOutput{}, errors.Join(writeErr, fmt.Errorf("roll back private key file %s: %w", privatePath, rmErr))
-			}
-			return ExportSSHKeyOutput{}, writeErr
-		}
+		publicContent = identityFileBytes([]byte(key.PublicKey))
+	}
+	if in.Force {
+		err = a.replaceKeypair(privatePath, privateContent, publicPath, publicContent)
+	} else {
+		err = a.createKeypair(privatePath, privateContent, publicPath, publicContent)
+	}
+	if err != nil {
+		return ExportSSHKeyOutput{}, err
 	}
 
 	return ExportSSHKeyOutput{
@@ -156,6 +161,65 @@ func (a *ExportSSHKey) Execute(ctx context.Context, session VaultSession, in Exp
 		PublicKeyPath:  publicPath,
 		CreatedDir:     createdDir,
 	}, nil
+}
+
+// createKeypair exclusively creates the private key file, then the public key file (when publicPath is set),
+// removing the just-created private key file again if the public write fails.
+func (a *ExportSSHKey) createKeypair(privatePath string, privateContent []byte, publicPath string, publicContent []byte) error {
+	if err := a.files.WritePrivate(privatePath, privateContent); err != nil {
+		return identityWriteError("private key", privatePath, err)
+	}
+	if publicPath == "" {
+		return nil
+	}
+	if err := a.files.WritePublic(publicPath, publicContent); err != nil {
+		writeErr := identityWriteError("public key", publicPath, err)
+		if rmErr := a.files.Remove(privatePath); rmErr != nil {
+			return errors.Join(writeErr, fmt.Errorf("roll back private key file %s: %w", privatePath, rmErr))
+		}
+		return writeErr
+	}
+	return nil
+}
+
+// replaceKeypair stages every replacement beside its target before renaming any of them into place, so a failure
+// while staging (or while committing the private key) leaves all original files intact and no temporary files
+// behind. Only a failure of the final public key rename can leave the new private key next to the old public key,
+// and that case is reported explicitly.
+func (a *ExportSSHKey) replaceKeypair(privatePath string, privateContent []byte, publicPath string, publicContent []byte) error {
+	stagedPrivate, err := a.files.StagePrivate(privatePath, privateContent)
+	if err != nil {
+		return fmt.Errorf("stage private key replacement for %s: %w", privatePath, err)
+	}
+	var stagedPublic StagedIdentityFile
+	if publicPath != "" {
+		stagedPublic, err = a.files.StagePublic(publicPath, publicContent)
+		if err != nil {
+			return errors.Join(fmt.Errorf("stage public key replacement for %s: %w", publicPath, err), discardStaged(stagedPrivate))
+		}
+	}
+
+	if err := stagedPrivate.Commit(); err != nil {
+		commitErr := fmt.Errorf("replace private key file %s: %w", privatePath, err)
+		if stagedPublic != nil {
+			return errors.Join(commitErr, discardStaged(stagedPublic))
+		}
+		return commitErr
+	}
+	if stagedPublic != nil {
+		if err := stagedPublic.Commit(); err != nil {
+			return fmt.Errorf("%w: private key %s was replaced but public key %s could not be (%w); re-run the export with --force",
+				ErrIdentityKeypairMismatch, privatePath, publicPath, err)
+		}
+	}
+	return nil
+}
+
+func discardStaged(s StagedIdentityFile) error {
+	if err := s.Discard(); err != nil {
+		return fmt.Errorf("remove staged temporary file: %w", err)
+	}
+	return nil
 }
 
 // defaultIdentityFileName returns the ssh-keygen default identity file name for the algorithm named by an

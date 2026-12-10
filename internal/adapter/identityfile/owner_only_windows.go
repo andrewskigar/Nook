@@ -94,3 +94,9 @@ func currentUserSID() (string, error) {
 	}
 	return user.User.Sid.String(), nil
 }
+
+// syncDir is a no-op on Windows: directories cannot be opened for FlushFileBuffers, and NTFS journals the rename
+// metadata itself.
+func syncDir(string) error {
+	return nil
+}

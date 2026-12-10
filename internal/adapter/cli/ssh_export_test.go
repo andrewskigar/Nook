@@ -420,3 +420,107 @@ func TestSSHExportCLI_DefaultPathFailures(t *testing.T) {
 		assertNotExist(t, filepath.Join(h.home, ".ssh"))
 	})
 }
+
+func assertNoTempFiles(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".nook-tmp-") {
+			t.Fatalf("temporary file left behind: %s", e.Name())
+		}
+	}
+}
+
+func TestSSHExportCLI_ForceOverwrite(t *testing.T) {
+	h := newCLIVaultHarness(t, exportMaster)
+	mustRunCLI(t, h, "", "add", "Deploy", "--kind", "ssh-key", "--generate")
+	wantPriv := storedField(t, h, "Deploy", "private-key") + "\n"
+	wantPub := storedField(t, h, "Deploy", "public-key") + "\n"
+
+	t.Run("refusal without --force points at --force", func(t *testing.T) {
+		dir := t.TempDir()
+		keyPath := filepath.Join(dir, "id_deploy")
+		if err := os.WriteFile(keyPath, []byte("old private"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := runCLI(t, h, "", "ssh", "export", "Deploy", keyPath)
+		if !errors.Is(err, app.ErrIdentityFileExists) || !strings.Contains(err.Error(), "--force") {
+			t.Fatalf("expected ErrIdentityFileExists mentioning --force, got %v", err)
+		}
+		if readFile(t, keyPath) != "old private" {
+			t.Fatal("existing private key was modified without --force")
+		}
+	})
+
+	t.Run("--force replaces both existing files", func(t *testing.T) {
+		dir := t.TempDir()
+		keyPath := filepath.Join(dir, "id_deploy")
+		if err := os.WriteFile(keyPath, []byte("old private"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(keyPath+".pub", []byte("old public"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mustRunCLI(t, h, "", "ssh", "export", "Deploy", keyPath, "--force")
+		if readFile(t, keyPath) != wantPriv || readFile(t, keyPath+".pub") != wantPub {
+			t.Fatal("--force did not write the exported contents")
+		}
+		assertNoTempFiles(t, dir)
+	})
+
+	t.Run("--force onto missing targets behaves like a normal export", func(t *testing.T) {
+		dir := t.TempDir()
+		keyPath := filepath.Join(dir, "id_deploy")
+		mustRunCLI(t, h, "", "ssh", "export", "Deploy", keyPath, "-f")
+		if readFile(t, keyPath) != wantPriv || readFile(t, keyPath+".pub") != wantPub {
+			t.Fatal("--force onto missing targets wrote unexpected contents")
+		}
+		assertNoTempFiles(t, dir)
+	})
+
+	t.Run("--force with default path and --no-public", func(t *testing.T) {
+		hh := h
+		hh.home = t.TempDir()
+		sshDir := filepath.Join(hh.home, ".ssh")
+		if err := os.Mkdir(sshDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		keyPath := filepath.Join(sshDir, "id_ed25519")
+		if err := os.WriteFile(keyPath, []byte("old private"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(keyPath+".pub", []byte("old public"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mustRunCLI(t, hh, "", "ssh", "export", "Deploy", "--force", "--no-public")
+		if readFile(t, keyPath) != wantPriv {
+			t.Fatal("default-path --force did not replace the private key")
+		}
+		if readFile(t, keyPath+".pub") != "old public" {
+			t.Fatal("--no-public must leave the existing public key untouched")
+		}
+		assertNoTempFiles(t, sshDir)
+	})
+
+	t.Run("failure before rename leaves originals intact", func(t *testing.T) {
+		dir := t.TempDir()
+		keyPath := filepath.Join(dir, "id_deploy")
+		if err := os.WriteFile(keyPath, []byte("old private"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// A directory where the public key should go cannot be replaced, so staging fails before any rename.
+		if err := os.Mkdir(keyPath+".pub", 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := runCLI(t, h, "", "ssh", "export", "Deploy", keyPath, "--force"); err == nil {
+			t.Fatal("expected --force to fail when the public key path is a directory")
+		}
+		if readFile(t, keyPath) != "old private" {
+			t.Fatal("original private key was modified by a failed --force export")
+		}
+		assertNoTempFiles(t, dir)
+	})
+}
