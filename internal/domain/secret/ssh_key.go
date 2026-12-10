@@ -167,3 +167,18 @@ func (c SSHKeyChange) applyTo(v Value, _ time.Time) error {
 	}
 	return nil
 }
+
+// Fields lists the SSH Key's Secret Fields. Its public key is the Primary Field, so a single wanted value
+// never defaults to the private key; only the private key and its passphrase are sensitive.
+func (k *SSHKey) Fields(time.Time) SecretFields {
+	return SecretFields{
+		Fields: []Field{
+			textField("public_key", "Public Key", k.PublicKey),
+			textField("fingerprint", "Fingerprint", k.Fingerprint),
+			sensitiveField("private_key", "Private Key", k.PrivateKey),
+			sensitiveField("passphrase", "Passphrase", k.Passphrase),
+			textField("notes", "Notes", k.Notes),
+		},
+		Primary: "public_key",
+	}
+}

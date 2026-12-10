@@ -1,0 +1,47 @@
+$ nook GitHub --json
+stdout: {"id":"{{ID}}","short_id":"{{SHORT_ID}}","title":"GitHub","kind":"login","username":"andrew@example.com","primary_url":"https://github.com","tags":["dev"],"status":"active","created_at":"2026-12-10T12:00:00Z","updated_at":"2026-12-10T13:00:00Z","password":"login-pw-2","notes":"recovery codes in safe"}
+
+stderr: 
+clipboard: 
+
+$ nook GitHub --json --history
+stdout: {"id":"{{ID}}","short_id":"{{SHORT_ID}}","title":"GitHub","kind":"login","username":"andrew@example.com","primary_url":"https://github.com","tags":["dev"],"status":"active","created_at":"2026-12-10T12:00:00Z","updated_at":"2026-12-10T13:00:00Z","password":"login-pw-2","notes":"recovery codes in safe","history":[{"password":"login-pw-1","rotated_at":"2026-12-10T13:00:00Z"}]}
+
+stderr: 
+clipboard: 
+
+$ nook GitHub --field password
+stdout: login-pw-2
+
+stderr: 
+clipboard: 
+
+$ nook GitHub --field notes
+stdout: recovery codes in safe
+
+stderr: 
+clipboard: 
+
+$ nook GitHub --field Password -n
+stdout: login-pw-2
+stderr: 
+clipboard: 
+
+$ nook GitHub --field token
+stdout: 
+stderr: 
+clipboard: 
+error: unknown Entry field "token" for kind "login"
+
+$ nook GitHub --clip
+stdout: 
+stderr: Copied password for "GitHub" to clipboard.
+
+clipboard: login-pw-2
+
+$ nook GitHub --clip --field notes
+stdout: 
+stderr: Copied notes for "GitHub" to clipboard.
+
+clipboard: recovery codes in safe
+

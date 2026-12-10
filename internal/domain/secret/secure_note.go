@@ -90,3 +90,11 @@ func (c SecureNoteChange) applyTo(v Value, _ time.Time) error {
 	}
 	return n.ReplaceContent(c.NewContent)
 }
+
+// Fields lists the Secure Note's single Secret Field, its content, which is the Primary Field.
+func (n *SecureNote) Fields(time.Time) SecretFields {
+	return SecretFields{
+		Fields:  []Field{sensitiveField("content", "Content", n.Content)},
+		Primary: "content",
+	}
+}

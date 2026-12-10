@@ -1,0 +1,60 @@
+$ nook Bastion --json
+stdout: {"id":"{{ID}}","short_id":"{{SHORT_ID}}","title":"Bastion","kind":"ssh-key","status":"active","created_at":"2026-12-10T16:00:00Z","updated_at":"2026-12-10T16:00:00Z","public_key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOpKbGPinFIKvvVQexMuxfmVR3auvr57kkIe6mkURtIs","fingerprint":"SHA256:z/fSv0Z0RZS+Lccbc6ZoOWwt/fbj1VFJGSBKQbo4icE","private_key":"{{PRIVATE_KEY}}","passphrase":"pin-pass","notes":"jump host"}
+
+stderr: 
+clipboard: 
+
+$ nook Bastion --field public_key
+stdout: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOpKbGPinFIKvvVQexMuxfmVR3auvr57kkIe6mkURtIs
+
+stderr: 
+clipboard: 
+
+$ nook Bastion --field public-key
+stdout: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOpKbGPinFIKvvVQexMuxfmVR3auvr57kkIe6mkURtIs
+
+stderr: 
+clipboard: 
+
+$ nook Bastion --field fingerprint
+stdout: SHA256:z/fSv0Z0RZS+Lccbc6ZoOWwt/fbj1VFJGSBKQbo4icE
+
+stderr: 
+clipboard: 
+
+$ nook Bastion --field private-key
+stdout: {{PRIVATE_KEY}}
+
+stderr: 
+clipboard: 
+
+$ nook Bastion --field passphrase
+stdout: pin-pass
+
+stderr: 
+clipboard: 
+
+$ nook Bastion --field notes
+stdout: jump host
+
+stderr: 
+clipboard: 
+
+$ nook Bastion --clip
+stdout: 
+stderr: Copied public-key for "Bastion" to clipboard.
+
+clipboard: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOpKbGPinFIKvvVQexMuxfmVR3auvr57kkIe6mkURtIs
+
+$ nook Bastion --clip --field private_key
+stdout: 
+stderr: Copied private_key for "Bastion" to clipboard.
+
+clipboard: {{PRIVATE_KEY}}
+
+$ nook Bastion --history
+stdout: 
+stderr: 
+clipboard: 
+error: update fields do not match entry secret kind: rotation history is not supported for "ssh-key" entries
+
