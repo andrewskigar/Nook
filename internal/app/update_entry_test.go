@@ -154,8 +154,11 @@ func TestUpdateEntry_PartialUpdatesFivePasswordHistoryCapAndActiveOnlyGuard(t *t
 }
 
 type sessionStub struct {
-	metas      []entry.Metadata
-	loadCalled bool
+	metas          []entry.Metadata
+	loadCalled     bool
+	saveEntryCalls int
+	saveMetaCalls  int
+	savedMeta      entry.Metadata
 }
 
 func (s *sessionStub) ListMetadata(_ context.Context) ([]entry.Metadata, error) {
@@ -163,14 +166,64 @@ func (s *sessionStub) ListMetadata(_ context.Context) ([]entry.Metadata, error) 
 }
 func (s *sessionStub) LoadSecret(_ context.Context, _ id.UUID) (secret.Value, error) {
 	s.loadCalled = true
-	return nil, errors.New("LoadSecret must not be called on kind mismatch")
+	return nil, errors.New("LoadSecret must not be called")
 }
-func (s *sessionStub) SaveEntry(_ context.Context, _ *entry.Entry) error       { return nil }
-func (s *sessionStub) SaveMetadata(_ context.Context, _ entry.Metadata) error  { return nil }
+func (s *sessionStub) SaveEntry(_ context.Context, _ *entry.Entry) error {
+	s.saveEntryCalls++
+	return nil
+}
+func (s *sessionStub) SaveMetadata(_ context.Context, m entry.Metadata) error {
+	s.saveMetaCalls++
+	s.savedMeta = m
+	return nil
+}
 func (s *sessionStub) DeleteEntries(_ context.Context, _ []id.UUID) error      { return nil }
 func (s *sessionStub) ListKeySlots(_ context.Context) ([]vault.KeySlot, error) { return nil, nil }
 func (s *sessionStub) RemoveKeySlot(_ context.Context, _ id.UUID) error        { return nil }
 func (s *sessionStub) Close() error                                            { return nil }
+
+func TestUpdateEntry_MetadataOnlyUpdateUsesSaveMetadataWithoutDecryptingSecret(t *testing.T) {
+	t0 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	t1 := t0.Add(time.Minute)
+	eid, _ := id.NewV7(t0, rand.Reader)
+	sess := &sessionStub{
+		metas: []entry.Metadata{
+			{
+				ID:        eid,
+				Title:     "GitHub",
+				Kind:      secret.KindLogin,
+				Username:  "old-user",
+				Status:    entry.StatusActive,
+				CreatedAt: t0,
+				UpdatedAt: t0,
+			},
+		},
+	}
+
+	updateAct := app.NewUpdateEntry(rand.Reader, fixedClock{now: t1})
+	newTitle := "GitHub Enterprise"
+	tags := []string{"Work", "Dev"}
+	out, err := updateAct.Execute(context.Background(), sess, app.UpdateEntryInput{
+		Selector: "GitHub",
+		Title:    &newTitle,
+		Tags:     &tags,
+	})
+	if err != nil {
+		t.Fatalf("metadata-only UpdateEntry failed: %v", err)
+	}
+	if sess.loadCalled {
+		t.Fatal("metadata-only UpdateEntry must not call LoadSecret")
+	}
+	if sess.saveEntryCalls != 0 {
+		t.Fatalf("metadata-only UpdateEntry must not call SaveEntry, got %d calls", sess.saveEntryCalls)
+	}
+	if sess.saveMetaCalls != 1 {
+		t.Fatalf("expected 1 SaveMetadata call, got %d", sess.saveMetaCalls)
+	}
+	if out.Metadata.Title != "GitHub Enterprise" || !out.Metadata.UpdatedAt.Equal(t1) || sess.savedMeta.Title != "GitHub Enterprise" {
+		t.Fatalf("unexpected updated metadata: out=%+v saved=%+v", out.Metadata, sess.savedMeta)
+	}
+}
 
 func TestUpdateEntry_RejectsMismatchedKindBeforeDecryptingSecretAndZeroesBuffers(t *testing.T) {
 	t0 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)

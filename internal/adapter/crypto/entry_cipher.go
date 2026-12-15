@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 
 	"golang.org/x/crypto/chacha20poly1305"
 
@@ -29,7 +30,9 @@ const (
 var ErrCipherClosed = errors.New("entry cipher session is closed")
 
 // EntryCipher holds HKDF-separated Metadata and Secret subkeys for an unlocked Vault Session.
+// It is safe for concurrent use, including concurrent Zero() from an idle auto-lock timer.
 type EntryCipher struct {
+	mu            sync.RWMutex
 	entropy       io.Reader
 	vaultID       id.UUID
 	formatVersion uint32
@@ -82,6 +85,8 @@ func (c *EntryCipher) Zero() {
 	if c == nil {
 		return
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	clear(c.metaKey)
 	clear(c.secretKey)
 	c.metaKey = nil
@@ -91,7 +96,12 @@ func (c *EntryCipher) Zero() {
 
 // SealMetadata encodes Entry Metadata in the pinned Entry format and encrypts it under the Metadata subkey.
 func (c *EntryCipher) SealMetadata(meta entry.Metadata) ([]byte, error) {
-	if c == nil || c.closed {
+	if c == nil {
+		return nil, ErrCipherClosed
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.closed {
 		return nil, ErrCipherClosed
 	}
 	plain, err := entrycodec.EncodeMetadata(c.formatVersion, meta)
@@ -106,7 +116,12 @@ func (c *EntryCipher) SealMetadata(meta entry.Metadata) ([]byte, error) {
 
 // OpenMetadata authenticates and decrypts Entry Metadata using the Metadata subkey without touching any Secret.
 func (c *EntryCipher) OpenMetadata(entryID id.UUID, blob []byte) (entry.Metadata, error) {
-	if c == nil || c.closed {
+	if c == nil {
+		return entry.Metadata{}, ErrCipherClosed
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.closed {
 		return entry.Metadata{}, ErrCipherClosed
 	}
 
@@ -132,7 +147,12 @@ func (c *EntryCipher) OpenMetadata(entryID id.UUID, blob []byte) (entry.Metadata
 
 // SealSecret encodes a typed Entry Secret in the pinned Entry format and encrypts it under the Secret subkey.
 func (c *EntryCipher) SealSecret(entryID id.UUID, sec secret.Value) ([]byte, error) {
-	if c == nil || c.closed {
+	if c == nil {
+		return nil, ErrCipherClosed
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.closed {
 		return nil, ErrCipherClosed
 	}
 	if entryID.IsZero() {
@@ -150,7 +170,12 @@ func (c *EntryCipher) SealSecret(entryID id.UUID, sec secret.Value) ([]byte, err
 
 // OpenSecret authenticates and decrypts an Entry's Secret ciphertext into its concrete domain Secret type.
 func (c *EntryCipher) OpenSecret(entryID id.UUID, blob []byte) (secret.Value, error) {
-	if c == nil || c.closed {
+	if c == nil {
+		return nil, ErrCipherClosed
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.closed {
 		return nil, ErrCipherClosed
 	}
 

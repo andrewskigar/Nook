@@ -132,9 +132,9 @@ func TestWriter_WindowsPrivateFileGetsProtectedOwnerOnlyDACL(t *testing.T) {
 
 func TestWriter_WindowsPrivateDirGetsInheritableOwnerOnlyDACL(t *testing.T) {
 	dir := filepath.Join(looseDir(t), ".ssh")
-	w := identityfile.NewWriter()
-	if err := w.CreatePrivateDir(dir); err != nil {
-		t.Fatalf("CreatePrivateDir: %v", err)
+	created, err := identityfile.NewWriter().EnsurePrivateDir(dir)
+	if err != nil || !created {
+		t.Fatalf("EnsurePrivateDir = %v, %v; want true, nil", created, err)
 	}
 	assertOwnerOnly(t, dir, objectAndContainerInherit)
 
@@ -149,15 +149,6 @@ func TestWriter_WindowsPrivateDirGetsInheritableOwnerOnlyDACL(t *testing.T) {
 	if got := sids(aces); !slices.Equal(got, want) {
 		t.Fatalf("file inside private dir grants %v, want exactly %v", got, want)
 	}
-}
-
-func TestWriter_WindowsEnsurePrivateDirCreatesOwnerOnlyDACL(t *testing.T) {
-	dir := filepath.Join(looseDir(t), ".ssh")
-	created, err := identityfile.NewWriter().EnsurePrivateDir(dir)
-	if err != nil || !created {
-		t.Fatalf("EnsurePrivateDir = %v, %v; want true, nil", created, err)
-	}
-	assertOwnerOnly(t, dir, objectAndContainerInherit)
 }
 
 func TestWriter_WindowsReplacedPrivateKeyGetsOwnerOnlyDACL(t *testing.T) {

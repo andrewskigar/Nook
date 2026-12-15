@@ -53,14 +53,8 @@ func (w *Writer) Remove(path string) error {
 	return os.Remove(path)
 }
 
-// CreatePrivateDir creates the directory path, which must not already exist, with owner-only permissions applied
-// at creation. Its parent is never created.
-func (w *Writer) CreatePrivateDir(path string) error {
-	return createOwnerOnlyDir(path)
-}
-
 // EnsurePrivateDir leaves an existing directory (or symlink to one) untouched and reports created=false; when path
-// is missing it creates it owner-only via CreatePrivateDir. Anything else at path is an error.
+// is missing it creates it owner-only (never creating its parent). Anything else at path is an error.
 func (w *Writer) EnsurePrivateDir(path string) (bool, error) {
 	if info, err := os.Stat(path); err == nil {
 		if !info.IsDir() {

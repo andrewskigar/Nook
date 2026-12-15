@@ -66,12 +66,38 @@ func TestDefaultArgon2ParamsAndKeySlotValidation(t *testing.T) {
 		t.Fatalf("unexpected header error: %v", err)
 	}
 
-	slot, err := vault.NewMasterPasswordSlot(header.ID, "Master Password", params, []byte("wrapped-ciphertext"), now, rand.Reader)
+	slotID, err := id.NewV7(now, rand.Reader)
+	if err != nil {
+		t.Fatalf("unexpected slot ID error: %v", err)
+	}
+	slot, err := vault.NewMasterPasswordSlotWithID(slotID, header.ID, "Master Password", params, []byte("wrapped-ciphertext"), now)
 	if err != nil {
 		t.Fatalf("unexpected slot creation error: %v", err)
 	}
-	if slot.Kind != vault.SlotKindMasterPassword || slot.ID.IsZero() || slot.VaultID != header.ID {
+	if slot.Kind != vault.SlotKindMasterPassword || slot.ID != slotID || slot.VaultID != header.ID {
 		t.Fatalf("unexpected slot metadata: %+v", slot)
+	}
+
+	// Upper bounds reject crafted/corrupted Vault parameters before KDF execution.
+	overMem := params
+	overMem.MemoryKiB = vault.MaxArgon2MemoryKiB + 1
+	if err := overMem.Validate(); !errors.Is(err, vault.ErrInvalidArgon2Params) {
+		t.Fatalf("expected ErrInvalidArgon2Params for excessive memory, got %v", err)
+	}
+	overIter := params
+	overIter.Iterations = vault.MaxArgon2Iterations + 1
+	if err := overIter.Validate(); !errors.Is(err, vault.ErrInvalidArgon2Params) {
+		t.Fatalf("expected ErrInvalidArgon2Params for excessive iterations, got %v", err)
+	}
+	overPar := params
+	overPar.Parallelism = vault.MaxArgon2Parallelism + 1
+	if err := overPar.Validate(); !errors.Is(err, vault.ErrInvalidArgon2Params) {
+		t.Fatalf("expected ErrInvalidArgon2Params for excessive parallelism, got %v", err)
+	}
+	overSalt := params
+	overSalt.Salt = make([]byte, vault.MaxArgon2SaltLength+1)
+	if err := overSalt.Validate(); !errors.Is(err, vault.ErrInvalidArgon2Params) {
+		t.Fatalf("expected ErrInvalidArgon2Params for excessive salt, got %v", err)
 	}
 }
 
@@ -154,5 +180,16 @@ func TestPasskeySlot_ValidationAndDefaults(t *testing.T) {
 	}
 	if slot.Kind != vault.SlotKindPasskey || slot.Label != vault.DefaultPasskeySlotLabel || slot.Passkey == nil {
 		t.Fatalf("unexpected Passkey KeySlot: %+v", slot)
+	}
+
+	overRP := validParams
+	overRP.RPID = string(make([]byte, vault.MaxPasskeyRPIDLength+1))
+	if err := overRP.Validate(); !errors.Is(err, vault.ErrInvalidPasskeyParams) {
+		t.Fatalf("expected ErrInvalidPasskeyParams for oversized RPID, got %v", err)
+	}
+	overCred := validParams
+	overCred.CredentialID = make([]byte, vault.MaxPasskeyCredentialIDLength+1)
+	if err := overCred.Validate(); !errors.Is(err, vault.ErrInvalidPasskeyParams) {
+		t.Fatalf("expected ErrInvalidPasskeyParams for oversized CredentialID, got %v", err)
 	}
 }

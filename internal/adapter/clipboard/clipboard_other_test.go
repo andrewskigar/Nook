@@ -5,6 +5,7 @@ package clipboard
 import (
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestUnixClipboard_CompareAndClearBySHA256(t *testing.T) {
@@ -67,5 +68,50 @@ func TestUnixClipboard_CompareAndClearBySHA256(t *testing.T) {
 	cleared, err = clearFn()
 	if err == nil || cleared || string(buf) != "secret-789" {
 		t.Fatalf("expected read error without blind wipe, got cleared=%v err=%v buf=%q", cleared, err, string(buf))
+	}
+}
+
+func TestUnixClipboard_LinuxBackendsDetachDaemonIO(t *testing.T) {
+	for _, bin := range []string{"wl-copy", "xclip", "xsel"} {
+		t.Run(bin, func(t *testing.T) {
+			lookPath := func(name string) (string, error) {
+				if name == bin || name == "wl-paste" {
+					return "/usr/bin/" + name, nil
+				}
+				return "", errors.New("not found")
+			}
+			backend, err := findUnixBackend("linux", lookPath)
+			if err != nil {
+				t.Fatalf("findUnixBackend(%s): %v", bin, err)
+			}
+			if !backend.write.detachIO || !backend.clear.detachIO {
+				t.Fatalf("%s must set detachIO on write (%v) and clear (%v) to avoid hanging on forked selection daemons",
+					bin, backend.write.detachIO, backend.clear.detachIO)
+			}
+			if backend.read.detachIO {
+				t.Fatalf("%s read command must capture stdout (detachIO=false)", bin)
+			}
+		})
+	}
+}
+
+func TestRunUnixCmd_DetachedIODoesNotHangOnForkedChild(t *testing.T) {
+	done := make(chan error, 1)
+	go func() {
+		_, err := runUnixCmd(clipCmd{
+			bin:      "sh",
+			args:     []string{"-c", "(sleep 5) &"},
+			detachIO: true,
+		}, []byte("secret"))
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runUnixCmd failed: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("runUnixCmd hung waiting on forked child stdout/stderr")
 	}
 }

@@ -201,26 +201,29 @@ func (p *UpdateParams) Zero() {
 	p.Secret.Zero()
 }
 
-// Update applies partial modifications to an Active Entry atomically and advances UpdatedAt. Metadata changes are
-// validated first, then the Secret change is applied (the Secret enforces its own rules), and only then is the new
-// Metadata committed. On failure the Entry is unchanged and the Secret change's buffers are wiped.
-func (e *Entry) Update(p UpdateParams) error {
-	if e == nil {
-		p.Zero()
-		return errors.New("entry is nil")
+// MetadataUpdateParams specifies optional partial modifications to an Active Entry's Metadata.
+type MetadataUpdateParams struct {
+	Title      *string
+	Username   *string
+	PrimaryURL *string
+	Tags       *[]string
+	Now        time.Time
+}
+
+// Update validates and applies partial Metadata modifications to an Active Entry atomically and advances UpdatedAt.
+func (m *Metadata) Update(p MetadataUpdateParams) error {
+	if m == nil {
+		return errors.New("entry metadata is nil")
 	}
-	if e.Metadata.Status != StatusActive {
-		p.Zero()
-		return fmt.Errorf("%w: current status is %q", ErrEntryNotActive, e.Metadata.Status)
+	if m.Status != StatusActive {
+		return fmt.Errorf("%w: current status is %q", ErrEntryNotActive, m.Status)
 	}
 	// Setting these fields at all, even to empty, is not meaningful for a Secure Note.
-	if e.Metadata.Kind == secret.KindSecureNote && (p.Username != nil || p.PrimaryURL != nil) {
-		p.Zero()
+	if m.Kind == secret.KindSecureNote && (p.Username != nil || p.PrimaryURL != nil) {
 		return ErrSecureNoteDisallowsCredentialMetadata
 	}
 
-	ts := p.Now.UTC()
-	next := e.Metadata
+	next := *m
 	if p.Title != nil {
 		next.Title = strings.TrimSpace(*p.Title)
 	}
@@ -233,8 +236,32 @@ func (e *Entry) Update(p UpdateParams) error {
 	if p.Tags != nil {
 		next.Tags = NormalizeTags(*p.Tags)
 	}
-	next.UpdatedAt = ts
+	next.UpdatedAt = p.Now.UTC()
 	if err := next.Validate(); err != nil {
+		return err
+	}
+	*m = next
+	return nil
+}
+
+// Update applies partial modifications to an Active Entry atomically and advances UpdatedAt. Metadata changes are
+// validated first, then the Secret change is applied (the Secret enforces its own rules), and only then is the new
+// Metadata committed. On failure the Entry is unchanged and the Secret change's buffers are wiped.
+func (e *Entry) Update(p UpdateParams) error {
+	if e == nil {
+		p.Zero()
+		return errors.New("entry is nil")
+	}
+
+	ts := p.Now.UTC()
+	next := e.Metadata
+	if err := next.Update(MetadataUpdateParams{
+		Title:      p.Title,
+		Username:   p.Username,
+		PrimaryURL: p.PrimaryURL,
+		Tags:       p.Tags,
+		Now:        ts,
+	}); err != nil {
 		p.Zero()
 		return err
 	}
@@ -319,7 +346,7 @@ func ResolveMetadataSelector(items []Metadata, selector string) (Metadata, error
 		}
 	}
 
-	if normPrefix, ok := normalizeHexPrefix(sel); ok {
+	if normPrefix, ok := id.NormalizeHexPrefix(sel, minIDPrefixHexLen); ok {
 		var prefixMatches []Metadata
 		for _, m := range items {
 			normID := strings.ReplaceAll(m.ID.String(), "-", "")
@@ -339,28 +366,4 @@ func ResolveMetadataSelector(items []Metadata, selector string) (Metadata, error
 	}
 
 	return Metadata{}, fmt.Errorf("%w: %q", ErrEntryNotFound, sel)
-}
-
-func normalizeHexPrefix(s string) (string, bool) {
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case c == '-':
-			continue
-		case c >= '0' && c <= '9':
-			b.WriteByte(c)
-		case c >= 'a' && c <= 'f':
-			b.WriteByte(c)
-		case c >= 'A' && c <= 'F':
-			b.WriteByte(c + ('a' - 'A'))
-		default:
-			return "", false
-		}
-	}
-	if b.Len() < minIDPrefixHexLen {
-		return "", false
-	}
-	return b.String(), true
 }

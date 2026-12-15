@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -191,5 +192,53 @@ func TestEntryCipher_SSHKeyRehydratesDirectlyWithoutReParsingEncryptedPEMOnRead(
 		got.Fingerprint != "SHA256:directRehydrateFP123" ||
 		got.Notes != "fast read note" {
 		t.Fatalf("unexpected rehydrated SSHKey: %+v", got)
+	}
+}
+
+func TestEntryCipher_ConcurrentAccessAndZero(t *testing.T) {
+	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
+	env := crypto.NewEnvelope(rand.Reader)
+	header, _ := vault.NewHeader(now, rand.Reader)
+	vaultKey, _ := vault.NewVaultKey(rand.Reader)
+	defer vaultKey.Zero()
+
+	cipher, err := env.NewEntryCipher(header, vaultKey)
+	if err != nil {
+		t.Fatalf("NewEntryCipher: %v", err)
+	}
+
+	eid, _ := id.NewV7(now, rand.Reader)
+	meta := entry.Metadata{
+		ID:        eid,
+		Title:     "Concurrent",
+		Kind:      secret.KindLogin,
+		Status:    entry.StatusActive,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	metaBlob, err := cipher.SealMetadata(meta)
+	if err != nil {
+		t.Fatalf("SealMetadata: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 20 {
+				_, openErr := cipher.OpenMetadata(eid, metaBlob)
+				if openErr != nil && !errors.Is(openErr, crypto.ErrCipherClosed) {
+					t.Errorf("unexpected OpenMetadata error: %v", openErr)
+					return
+				}
+			}
+		}()
+	}
+	cipher.Zero()
+	wg.Wait()
+
+	if _, err := cipher.OpenMetadata(eid, metaBlob); !errors.Is(err, crypto.ErrCipherClosed) {
+		t.Fatalf("expected ErrCipherClosed after Zero, got %v", err)
 	}
 }

@@ -112,6 +112,10 @@ func decodeSecretShape(kind secret.Kind, data []byte) (secret.Value, error) {
 			for _, h := range p.History {
 				login.History = append(login.History, secret.RotationHistoryEntry{Value: h.Password.value, RotatedAt: h.RotatedAt.UTC()})
 			}
+			if err := login.Validate(); err != nil {
+				login.Zero()
+				return nil, err
+			}
 		}
 		return login, nil
 	case secret.KindSecureNote:
@@ -141,6 +145,10 @@ func decodeSecretShape(kind secret.Kind, data []byte) (secret.Value, error) {
 			tok.History = make([]secret.RotationHistoryEntry, 0, len(p.History))
 			for _, h := range p.History {
 				tok.History = append(tok.History, secret.RotationHistoryEntry{Value: h.Token.value, RotatedAt: h.RotatedAt.UTC()})
+			}
+			if err := tok.Validate(); err != nil {
+				tok.Zero()
+				return nil, err
 			}
 		}
 		return tok, nil

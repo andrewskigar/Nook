@@ -51,7 +51,7 @@ func (t *APIToken) Validate() error {
 	if t == nil || t.Token == nil || t.Token.Len() == 0 {
 		return ErrEmptyAPIToken
 	}
-	return nil
+	return ValidateRotationHistory(t.History)
 }
 
 // IsExpired reports whether now is at or past the token's advisory expiration timestamp.

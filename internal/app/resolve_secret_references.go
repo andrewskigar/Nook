@@ -26,6 +26,7 @@ type ResolveSecretReferencesInput struct {
 // ResolvedSecretBinding holds one resolved Secret Reference value and its sensitivity / expiry state.
 type ResolvedSecretBinding struct {
 	Name       string
+	EntryID    id.UUID
 	EntryTitle string
 	Value      *secret.Bytes
 	Sensitive  bool
@@ -155,6 +156,7 @@ func (a *ResolveSecretReferences) Execute(
 
 		out.Bindings = append(out.Bindings, ResolvedSecretBinding{
 			Name:       b.Name,
+			EntryID:    ent.Metadata.ID,
 			EntryTitle: ent.Metadata.Title,
 			Value:      val,
 			Sensitive:  sensitive,

@@ -99,6 +99,7 @@ func (m *secretMasker) Close() error {
 }
 
 func (m *secretMasker) flush(final bool) error {
+	deferredPos := -1
 	for {
 		pos, patLen := m.findEarliestMatch(m.buf)
 		if pos < 0 {
@@ -107,6 +108,7 @@ func (m *secretMasker) flush(final bool) error {
 		// Before Close(), defer committing a match if a longer secret starting at or before pos
 		// could still complete with bytes from a subsequent Write call.
 		if !final && pos+m.maxPatLen > len(m.buf) {
+			deferredPos = pos
 			break
 		}
 		if pos > 0 {
@@ -134,7 +136,10 @@ func (m *secretMasker) flush(final bool) error {
 		return nil
 	}
 
-	keep := m.maxPatLen - 1
+	keep := m.longestPrefixSuffix(m.buf)
+	if deferredPos >= 0 {
+		keep = max(keep, len(m.buf)-deferredPos)
+	}
 	if len(m.buf) > keep {
 		emit := len(m.buf) - keep
 		if _, err := m.dst.Write(m.buf[:emit]); err != nil {
@@ -145,6 +150,34 @@ func (m *secretMasker) flush(final bool) error {
 		m.buf = m.buf[:remaining]
 	}
 	return nil
+}
+
+// longestPrefixSuffix returns the length of the longest trailing suffix of data that is a
+// proper prefix of any configured secret pattern, so non-matching streaming output flushes immediately.
+func (m *secretMasker) longestPrefixSuffix(data []byte) int {
+	best := 0
+	for _, pat := range m.patterns {
+		limit := min(len(data), len(pat)-1)
+		if limit <= best {
+			continue
+		}
+		start := len(data) - limit
+		end := len(data) - best
+		for off := start; off < end; {
+			idx := bytes.IndexByte(data[off:end], pat[0])
+			if idx < 0 {
+				break
+			}
+			candOff := off + idx
+			suffixLen := len(data) - candOff
+			if bytes.Equal(data[candOff:], pat[:suffixLen]) {
+				best = suffixLen
+				break
+			}
+			off = candOff + 1
+		}
+	}
+	return best
 }
 
 func (m *secretMasker) findEarliestMatch(data []byte) (pos, patLen int) {

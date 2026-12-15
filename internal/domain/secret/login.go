@@ -37,7 +37,7 @@ func (l *Login) Validate() error {
 	if l == nil || l.Password == nil || l.Password.Len() == 0 {
 		return ErrEmptyLoginPassword
 	}
-	return nil
+	return ValidateRotationHistory(l.History)
 }
 
 // RotatePassword replaces the Login password when distinct, prepending the prior password into Rotation History (capped at 5) and zeroing evicted secrets.

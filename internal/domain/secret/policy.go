@@ -300,6 +300,9 @@ func uniformIndex(entropy io.Reader, n int) (int, error) {
 		return 0, nil
 	}
 	const space = 65536
+	if n > space {
+		return 0, fmt.Errorf("uniformIndex range %d exceeds 16-bit sampling space %d", n, space)
+	}
 	limit := uint32((space / n) * n)
 	var raw [2]byte
 	for {

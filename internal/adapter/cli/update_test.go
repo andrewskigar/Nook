@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/andrewskigar/nook/internal/adapter/cli"
+	"github.com/andrewskigar/nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 func TestUpdateAndGetHistoryCommands_PartialUpdatesPasswordRotationAndMaskedHistory(t *testing.T) {
@@ -125,4 +128,32 @@ func TestUpdateAndGetHistoryCommands_PartialUpdatesPasswordRotationAndMaskedHist
 	if err := cli.Execute(ctx, []string{"get", "GitHub", "--history", "--clip"}, h.deps("", &out, &errOut, nil, nil)); err == nil {
 		t.Fatal("expected error combining --history and --clip")
 	}
+
+	// 6. Archived Entry is rejected before prompting interactively for a replacement secret.
+	out.Reset()
+	if err := cli.Execute(ctx, []string{"archive", "GitHub", "--password-stdin"}, h.deps("master-pass\n", &out, &errOut, nil, nil)); err != nil {
+		t.Fatalf("archive GitHub failed: %v", err)
+	}
+	prompted := false
+	guardPrompter := &callbackPrompter{
+		onPrompt: func() { prompted = true },
+	}
+	err = cli.Execute(ctx, []string{"update", "GitHub", "--prompt-password", "--master-password-stdin"}, h.deps("master-pass\n", &out, &errOut, guardPrompter, nil))
+	if !errors.Is(err, entry.ErrEntryNotActive) {
+		t.Fatalf("expected ErrEntryNotActive on Archived Entry update, got %v", err)
+	}
+	if prompted {
+		t.Fatal("expected update on Archived Entry to fail before prompting for a new password")
+	}
+}
+
+type callbackPrompter struct {
+	onPrompt func()
+}
+
+func (p *callbackPrompter) PromptSecret(string) (*secret.Bytes, error) {
+	if p.onPrompt != nil {
+		p.onPrompt()
+	}
+	return secret.NewString("unexpected"), nil
 }

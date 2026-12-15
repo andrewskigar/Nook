@@ -185,28 +185,13 @@ func (s *Store) CreateVault(ctx context.Context, path string, header vault.Heade
 
 // ReadVaultMetadata loads the Vault Header and enrolled Key Slots without unlocking Entry ciphertexts.
 func (s *Store) ReadVaultMetadata(ctx context.Context, path string) (vault.Header, []vault.KeySlot, error) {
-	if _, err := os.Stat(path); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return vault.Header{}, nil, fmt.Errorf("%w: %s", ErrVaultNotFound, path)
-		}
-		return vault.Header{}, nil, fmt.Errorf("stat vault file: %w", err)
-	}
-
-	db, err := openDB(ctx, path)
+	db, err := openExistingVaultDB(ctx, path)
 	if err != nil {
 		return vault.Header{}, nil, err
 	}
 	defer func() {
 		_ = db.Close()
 	}()
-
-	var version int
-	if err := db.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&version); err != nil {
-		return vault.Header{}, nil, fmt.Errorf("read schema version: %w", err)
-	}
-	if version != SchemaVersion {
-		return vault.Header{}, nil, fmt.Errorf("%w: got %d, expected %d", ErrUnsupportedVersion, version, SchemaVersion)
-	}
 
 	var (
 		vaultIDStr    string
@@ -235,28 +220,9 @@ func (s *Store) ReadVaultMetadata(ctx context.Context, path string) (vault.Heade
 		CreatedAt:     createdAt,
 	}
 
-	rows, err := db.QueryContext(
-		ctx,
-		`SELECT slot_id, vault_id, kind, label, params_json, wrapped_key, created_at
-		 FROM key_slots ORDER BY created_at ASC, slot_id ASC`,
-	)
+	slots, err := queryKeySlots(ctx, db)
 	if err != nil {
-		return vault.Header{}, nil, fmt.Errorf("query key slots: %w", err)
-	}
-	defer func() {
-		_ = rows.Close()
-	}()
-
-	var slots []vault.KeySlot
-	for rows.Next() {
-		slot, err := scanKeySlot(rows)
-		if err != nil {
-			return vault.Header{}, nil, err
-		}
-		slots = append(slots, slot)
-	}
-	if err := rows.Err(); err != nil {
-		return vault.Header{}, nil, fmt.Errorf("iterate key slots: %w", err)
+		return vault.Header{}, nil, err
 	}
 
 	return header, slots, nil

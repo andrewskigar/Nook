@@ -106,30 +106,6 @@ func TestWriter_ExistsCountsDirectories(t *testing.T) {
 	}
 }
 
-func TestWriter_CreatePrivateDirIsExclusiveAndNeverCreatesParents(t *testing.T) {
-	w := identityfile.NewWriter()
-	base := t.TempDir()
-
-	dir := filepath.Join(base, ".ssh")
-	if err := w.CreatePrivateDir(dir); err != nil {
-		t.Fatalf("CreatePrivateDir: %v", err)
-	}
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		t.Fatalf("expected a directory at %s (err=%v)", dir, err)
-	}
-	if err := w.CreatePrivateDir(dir); !errors.Is(err, fs.ErrExist) {
-		t.Fatalf("expected fs.ErrExist for an existing directory, got %v", err)
-	}
-
-	missingParent := filepath.Join(base, "missing")
-	if err := w.CreatePrivateDir(filepath.Join(missingParent, ".ssh")); err == nil {
-		t.Fatal("expected an error when the parent directory is missing")
-	}
-	if _, err := os.Lstat(missingParent); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("missing parent directory was created (err=%v)", err)
-	}
-}
-
 func TestWriter_EnsurePrivateDir(t *testing.T) {
 	w := identityfile.NewWriter()
 	base := t.TempDir()

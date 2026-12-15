@@ -49,8 +49,9 @@ func TestWriter_UnixPrivateDirModeIsExactRegardlessOfUmask(t *testing.T) {
 			defer syscall.Umask(old)
 
 			dir := filepath.Join(t.TempDir(), ".ssh")
-			if err := identityfile.NewWriter().CreatePrivateDir(dir); err != nil {
-				t.Fatalf("CreatePrivateDir: %v", err)
+			created, err := identityfile.NewWriter().EnsurePrivateDir(dir)
+			if err != nil || !created {
+				t.Fatalf("EnsurePrivateDir = %v, %v; want true, nil", created, err)
 			}
 			info, err := os.Stat(dir)
 			if err != nil {

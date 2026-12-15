@@ -165,7 +165,9 @@ func newGenerateCommand(deps Dependencies) *cobra.Command {
 			}
 
 			if flags.noNewline {
-				if _, err := cmd.OutOrStdout().Write(out.Secret.CloneBytes()); err != nil {
+				raw := out.Secret.CloneBytes()
+				defer clear(raw)
+				if _, err := cmd.OutOrStdout().Write(raw); err != nil {
 					return err
 				}
 			} else if _, err := fmt.Fprintln(cmd.OutOrStdout(), out.Secret.UnsafeString()); err != nil {
