@@ -163,12 +163,12 @@ nook/
     ├── domain/                       # Pure Go DDD core (zero third-party imports)
     │   ├── id/                       # Time-ordered RFC 9562 UUIDv7 value object
     │   ├── secret/                   # Zeroing Bytes, Login, SecureNote, APIToken, SSHKey, RotationHistory, per-kind Changes, Secret Fields, PasswordPolicy
-    │   ├── entry/                    # Entry aggregate, Metadata, lifecycle transitions, selector resolution, Filter
+    │   ├── entry/                    # Entry aggregate, Metadata, lifecycle transitions, selector resolution, SecretReference, Filter
     │   └── vault/                    # Header, KeySlot (Argon2 & Passkey params), last-slot lockout guard
     ├── app/                          # Single-purpose Usecase Actions & consumer-defined ports
     └── adapter/
-        ├── cli/                      # Driving Cobra CLI adapter, echo-off TTY prompter, formatters
-        ├── clipboard/                # Zero-cgo Win32 & POSIX clipboard adapter
+        ├── cli/                      # Driving Cobra CLI adapter, echo-off TTY prompter, formatters, streaming output masker
+        ├── clipboard/                # Zero-cgo Win32 (concealed history/cloud) & POSIX conditional-clear clipboard adapter
         ├── crypto/                   # Argon2id, HKDF-SHA256, XChaCha20-Poly1305 EntryCipher & OpenSSH SSHKeyCodec
         ├── entrycodec/               # Versioned plaintext Entry format (pinned per-kind shapes, string-free secrets)
         ├── identityfile/             # OpenSSH identity file writer for SSH Key Export (exclusive create, owner-only modes)
@@ -222,7 +222,8 @@ CGO_ENABLED=0 go build -o ./bin/nook ./cmd/nook
 # 1. Generate a standalone 24-char password or 5-word EFF Passphrase (no Vault required)
 nook generate
 nook generate --passphrase --words 5 --separator "-"
-nook generate --clip
+nook generate --passphrase --capitalize --include-number --entropy
+nook generate --clip --clear-after 30s
 
 # 2. Initialize your Vault (prompts hidden for Master Password + confirmation)
 nook init
@@ -243,7 +244,7 @@ nook list --tag dev --search github
 # 5. Retrieve Entries (sensitive fields are masked by default; SSH Key --clip copies public-key safely)
 nook get "GitHub"
 nook get "GitHub" --reveal
-nook get "GitHub" --clip
+nook get "GitHub" --clip --clear-after 30s
 nook get "GitHub" --clip --field username
 nook get "Prod Bastion" --clip
 nook get "Prod Bastion" --clip --field passphrase
@@ -251,11 +252,16 @@ nook ssh export "Prod Bastion"                  # writes ~/.ssh/id_ed25519 (+ .p
 nook ssh export "Prod Bastion" ~/.ssh/id_prod   # explicit path: writes id_prod (owner-only) + id_prod.pub
 nook ssh export "Prod Bastion" --force          # deliberately replace an existing identity (atomic rename)
 
-# 6. Update Entries & inspect bounded 5-item Rotation History (Logins & API Tokens)
-nook update "GitHub" --generate --passphrase --words 4
+# 6. Inject Active Secrets into a subprocess without plaintext .env files (stdout/stderr masked by default)
+nook run -e GH_TOKEN="nook://GitHub CI PAT" -- gh pr list
+nook run --env-file .env.nook -- curl -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/user
+nook run --no-masking -e DB_PASS="nook://Prod DB/password" -- psql
+
+# 7. Update Entries & inspect bounded 5-item Rotation History (Logins & API Tokens)
+nook update "GitHub" --generate --passphrase --words 4 --capitalize --include-number
 nook get "GitHub" --history --reveal
 
-# 7. Archive, Soft-Delete (Trash), Restore, and Purge
+# 8. Archive, Soft-Delete (Trash), Restore, and Purge
 nook archive "GitHub CI PAT"
 nook list --archived
 nook restore "GitHub CI PAT"
@@ -264,7 +270,7 @@ nook delete "GitHub CI PAT"
 nook list --trashed
 nook purge "GitHub CI PAT"
 
-# 8. Manage Key Slots & Unlock with a Passkey
+# 9. Manage Key Slots & Unlock with a Passkey
 nook key list
 nook key add-passkey --label "YubiKey 5C"
 nook -k list
