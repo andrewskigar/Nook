@@ -20,14 +20,20 @@ const (
 
 	DefaultArgon2MemoryKiB   uint32 = 64 * 1024
 	MinArgon2MemoryKiB       uint32 = 8 * 1024
+	MaxArgon2MemoryKiB       uint32 = 2 * 1024 * 1024
 	DefaultArgon2Iterations  uint32 = 3
+	MaxArgon2Iterations      uint32 = 64
 	DefaultArgon2Parallelism uint8  = 4
+	MaxArgon2Parallelism     uint8  = 64
 	DefaultSaltLength               = 16
+	MaxArgon2SaltLength             = 1024
 	DefaultPasswordSlotLabel        = "Master Password"
 
-	PasskeySaltLength       = 32
-	DefaultPasskeyRPID      = "nook.local"
-	DefaultPasskeySlotLabel = "Passkey"
+	PasskeySaltLength            = 32
+	MaxPasskeyRPIDLength         = 255
+	MaxPasskeyCredentialIDLength = 1024
+	DefaultPasskeyRPID           = "nook.local"
+	DefaultPasskeySlotLabel      = "Passkey"
 )
 
 // SlotKind identifies the credential mechanism protecting a Key Slot.
@@ -106,19 +112,19 @@ func DefaultArgon2Params() Argon2Params {
 	}
 }
 
-// Validate checks that Argon2id cost parameters and salt meet minimum domain bounds.
+// Validate checks that Argon2id cost parameters and salt stay within safe domain bounds.
 func (p Argon2Params) Validate() error {
-	if p.MemoryKiB < MinArgon2MemoryKiB {
-		return fmt.Errorf("%w: memory must be at least %d KiB", ErrInvalidArgon2Params, MinArgon2MemoryKiB)
+	if p.MemoryKiB < MinArgon2MemoryKiB || p.MemoryKiB > MaxArgon2MemoryKiB {
+		return fmt.Errorf("%w: memory must be between %d and %d KiB", ErrInvalidArgon2Params, MinArgon2MemoryKiB, MaxArgon2MemoryKiB)
 	}
-	if p.Iterations < 1 {
-		return fmt.Errorf("%w: iterations must be at least 1", ErrInvalidArgon2Params)
+	if p.Iterations < 1 || p.Iterations > MaxArgon2Iterations {
+		return fmt.Errorf("%w: iterations must be between 1 and %d", ErrInvalidArgon2Params, MaxArgon2Iterations)
 	}
-	if p.Parallelism < 1 {
-		return fmt.Errorf("%w: parallelism must be at least 1", ErrInvalidArgon2Params)
+	if p.Parallelism < 1 || p.Parallelism > MaxArgon2Parallelism {
+		return fmt.Errorf("%w: parallelism must be between 1 and %d", ErrInvalidArgon2Params, MaxArgon2Parallelism)
 	}
-	if len(p.Salt) < DefaultSaltLength {
-		return fmt.Errorf("%w: salt must be at least %d bytes", ErrInvalidArgon2Params, DefaultSaltLength)
+	if len(p.Salt) < DefaultSaltLength || len(p.Salt) > MaxArgon2SaltLength {
+		return fmt.Errorf("%w: salt must be between %d and %d bytes", ErrInvalidArgon2Params, DefaultSaltLength, MaxArgon2SaltLength)
 	}
 	return nil
 }
@@ -130,13 +136,14 @@ type PasskeyParams struct {
 	Salt         []byte
 }
 
-// Validate enforces structural requirements on Passkey Key Slot parameters.
+// Validate enforces structural requirements and safe length bounds on Passkey Key Slot parameters.
 func (p PasskeyParams) Validate() error {
-	if strings.TrimSpace(p.RPID) == "" {
-		return fmt.Errorf("%w: relying party ID is required", ErrInvalidPasskeyParams)
+	rpID := strings.TrimSpace(p.RPID)
+	if rpID == "" || len(rpID) > MaxPasskeyRPIDLength {
+		return fmt.Errorf("%w: relying party ID must be between 1 and %d bytes", ErrInvalidPasskeyParams, MaxPasskeyRPIDLength)
 	}
-	if len(p.CredentialID) == 0 {
-		return fmt.Errorf("%w: credential ID is required", ErrInvalidPasskeyParams)
+	if len(p.CredentialID) == 0 || len(p.CredentialID) > MaxPasskeyCredentialIDLength {
+		return fmt.Errorf("%w: credential ID must be between 1 and %d bytes", ErrInvalidPasskeyParams, MaxPasskeyCredentialIDLength)
 	}
 	if len(p.Salt) != PasskeySaltLength {
 		return fmt.Errorf("%w: PRF salt must be %d bytes", ErrInvalidPasskeyParams, PasskeySaltLength)
@@ -154,22 +161,6 @@ type KeySlot struct {
 	Passkey    *PasskeyParams
 	WrappedKey []byte
 	CreatedAt  time.Time
-}
-
-// NewMasterPasswordSlot constructs and validates a Master Password Key Slot with a fresh UUIDv7 SlotID.
-func NewMasterPasswordSlot(
-	vaultID id.UUID,
-	label string,
-	params Argon2Params,
-	wrappedKey []byte,
-	now time.Time,
-	entropy io.Reader,
-) (KeySlot, error) {
-	slotID, err := id.NewV7(now, entropy)
-	if err != nil {
-		return KeySlot{}, err
-	}
-	return NewMasterPasswordSlotWithID(slotID, vaultID, label, params, wrappedKey, now)
 }
 
 // NewMasterPasswordSlotWithID constructs and validates a Master Password Key Slot for a pre-allocated SlotID.

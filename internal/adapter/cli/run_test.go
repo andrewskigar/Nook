@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -67,6 +68,12 @@ func TestRunHelperProcess(t *testing.T) {
 		os.Exit(code)
 	case "print-args":
 		fmt.Println(strings.Join(sub[1:], "|"))
+	case "echo-stdin":
+		data, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			os.Exit(4)
+		}
+		_, _ = os.Stdout.Write(data)
 	default:
 		os.Exit(3)
 	}
@@ -373,5 +380,22 @@ func TestRunCommand_InlineEnvFilesPrecedenceMaskingActiveOnlyAndExitCode(t *test
 		if err := cli.Execute(context.Background(), args, h.deps("master-run-pass\n", &out, &errOut, nil, nil)); err == nil {
 			t.Fatalf("expected validation error for args %v", args)
 		}
+	}
+
+	// 9. --master-password-stdin preserves remaining piped stdin bytes for the child process.
+	stdinArgs := append([]string{
+		"--vault", h.vaultPath, "run",
+		"-e", helperSentinelEnv + "=1",
+		"-e", "GH_PASS=nook://GitHub",
+		"--master-password-stdin",
+		"--",
+	}, helperCmd("echo-stdin")...)
+	out.Reset()
+	errOut.Reset()
+	if err := cli.Execute(context.Background(), stdinArgs, h.deps("master-run-pass\npayload-line-1\npayload-line-2\n", &out, &errOut, nil, nil)); err != nil {
+		t.Fatalf("nook run with piped child stdin failed: %v (stderr=%q)", err, errOut.String())
+	}
+	if out.String() != "payload-line-1\npayload-line-2\n" {
+		t.Fatalf("expected child to receive remaining stdin after master password line, got %q", out.String())
 	}
 }

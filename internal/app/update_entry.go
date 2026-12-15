@@ -233,22 +233,41 @@ func (a *UpdateEntry) Execute(ctx context.Context, session VaultSession, in Upda
 		return UpdateEntryOutput{}, fmt.Errorf("%w: current status is %q", entry.ErrEntryNotActive, matchedMeta.Status)
 	}
 
+	now := a.clock.Now().UTC()
+	secretIn := in.secretChange()
+	if secretIn == nil {
+		if err := matchedMeta.Update(entry.MetadataUpdateParams{
+			Title:      in.Title,
+			Username:   in.Username,
+			PrimaryURL: in.PrimaryURL,
+			Tags:       in.Tags,
+			Now:        now,
+		}); err != nil {
+			return UpdateEntryOutput{}, err
+		}
+		if err := session.SaveMetadata(ctx, matchedMeta); err != nil {
+			return UpdateEntryOutput{}, err
+		}
+		return UpdateEntryOutput{
+			Metadata: matchedMeta,
+		}, nil
+	}
+
+	if secretIn.kind() != matchedMeta.Kind {
+		return UpdateEntryOutput{}, fmt.Errorf("%w: %s update cannot apply to a %s entry", entry.ErrKindMismatch, secretIn.kind(), matchedMeta.Kind)
+	}
+	change, err := secretIn.buildChange(acquirers{entropy: a.entropy, sshCodec: a.sshCodec})
+	if err != nil {
+		return UpdateEntryOutput{}, err
+	}
+
 	params := entry.UpdateParams{
 		Title:      in.Title,
 		Username:   in.Username,
 		PrimaryURL: in.PrimaryURL,
 		Tags:       in.Tags,
-		Now:        a.clock.Now().UTC(),
-	}
-	if secretIn := in.secretChange(); secretIn != nil {
-		if secretIn.kind() != matchedMeta.Kind {
-			return UpdateEntryOutput{}, fmt.Errorf("%w: %s update cannot apply to a %s entry", entry.ErrKindMismatch, secretIn.kind(), matchedMeta.Kind)
-		}
-		change, err := secretIn.buildChange(acquirers{entropy: a.entropy, sshCodec: a.sshCodec})
-		if err != nil {
-			return UpdateEntryOutput{}, err
-		}
-		params.Secret = change
+		Secret:     change,
+		Now:        now,
 	}
 
 	sec, err := session.LoadSecret(ctx, matchedMeta.ID)

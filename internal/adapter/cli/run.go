@@ -12,6 +12,7 @@ import (
 
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/id"
 )
 
 // ExitCodeError signals that a subprocess launched by `nook run` exited with a non-zero status code.
@@ -84,15 +85,22 @@ func newRunCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			}
 			defer wipePatterns()
 
+			childStdin := deps.In
 			if len(bindings) > 0 {
 				if deps.Actions.ResolveSecretReferences == nil {
 					return errors.New("resolve secret references action is not configured")
 				}
 
-				stdinBuf := bufio.NewReader(deps.In)
 				masterFromStdin := flags.passwordStdin || flags.masterPasswordStdin
+				unlockIn := deps.In
+				if masterFromStdin {
+					stdinBuf := bufio.NewReader(deps.In)
+					unlockIn = stdinBuf
+					// Hand the same buffered reader to the child so bytes read ahead past the password line are not lost.
+					childStdin = stdinBuf
+				}
 
-				sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, stdinBuf, masterFromStdin)
+				sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, unlockIn, masterFromStdin)
 				if err != nil {
 					return err
 				}
@@ -106,10 +114,10 @@ func newRunCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 					return err
 				}
 
-				warnedExpired := make(map[string]bool)
+				warnedExpired := make(map[id.UUID]bool)
 				for _, b := range resolved.Bindings {
-					if b.Expired && b.ExpiresAt != nil && !warnedExpired[b.EntryTitle] {
-						warnedExpired[b.EntryTitle] = true
+					if b.Expired && b.ExpiresAt != nil && !warnedExpired[b.EntryID] {
+						warnedExpired[b.EntryID] = true
 						_, _ = fmt.Fprintf(
 							cmd.ErrOrStderr(),
 							"Warning: API Token %q expired on %s.\n",
@@ -141,7 +149,7 @@ func newRunCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			}
 			child.WaitDelay = 5 * time.Second
 			child.Env = env.slice()
-			child.Stdin = deps.In
+			child.Stdin = childStdin
 
 			var (
 				outMasker *secretMasker
@@ -155,18 +163,19 @@ func newRunCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			} else {
 				child.Stdout = deps.Out
 				child.Stderr = deps.Err
-				wipePatterns()
 			}
+			// newSecretMasker clones its own patterns, so drop this extra copy before running the child.
+			wipePatterns()
 
 			runErr := child.Run()
 
+			var closeErr error
 			if outMasker != nil {
-				_ = outMasker.Close()
+				closeErr = errors.Join(closeErr, outMasker.Close())
 			}
 			if errMasker != nil {
-				_ = errMasker.Close()
+				closeErr = errors.Join(closeErr, errMasker.Close())
 			}
-			wipePatterns()
 
 			if runErr != nil {
 				var exitErr *exec.ExitError
@@ -175,7 +184,7 @@ func newRunCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				}
 				return runErr
 			}
-			return nil
+			return closeErr
 		},
 	}
 

@@ -13,8 +13,9 @@ import (
 )
 
 type clipCmd struct {
-	bin  string
-	args []string
+	bin      string
+	args     []string
+	detachIO bool
 }
 
 type unixClipboardBackend struct {
@@ -79,7 +80,9 @@ func clearUnixIfUnchanged(
 	if err != nil {
 		return false, fmt.Errorf("cannot clear clipboard (%s not found): %w", backend.clear.bin, err)
 	}
-	if _, err := run(clipCmd{bin: clearPath, args: backend.clear.args}, nil); err != nil {
+	clearCmd := backend.clear
+	clearCmd.bin = clearPath
+	if _, err := run(clearCmd, nil); err != nil {
 		return false, fmt.Errorf("clear clipboard: %w", err)
 	}
 	return true, nil
@@ -98,19 +101,19 @@ func findUnixBackend(goos string, lookPath func(string) (string, error)) (unixCl
 	} else {
 		candidates = []unixClipboardBackend{
 			{
-				write: clipCmd{bin: "wl-copy"},
+				write: clipCmd{bin: "wl-copy", detachIO: true},
 				read:  clipCmd{bin: "wl-paste", args: []string{"--no-newline"}},
-				clear: clipCmd{bin: "wl-copy", args: []string{"--clear"}},
+				clear: clipCmd{bin: "wl-copy", args: []string{"--clear"}, detachIO: true},
 			},
 			{
-				write: clipCmd{bin: "xclip", args: []string{"-selection", "clipboard"}},
+				write: clipCmd{bin: "xclip", args: []string{"-selection", "clipboard"}, detachIO: true},
 				read:  clipCmd{bin: "xclip", args: []string{"-selection", "clipboard", "-o"}},
-				clear: clipCmd{bin: "xclip", args: []string{"-selection", "clipboard"}},
+				clear: clipCmd{bin: "xclip", args: []string{"-selection", "clipboard"}, detachIO: true},
 			},
 			{
-				write: clipCmd{bin: "xsel", args: []string{"--clipboard", "--input"}},
+				write: clipCmd{bin: "xsel", args: []string{"--clipboard", "--input"}, detachIO: true},
 				read:  clipCmd{bin: "xsel", args: []string{"--clipboard", "--output"}},
-				clear: clipCmd{bin: "xsel", args: []string{"--clipboard", "--clear"}},
+				clear: clipCmd{bin: "xsel", args: []string{"--clipboard", "--clear"}, detachIO: true},
 			},
 		}
 	}
@@ -132,6 +135,14 @@ func runUnixCmd(c clipCmd, stdin []byte) ([]byte, error) {
 		cmd.Stdin = bytes.NewReader(stdin)
 	} else {
 		cmd.Stdin = bytes.NewReader(nil)
+	}
+	if c.detachIO {
+		// Forking clipboard daemons (xclip, wl-copy, xsel) can keep inherited stdout/stderr pipes
+		// open until the selection is replaced; leaving them nil connects /dev/null so Run never hangs.
+		if err := cmd.Run(); err != nil {
+			return nil, fmt.Errorf("%s failed: %w", c.bin, err)
+		}
+		return nil, nil
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

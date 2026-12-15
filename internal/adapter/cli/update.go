@@ -155,6 +155,9 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if matchedMeta.Status != entry.StatusActive {
+				return fmt.Errorf("%w: current status is %q", entry.ErrEntryNotActive, matchedMeta.Status)
+			}
 
 			if hasAPITokenMetaChange && matchedMeta.Kind != secret.KindAPIToken {
 				return fmt.Errorf("%w: --scope/--clear-scopes and --expires-at/--clear-expires are only supported for %q entries", entry.ErrKindMismatch, secret.KindAPIToken)

@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"os"
+	"sync"
 
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/id"
@@ -24,7 +24,9 @@ type EntryBlockCipher interface {
 }
 
 // Session represents an unlocked SQLite-backed Vault Session holding HKDF Entry subkeys in memory.
+// It is safe for concurrent use, including concurrent Close() from an idle auto-lock timer.
 type Session struct {
+	mu     sync.RWMutex
 	db     *sql.DB
 	cipher EntryBlockCipher
 	closed bool
@@ -35,31 +37,10 @@ func (s *Store) OpenSession(ctx context.Context, path string, cipher EntryBlockC
 	if cipher == nil {
 		return nil, errors.New("entry cipher is required")
 	}
-	if _, err := os.Stat(path); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			cipher.Zero()
-			return nil, fmt.Errorf("%w: %s", ErrVaultNotFound, path)
-		}
-		cipher.Zero()
-		return nil, fmt.Errorf("stat vault file: %w", err)
-	}
-
-	db, err := openDB(ctx, path)
+	db, err := openExistingVaultDB(ctx, path)
 	if err != nil {
 		cipher.Zero()
 		return nil, err
-	}
-
-	var version int
-	if err := db.QueryRowContext(ctx, "PRAGMA user_version;").Scan(&version); err != nil {
-		cipher.Zero()
-		_ = db.Close()
-		return nil, fmt.Errorf("read schema version: %w", err)
-	}
-	if version != SchemaVersion {
-		cipher.Zero()
-		_ = db.Close()
-		return nil, fmt.Errorf("%w: got %d, expected %d", ErrUnsupportedVersion, version, SchemaVersion)
 	}
 
 	return &Session{
@@ -70,7 +51,12 @@ func (s *Store) OpenSession(ctx context.Context, path string, cipher EntryBlockC
 
 // SaveEntry encrypts Entry Metadata and Secret as independent AEAD ciphertexts and persists the Entry atomically.
 func (s *Session) SaveEntry(ctx context.Context, e *entry.Entry) error {
-	if s == nil || s.closed {
+	if s == nil {
+		return ErrSessionClosed
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
 		return ErrSessionClosed
 	}
 	if e == nil {
@@ -105,7 +91,12 @@ func (s *Session) SaveEntry(ctx context.Context, e *entry.Entry) error {
 
 // SaveMetadata re-encrypts and updates an existing Entry's Metadata ciphertext without reading or rewriting its Secret ciphertext.
 func (s *Session) SaveMetadata(ctx context.Context, meta entry.Metadata) error {
-	if s == nil || s.closed {
+	if s == nil {
+		return ErrSessionClosed
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
 		return ErrSessionClosed
 	}
 
@@ -135,7 +126,12 @@ func (s *Session) SaveMetadata(ctx context.Context, meta entry.Metadata) error {
 
 // DeleteEntries permanently removes the specified Entry rows from SQLite inside a single ACID transaction.
 func (s *Session) DeleteEntries(ctx context.Context, ids []id.UUID) error {
-	if s == nil || s.closed {
+	if s == nil {
+		return ErrSessionClosed
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
 		return ErrSessionClosed
 	}
 	if len(ids) == 0 {
@@ -164,7 +160,12 @@ func (s *Session) DeleteEntries(ctx context.Context, ids []id.UUID) error {
 
 // ListMetadata decrypts Entry Metadata across all stored Entries without reading or decrypting Secret ciphertexts.
 func (s *Session) ListMetadata(ctx context.Context) ([]entry.Metadata, error) {
-	if s == nil || s.closed {
+	if s == nil {
+		return nil, ErrSessionClosed
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
 		return nil, ErrSessionClosed
 	}
 
@@ -203,7 +204,12 @@ func (s *Session) ListMetadata(ctx context.Context) ([]entry.Metadata, error) {
 
 // LoadSecret reads and decrypts the Secret ciphertext for a single Entry ID.
 func (s *Session) LoadSecret(ctx context.Context, entryID id.UUID) (secret.Value, error) {
-	if s == nil || s.closed {
+	if s == nil {
+		return nil, ErrSessionClosed
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
 		return nil, ErrSessionClosed
 	}
 
@@ -225,7 +231,12 @@ func (s *Session) LoadSecret(ctx context.Context, entryID id.UUID) (secret.Value
 
 // Close zeroes in-memory HKDF subkeys and closes the SQLite connection.
 func (s *Session) Close() error {
-	if s == nil || s.closed {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
 		return nil
 	}
 	s.closed = true

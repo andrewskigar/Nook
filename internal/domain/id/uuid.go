@@ -84,3 +84,29 @@ func (u UUID) String() string {
 	hex.Encode(out[24:36], u[10:16])
 	return string(out[:])
 }
+
+// NormalizeHexPrefix strips hyphens and lowercases s if every remaining character is a hex digit
+// and at least minHexLen hex digits are present.
+func NormalizeHexPrefix(s string, minHexLen int) (string, bool) {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '-':
+			continue
+		case c >= '0' && c <= '9':
+			b.WriteByte(c)
+		case c >= 'a' && c <= 'f':
+			b.WriteByte(c)
+		case c >= 'A' && c <= 'F':
+			b.WriteByte(c + ('a' - 'A'))
+		default:
+			return "", false
+		}
+	}
+	if b.Len() < minHexLen {
+		return "", false
+	}
+	return b.String(), true
+}

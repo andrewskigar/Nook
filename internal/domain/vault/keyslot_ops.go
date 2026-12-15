@@ -111,7 +111,7 @@ func ResolveKeySlotSelector(slots []KeySlot, selector string) (KeySlot, error) {
 		return KeySlot{}, newAmbiguousKeySlotError(sel, labelMatches)
 	}
 
-	if normPrefix, ok := normalizeSlotHexPrefix(sel); ok {
+	if normPrefix, ok := id.NormalizeHexPrefix(sel, minSlotIDPrefixHexLen); ok {
 		var prefixMatches []KeySlot
 		for _, s := range slots {
 			normID := strings.ReplaceAll(s.ID.String(), "-", "")
@@ -139,28 +139,4 @@ func newAmbiguousKeySlotError(sel string, slots []KeySlot) *AmbiguousKeySlotErro
 		Selector: sel,
 		Matches:  summaries,
 	}
-}
-
-func normalizeSlotHexPrefix(s string) (string, bool) {
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case c == '-':
-			continue
-		case c >= '0' && c <= '9':
-			b.WriteByte(c)
-		case c >= 'a' && c <= 'f':
-			b.WriteByte(c)
-		case c >= 'A' && c <= 'F':
-			b.WriteByte(c + ('a' - 'A'))
-		default:
-			return "", false
-		}
-	}
-	if b.Len() < minSlotIDPrefixHexLen {
-		return "", false
-	}
-	return b.String(), true
 }

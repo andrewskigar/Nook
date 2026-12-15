@@ -2,16 +2,29 @@ package secret
 
 import (
 	"crypto/subtle"
+	"errors"
+	"fmt"
 	"time"
 )
 
-const (
-	// MaxRotationHistory bounds how many previously active credential values are retained inside Rotation History.
-	MaxRotationHistory = 5
+// MaxRotationHistory bounds how many previously active credential values are retained inside Rotation History.
+const MaxRotationHistory = 5
 
-	// MaxPasswordHistory aliases MaxRotationHistory for callers referencing Login's cap.
-	MaxPasswordHistory = MaxRotationHistory
-)
+// ErrInvalidRotationHistory reports a Rotation History that exceeds MaxRotationHistory or contains an empty value.
+var ErrInvalidRotationHistory = errors.New("invalid rotation history")
+
+// ValidateRotationHistory enforces Rotation History bounds and non-empty credential values.
+func ValidateRotationHistory(history []RotationHistoryEntry) error {
+	if len(history) > MaxRotationHistory {
+		return fmt.Errorf("%w: exceeds maximum of %d entries", ErrInvalidRotationHistory, MaxRotationHistory)
+	}
+	for i, h := range history {
+		if h.Value == nil || h.Value.Len() == 0 {
+			return fmt.Errorf("%w: entry %d has empty value", ErrInvalidRotationHistory, i)
+		}
+	}
+	return nil
+}
 
 // RotationHistoryEntry records a previously active credential value and when it was rotated out.
 type RotationHistoryEntry struct {

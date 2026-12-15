@@ -188,6 +188,7 @@ func writeEntryJSON(w io.Writer, meta entry.Metadata, fields secret.SecretFields
 		return err
 	}
 	buf := bytes.NewBuffer(obj[:len(obj)-1]) // reopen the object
+	defer func() { clear(buf.Bytes()) }()
 	members := jsonMemberWriter{buf: buf}
 	for _, f := range fields.Fields {
 		if f.IsEmpty() {
@@ -216,6 +217,9 @@ func writeEntryJSON(w io.Writer, meta entry.Metadata, fields secret.SecretFields
 			item.add(fields.Primary, h.Value.UnsafeString())
 			item.add("rotated_at", h.RotatedAt.UTC())
 			buf.WriteByte('}')
+			if item.err != nil {
+				return item.err
+			}
 		}
 		buf.WriteByte(']')
 	}

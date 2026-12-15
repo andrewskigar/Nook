@@ -114,7 +114,8 @@ func TestStore_RefusesToOverwriteExistingVaultFile(t *testing.T) {
 	header, _ := vault.NewHeader(now, rand.Reader)
 	params := vault.DefaultArgon2Params()
 	params.Salt = make([]byte, vault.DefaultSaltLength)
-	slot, _ := vault.NewMasterPasswordSlot(header.ID, "Master Password", params, []byte("ciphertext"), now, rand.Reader)
+	slotID, _ := id.NewV7(now, rand.Reader)
+	slot, _ := vault.NewMasterPasswordSlotWithID(slotID, header.ID, "Master Password", params, []byte("ciphertext"), now)
 
 	store := sqlite.NewStore()
 	err := store.CreateVault(context.Background(), vaultPath, header, []vault.KeySlot{slot})

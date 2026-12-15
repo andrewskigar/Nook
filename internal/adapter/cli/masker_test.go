@@ -68,4 +68,16 @@ func TestSecretMasker_ChunkBoundariesOverlappingAndMultiline(t *testing.T) {
 	if got := dst.String(); got != "almost secret99" {
 		t.Fatalf("partial prefix flush got %q, want %q", got, "almost secret99")
 	}
+
+	// 5. Non-matching output streams immediately even when a large secret (e.g. 3 KiB private key) is registered.
+	dst.Reset()
+	largeSecret := bytes.Repeat([]byte("K"), 3072)
+	m = newSecretMasker(&dst, [][]byte{largeSecret})
+	if _, err := m.Write([]byte("step 1 done\n")); err != nil {
+		t.Fatalf("Write log line: %v", err)
+	}
+	if got := dst.String(); got != "step 1 done\n" {
+		t.Fatalf("expected non-matching output flushed immediately before Close, got %q", got)
+	}
+	_ = m.Close()
 }

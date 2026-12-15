@@ -152,6 +152,17 @@ func TestDecode_RejectsMalformedUnknownAndWrongVersionPayloads(t *testing.T) {
 		"wrong version":    {in: `{"v":2,"kind":"login","data":{"password":"pw"}}`, want: entrycodec.ErrUnexpectedVersion},
 		"invalid login":    {in: `{"v":1,"kind":"login","data":{"password":""}}`, want: secret.ErrEmptyLoginPassword},
 		"bad secret value": {in: `{"v":1,"kind":"login","data":{"password":42}}`},
+		"empty history":    {in: `{"v":1,"kind":"login","data":{"password":"pw","history":[{"password":"","rotated_at":"2026-01-01T00:00:00Z"}]}}`, want: secret.ErrInvalidRotationHistory},
+		"oversized history": {
+			in: `{"v":1,"kind":"api-token","data":{"token":"t","history":[` +
+				`{"token":"1","rotated_at":"2026-01-01T00:00:00Z"},` +
+				`{"token":"2","rotated_at":"2026-01-02T00:00:00Z"},` +
+				`{"token":"3","rotated_at":"2026-01-03T00:00:00Z"},` +
+				`{"token":"4","rotated_at":"2026-01-04T00:00:00Z"},` +
+				`{"token":"5","rotated_at":"2026-01-05T00:00:00Z"},` +
+				`{"token":"6","rotated_at":"2026-01-06T00:00:00Z"}]}}`,
+			want: secret.ErrInvalidRotationHistory,
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

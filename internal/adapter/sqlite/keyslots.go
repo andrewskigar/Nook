@@ -17,7 +17,11 @@ type sqlQueryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// AddKeySlot appends a newly enrolled Key Slot to an existing Vault inside an ACID transaction.
+type sqlExecer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// AddKeySlot appends a newly enrolled Key Slot to an existing Vault inside an IMMEDIATE ACID transaction.
 func (s *Store) AddKeySlot(ctx context.Context, path string, slot vault.KeySlot) error {
 	if err := slot.Validate(); err != nil {
 		return err
@@ -28,26 +32,16 @@ func (s *Store) AddKeySlot(ctx context.Context, path string, slot vault.KeySlot)
 	}
 	defer func() { _ = db.Close() }()
 
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin add key slot transaction: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	vaultID, err := readHeaderVaultID(ctx, tx)
-	if err != nil {
-		return err
-	}
-	if slot.VaultID != vaultID {
-		return fmt.Errorf("%w: slot vault ID mismatch", vault.ErrInvalidKeySlot)
-	}
-	if err := insertKeySlotTx(ctx, tx, slot); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit add key slot: %w", err)
-	}
-	return nil
+	return execImmediateTx(ctx, db, func(conn *sql.Conn) error {
+		vaultID, err := readHeaderVaultID(ctx, conn)
+		if err != nil {
+			return err
+		}
+		if slot.VaultID != vaultID {
+			return fmt.Errorf("%w: slot vault ID mismatch", vault.ErrInvalidKeySlot)
+		}
+		return insertKeySlotTx(ctx, conn, slot)
+	})
 }
 
 // ReplaceMasterPasswordSlot atomically replaces the Vault's Master Password Key Slot(s) with newSlot without rewriting Entry ciphertexts.
@@ -65,66 +59,87 @@ func (s *Store) ReplaceMasterPasswordSlot(ctx context.Context, path string, newS
 	}
 	defer func() { _ = db.Close() }()
 
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin replace password slot transaction: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
+	return execImmediateTx(ctx, db, func(conn *sql.Conn) error {
+		vaultID, err := readHeaderVaultID(ctx, conn)
+		if err != nil {
+			return err
+		}
+		if newSlot.VaultID != vaultID {
+			return fmt.Errorf("%w: slot vault ID mismatch", vault.ErrInvalidKeySlot)
+		}
 
-	vaultID, err := readHeaderVaultID(ctx, tx)
-	if err != nil {
-		return err
-	}
-	if newSlot.VaultID != vaultID {
-		return fmt.Errorf("%w: slot vault ID mismatch", vault.ErrInvalidKeySlot)
-	}
-
-	if _, err := tx.ExecContext(ctx, `DELETE FROM key_slots WHERE kind = ?`, string(vault.SlotKindMasterPassword)); err != nil {
-		return fmt.Errorf("delete previous master password slot: %w", err)
-	}
-	if err := insertKeySlotTx(ctx, tx, newSlot); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit replace password slot: %w", err)
-	}
-	return nil
+		if _, err := conn.ExecContext(ctx, `DELETE FROM key_slots WHERE kind = ?`, string(vault.SlotKindMasterPassword)); err != nil {
+			return fmt.Errorf("delete previous master password slot: %w", err)
+		}
+		return insertKeySlotTx(ctx, conn, newSlot)
+	})
 }
 
 // ListKeySlots loads all enrolled Key Slots on the unlocked Session's Vault ordered by creation time.
 func (s *Session) ListKeySlots(ctx context.Context) ([]vault.KeySlot, error) {
-	if s == nil || s.closed {
+	if s == nil {
+		return nil, ErrSessionClosed
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
 		return nil, ErrSessionClosed
 	}
 	return queryKeySlots(ctx, s.db)
 }
 
-// RemoveKeySlot revokes slotID inside an ACID transaction while enforcing the last-slot lockout guard.
+// RemoveKeySlot revokes slotID inside an IMMEDIATE ACID transaction while enforcing the last-slot lockout guard.
 func (s *Session) RemoveKeySlot(ctx context.Context, slotID id.UUID) error {
-	if s == nil || s.closed {
+	if s == nil {
+		return ErrSessionClosed
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
 		return ErrSessionClosed
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin remove key slot transaction: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
+	return execImmediateTx(ctx, s.db, func(conn *sql.Conn) error {
+		slots, err := queryKeySlots(ctx, conn)
+		if err != nil {
+			return err
+		}
+		if err := vault.EnsureCanRemoveSlot(slots, slotID); err != nil {
+			return err
+		}
+		if _, err := conn.ExecContext(ctx, `DELETE FROM key_slots WHERE slot_id = ?`, slotID.String()); err != nil {
+			return fmt.Errorf("delete key slot %s: %w", slotID.String(), err)
+		}
+		return nil
+	})
+}
 
-	slots, err := queryKeySlots(ctx, tx)
+// execImmediateTx runs fn inside a SQLite BEGIN IMMEDIATE transaction so write locks honor busy_timeout
+// instead of failing immediately with SQLITE_BUSY on read-to-write transaction upgrades in WAL mode.
+func execImmediateTx(ctx context.Context, db *sql.DB, fn func(conn *sql.Conn) error) error {
+	conn, err := db.Conn(ctx)
 	if err != nil {
+		return fmt.Errorf("acquire sqlite connection: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE;"); err != nil {
+		return fmt.Errorf("begin immediate transaction: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), "ROLLBACK;")
+		}
+	}()
+
+	if err := fn(conn); err != nil {
 		return err
 	}
-	if err := vault.EnsureCanRemoveSlot(slots, slotID); err != nil {
-		return err
+	if _, err := conn.ExecContext(ctx, "COMMIT;"); err != nil {
+		return fmt.Errorf("commit immediate transaction: %w", err)
 	}
-
-	if _, err := tx.ExecContext(ctx, `DELETE FROM key_slots WHERE slot_id = ?`, slotID.String()); err != nil {
-		return fmt.Errorf("delete key slot %s: %w", slotID.String(), err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit remove key slot: %w", err)
-	}
+	committed = true
 	return nil
 }
 
@@ -184,12 +199,12 @@ func queryKeySlots(ctx context.Context, q sqlQueryer) ([]vault.KeySlot, error) {
 	return slots, nil
 }
 
-func insertKeySlotTx(ctx context.Context, tx *sql.Tx, slot vault.KeySlot) error {
+func insertKeySlotTx(ctx context.Context, execer sqlExecer, slot vault.KeySlot) error {
 	paramsBlob, err := encodeSlotParams(slot)
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(
+	_, err = execer.ExecContext(
 		ctx,
 		`INSERT INTO key_slots (slot_id, vault_id, kind, label, params_json, wrapped_key, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
