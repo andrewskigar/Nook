@@ -4,15 +4,18 @@ import (
 	"context"
 	"io"
 	"os"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/andrewskigar/nook/internal/app"
 )
 
-// Clipboard is the narrow port used by CLI commands that copy secrets to the OS clipboard.
+// Clipboard is the narrow port used by CLI commands that copy values to the OS clipboard.
+// When sensitive is true, supported platforms exclude the value from OS clipboard history and cloud sync.
+// The returned function clears the clipboard only if its contents have not changed since this write.
 type Clipboard interface {
-	WriteAll(text string) error
+	Write(text string, sensitive bool) (clearIfUnchanged func() (bool, error), err error)
 }
 
 // Dependencies wires the Application Actions and I/O boundaries into the CLI driving adapter.
@@ -21,7 +24,11 @@ type Dependencies struct {
 	Clipboard Clipboard
 	Prompter  SecretPrompter
 	Clock     app.Clock
-	Getenv    func(string) string
+	// Sleep waits for d or until ctx is cancelled; defaults to time.NewTimer.
+	Sleep  func(ctx context.Context, d time.Duration) error
+	Getenv func(string) string
+	// Environ returns the process environment as "KEY=VALUE" entries; defaults to os.Environ.
+	Environ func() []string
 	// UserHomeDir resolves the home directory for default ~/.ssh paths; defaults to os.UserHomeDir.
 	UserHomeDir func() (string, error)
 	In          io.Reader
@@ -51,11 +58,17 @@ func Execute(ctx context.Context, args []string, deps Dependencies) error {
 	if deps.Getenv == nil {
 		deps.Getenv = os.Getenv
 	}
+	if deps.Environ == nil {
+		deps.Environ = os.Environ
+	}
 	if deps.UserHomeDir == nil {
 		deps.UserHomeDir = os.UserHomeDir
 	}
 	if deps.Clock == nil {
 		deps.Clock = app.SystemClock{}
+	}
+	if deps.Sleep == nil {
+		deps.Sleep = defaultSleep
 	}
 
 	root := newRootCommand(deps)
@@ -111,6 +124,7 @@ func newRootCommand(deps Dependencies) *cobra.Command {
 		newPurgeCommand(deps, &opts),
 		newKeyCommand(deps, &opts),
 		newSSHCommand(deps, &opts),
+		newRunCommand(deps, &opts),
 	)
 	return root
 }

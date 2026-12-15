@@ -21,10 +21,11 @@ type GeneratePasswordInput struct {
 	Policy secret.PasswordPolicy
 }
 
-// GeneratePasswordOutput holds the newly generated zeroing secret and policy kind.
+// GeneratePasswordOutput holds the newly generated zeroing secret, policy kind, and theoretical entropy in bits.
 type GeneratePasswordOutput struct {
-	Secret *secret.Bytes
-	Kind   secret.PolicyKind
+	Secret      *secret.Bytes
+	Kind        secret.PolicyKind
+	EntropyBits float64
 }
 
 // NewGeneratePassword constructs a GeneratePassword Action bound to an EntropySource.
@@ -49,7 +50,8 @@ func (a *GeneratePassword) Execute(ctx context.Context, in GeneratePasswordInput
 	}
 
 	return GeneratePasswordOutput{
-		Secret: generated,
-		Kind:   policy.Kind,
+		Secret:      generated,
+		Kind:        policy.Kind,
+		EntropyBits: policy.EntropyBits(),
 	}, nil
 }

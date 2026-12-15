@@ -56,6 +56,29 @@ func (m Metadata) ShortID() string {
 	return s[:shortIDLength]
 }
 
+// LookupField resolves an Entry Metadata field or a Secret Field by canonical or hyphenated name.
+func (m Metadata) LookupField(fields secret.SecretFields, name string) (secret.Field, bool) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "id":
+		return secret.Field{Name: "id", Label: "ID", Kind: secret.FieldText, Text: m.ID.String()}, true
+	case "short_id", "short-id":
+		return secret.Field{Name: "short_id", Label: "Short ID", Kind: secret.FieldText, Text: m.ShortID()}, true
+	case "title":
+		return secret.Field{Name: "title", Label: "Title", Kind: secret.FieldText, Text: m.Title}, true
+	case "kind":
+		return secret.Field{Name: "kind", Label: "Kind", Kind: secret.FieldText, Text: string(m.Kind)}, true
+	case "status":
+		return secret.Field{Name: "status", Label: "Status", Kind: secret.FieldText, Text: string(m.Status)}, true
+	case "username":
+		return secret.Field{Name: "username", Label: "Username", Kind: secret.FieldText, Text: m.Username}, true
+	case "url", "primary_url", "primary-url":
+		return secret.Field{Name: "primary_url", Label: "URL", Kind: secret.FieldText, Text: m.PrimaryURL}, true
+	case "tags":
+		return secret.Field{Name: "tags", Label: "Tags", Kind: secret.FieldText, Text: strings.Join(m.Tags, ",")}, true
+	}
+	return fields.Lookup(name)
+}
+
 // Validate checks domain invariants on Entry Metadata.
 func (m Metadata) Validate() error {
 	if m.ID.IsZero() {

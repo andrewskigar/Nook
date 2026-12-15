@@ -53,8 +53,12 @@ One named, revealable part of a Secret (such as a Login's password or an SSH Key
 _Avoid_: Attribute, property, column
 
 **Primary Field**:
-The Secret Field a Secret offers when a single value is wanted, such as for copying to the clipboard: a Login's password, a Secure Note's content, an API Token's token, or an SSH Key's public key (never its private key).
+The Secret Field a Secret offers when a single value is wanted, such as for copying to the clipboard or resolving a Secret Reference: a Login's password, a Secure Note's content, an API Token's token, or an SSH Key's public key (never its private key).
 _Avoid_: Main field, default secret
+
+**Secret Reference**:
+A URI identifying an Active Entry's Primary Field (or a named Secret Field or Entry Metadata field) so a credential can be resolved at runtime without storing plaintext secrets on disk or in command arguments.
+_Avoid_: Secret URI, env template, credential link
 
 **Login**:
 A Secret type representing password-based authentication credentials for an external service (current password, notes, and Rotation History, paired with the username and primary URL in Entry Metadata).

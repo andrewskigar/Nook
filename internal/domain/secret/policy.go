@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 )
 
@@ -49,10 +50,12 @@ type CharacterPolicy struct {
 	ExcludeAmbiguous bool
 }
 
-// PassphrasePolicy defines word-count and separator rules for Passphrase generation.
+// PassphrasePolicy defines word-count, separator, and formatting rules for Passphrase generation.
 type PassphrasePolicy struct {
-	Words     int
-	Separator string
+	Words         int
+	Separator     string
+	Capitalize    bool
+	IncludeNumber bool
 }
 
 // PasswordPolicy defines the domain rules governing secret generation.
@@ -132,6 +135,37 @@ func (p PasswordPolicy) Validate() error {
 	}
 }
 
+// EntropyBits returns the theoretical cryptographic entropy in bits for a valid PasswordPolicy,
+// or 0 if the policy is invalid.
+func (p PasswordPolicy) EntropyBits() float64 {
+	if p.Validate() != nil {
+		return 0
+	}
+	switch p.Kind {
+	case PolicyKindCharacters:
+		alphabetSize := 0
+		for _, cls := range characterClasses(p.Characters) {
+			alphabetSize += len(cls)
+		}
+		if alphabetSize == 0 {
+			return 0
+		}
+		return float64(p.Characters.Length) * math.Log2(float64(alphabetSize))
+	case PolicyKindPassphrase:
+		words := effWords()
+		if len(words) == 0 {
+			return 0
+		}
+		bits := float64(p.Passphrase.Words) * math.Log2(float64(len(words)))
+		if p.Passphrase.IncludeNumber {
+			bits += math.Log2(float64(10 * p.Passphrase.Words))
+		}
+		return bits
+	default:
+		return 0
+	}
+}
+
 // Generate creates a new secret wrapped in a zeroing Bytes container using entropy.
 func (p PasswordPolicy) Generate(entropy io.Reader) (*Bytes, error) {
 	if entropy == nil {
@@ -150,7 +184,7 @@ func (p PasswordPolicy) Generate(entropy io.Reader) (*Bytes, error) {
 	}
 }
 
-func generateCharacters(cfg CharacterPolicy, entropy io.Reader) (*Bytes, error) {
+func characterClasses(cfg CharacterPolicy) []string {
 	var classes []string
 	addClass := func(chars string) {
 		if cfg.ExcludeAmbiguous {
@@ -172,6 +206,11 @@ func generateCharacters(cfg CharacterPolicy, entropy io.Reader) (*Bytes, error) 
 	if cfg.Symbols {
 		addClass(symbolChars)
 	}
+	return classes
+}
+
+func generateCharacters(cfg CharacterPolicy, entropy io.Reader) (*Bytes, error) {
+	classes := characterClasses(cfg)
 
 	var alphabet []byte
 	for _, cls := range classes {
@@ -211,7 +250,23 @@ func generateCharacters(cfg CharacterPolicy, entropy io.Reader) (*Bytes, error) 
 
 func generatePassphrase(cfg PassphrasePolicy, entropy io.Reader) (*Bytes, error) {
 	words := effWords()
-	buf := make([]byte, 0, cfg.Words*10)
+	buf := make([]byte, 0, cfg.Words*10+1)
+
+	numWordIdx := -1
+	var numDigit byte
+	if cfg.IncludeNumber {
+		idx, err := uniformIndex(entropy, cfg.Words)
+		if err != nil {
+			return nil, err
+		}
+		digit, err := uniformIndex(entropy, 10)
+		if err != nil {
+			return nil, err
+		}
+		numWordIdx = idx
+		numDigit = byte('0' + digit)
+	}
+
 	for i := range cfg.Words {
 		if i > 0 {
 			buf = append(buf, cfg.Separator...)
@@ -221,7 +276,20 @@ func generatePassphrase(cfg PassphrasePolicy, entropy io.Reader) (*Bytes, error)
 			clear(buf)
 			return nil, err
 		}
-		buf = append(buf, words[idx]...)
+		w := words[idx]
+		if cfg.Capitalize && len(w) > 0 {
+			first := w[0]
+			if first >= 'a' && first <= 'z' {
+				first -= 'a' - 'A'
+			}
+			buf = append(buf, first)
+			buf = append(buf, w[1:]...)
+		} else {
+			buf = append(buf, w...)
+		}
+		if cfg.IncludeNumber && i == numWordIdx {
+			buf = append(buf, numDigit)
+		}
 	}
 	return TakeBytes(buf), nil
 }

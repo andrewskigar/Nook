@@ -1,0 +1,191 @@
+package cli
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/andrewskigar/nook/internal/app"
+	"github.com/andrewskigar/nook/internal/domain/entry"
+)
+
+// ExitCodeError signals that a subprocess launched by `nook run` exited with a non-zero status code.
+type ExitCodeError struct {
+	Code int
+}
+
+func (e *ExitCodeError) Error() string {
+	return fmt.Sprintf("exit status %d", e.Code)
+}
+
+type runFlags struct {
+	env                 []string
+	envFiles            []string
+	noMasking           bool
+	passwordStdin       bool
+	masterPasswordStdin bool
+}
+
+func newRunCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
+	var flags runFlags
+
+	cmd := &cobra.Command{
+		Use:   "run [flags] -- <command> [args...]",
+		Short: "Run a command with nook:// Secret References injected into its environment",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			env := newEnvMap(deps.Environ())
+
+			for _, path := range flags.envFiles {
+				pairs, err := loadEnvFile(path)
+				if err != nil {
+					return err
+				}
+				for _, p := range pairs {
+					env.set(p.key, p.value)
+				}
+			}
+
+			for _, raw := range flags.env {
+				pair, err := parseInlineEnv(raw)
+				if err != nil {
+					return err
+				}
+				env.set(pair.key, pair.value)
+			}
+
+			var bindings []app.SecretReferenceBinding
+			for _, k := range env.order {
+				v := env.values[k]
+				if !entry.IsSecretReference(v) {
+					continue
+				}
+				ref, err := entry.ParseSecretReference(v)
+				if err != nil {
+					return fmt.Errorf("env %s: %w", k, err)
+				}
+				bindings = append(bindings, app.SecretReferenceBinding{
+					Name:      k,
+					Reference: ref,
+				})
+			}
+
+			var sensitivePatterns [][]byte
+			wipePatterns := func() {
+				for i := range sensitivePatterns {
+					clear(sensitivePatterns[i])
+				}
+				sensitivePatterns = nil
+			}
+			defer wipePatterns()
+
+			if len(bindings) > 0 {
+				if deps.Actions.ResolveSecretReferences == nil {
+					return errors.New("resolve secret references action is not configured")
+				}
+
+				stdinBuf := bufio.NewReader(deps.In)
+				masterFromStdin := flags.passwordStdin || flags.masterPasswordStdin
+
+				sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, stdinBuf, masterFromStdin)
+				if err != nil {
+					return err
+				}
+
+				resolved, err := deps.Actions.ResolveSecretReferences.Execute(cmd.Context(), sess, app.ResolveSecretReferencesInput{
+					Bindings: bindings,
+				})
+				// Close VaultSession immediately before spawning the child so no Vault Key remains in memory.
+				_ = sess.Close()
+				if err != nil {
+					return err
+				}
+
+				warnedExpired := make(map[string]bool)
+				for _, b := range resolved.Bindings {
+					if b.Expired && b.ExpiresAt != nil && !warnedExpired[b.EntryTitle] {
+						warnedExpired[b.EntryTitle] = true
+						_, _ = fmt.Fprintf(
+							cmd.ErrOrStderr(),
+							"Warning: API Token %q expired on %s.\n",
+							b.EntryTitle,
+							b.ExpiresAt.UTC().Format(time.RFC3339),
+						)
+					}
+					env.set(b.Name, b.Value.UnsafeString())
+					if b.Sensitive && b.Value.Len() > 0 {
+						sensitivePatterns = append(sensitivePatterns, b.Value.CloneBytes())
+					}
+				}
+				resolved.Zero()
+			}
+
+			child := exec.CommandContext(cmd.Context(), args[0], args[1:]...)
+			// Forward os.Interrupt cleanly so child shutdown handlers can run before falling back to Kill.
+			child.Cancel = func() error {
+				if child.Process == nil {
+					return nil
+				}
+				if err := child.Process.Signal(os.Interrupt); err != nil {
+					if errors.Is(err, os.ErrProcessDone) {
+						return nil
+					}
+					return child.Process.Kill()
+				}
+				return nil
+			}
+			child.WaitDelay = 5 * time.Second
+			child.Env = env.slice()
+			child.Stdin = deps.In
+
+			var (
+				outMasker *secretMasker
+				errMasker *secretMasker
+			)
+			if !flags.noMasking && len(sensitivePatterns) > 0 {
+				outMasker = newSecretMasker(deps.Out, sensitivePatterns)
+				errMasker = newSecretMasker(deps.Err, sensitivePatterns)
+				child.Stdout = outMasker
+				child.Stderr = errMasker
+			} else {
+				child.Stdout = deps.Out
+				child.Stderr = deps.Err
+				wipePatterns()
+			}
+
+			runErr := child.Run()
+
+			if outMasker != nil {
+				_ = outMasker.Close()
+			}
+			if errMasker != nil {
+				_ = errMasker.Close()
+			}
+			wipePatterns()
+
+			if runErr != nil {
+				var exitErr *exec.ExitError
+				if errors.As(runErr, &exitErr) {
+					return &ExitCodeError{Code: exitErr.ExitCode()}
+				}
+				return runErr
+			}
+			return nil
+		},
+	}
+
+	f := cmd.Flags()
+	f.SetInterspersed(false)
+	f.StringArrayVarP(&flags.env, "env", "e", nil, "Environment variable binding KEY=VALUE (values starting with nook:// resolve from the Vault)")
+	f.StringArrayVar(&flags.envFiles, "env-file", nil, "Load environment variables and nook:// Secret References from a dotenv file (repeatable)")
+	f.BoolVar(&flags.noMasking, "no-masking", false, "Disable [REDACTED] masking on child stdout/stderr and pass through direct TTY stdio")
+	f.BoolVar(&flags.passwordStdin, "password-stdin", false, "Read Master Password from standard input")
+	f.BoolVar(&flags.masterPasswordStdin, "master-password-stdin", false, "Read Master Password from standard input")
+
+	return cmd
+}

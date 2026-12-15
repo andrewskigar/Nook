@@ -1,0 +1,215 @@
+package cli
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"os"
+	"runtime"
+	"strings"
+)
+
+type envPair struct {
+	key   string
+	value string
+}
+
+type envMap struct {
+	order  []string
+	values map[string]string
+	// caseIndex maps lowercased key -> canonical stored key on Windows.
+	caseIndex map[string]string
+}
+
+func newEnvMap(initial []string) *envMap {
+	m := &envMap{
+		values:    make(map[string]string, len(initial)),
+		caseIndex: make(map[string]string, len(initial)),
+	}
+	for _, raw := range initial {
+		k, v, ok := strings.Cut(raw, "=")
+		if !ok || k == "" {
+			continue
+		}
+		m.set(k, v)
+	}
+	return m
+}
+
+func (m *envMap) set(key, value string) {
+	if runtime.GOOS == "windows" {
+		low := strings.ToLower(key)
+		if prev, ok := m.caseIndex[low]; ok {
+			if prev != key {
+				delete(m.values, prev)
+				for i, k := range m.order {
+					if k == prev {
+						m.order[i] = key
+						break
+					}
+				}
+			}
+			m.caseIndex[low] = key
+			m.values[key] = value
+			return
+		}
+		m.caseIndex[low] = key
+	}
+	if _, exists := m.values[key]; !exists {
+		m.order = append(m.order, key)
+	}
+	m.values[key] = value
+}
+
+func (m *envMap) slice() []string {
+	out := make([]string, 0, len(m.order))
+	for _, k := range m.order {
+		out = append(out, k+"="+m.values[k])
+	}
+	return out
+}
+
+func parseInlineEnv(raw string) (envPair, error) {
+	key, val, ok := strings.Cut(raw, "=")
+	if !ok {
+		return envPair{}, fmt.Errorf("invalid --env binding %q: expected KEY=VALUE", raw)
+	}
+	if err := validateEnvKey(key); err != nil {
+		return envPair{}, fmt.Errorf("invalid --env binding %q: %w", raw, err)
+	}
+	return envPair{key: key, value: val}, nil
+}
+
+func loadEnvFile(path string) ([]envPair, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open env file %q: %w", path, err)
+	}
+	defer func() {
+		_ = f.Close()
+	}()
+	pairs, err := parseEnvFile(f)
+	if err != nil {
+		return nil, fmt.Errorf("parse env file %q: %w", path, err)
+	}
+	return pairs, nil
+}
+
+// parseEnvFile parses a safe dotenv subset (blank lines, # comments, optional leading "export ",
+// single- or double-quoted values) with zero shell expansion or command substitution.
+func parseEnvFile(r io.Reader) ([]envPair, error) {
+	scanner := bufio.NewScanner(r)
+	// Support large values (e.g. PEM keys or long tokens) up to 1 MiB per line.
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+
+	var pairs []envPair
+	lineNum := 0
+	for scanner.Scan() {
+		lineNum++
+		line := strings.TrimRight(scanner.Text(), "\r")
+		trimmed := strings.TrimLeft(line, " \t")
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "export ") || strings.HasPrefix(trimmed, "export\t") {
+			trimmed = strings.TrimLeft(trimmed[len("export"):], " \t")
+		}
+
+		key, rawVal, ok := strings.Cut(trimmed, "=")
+		if !ok {
+			return nil, fmt.Errorf("line %d: missing '='", lineNum)
+		}
+		key = strings.TrimSpace(key)
+		if err := validateEnvKey(key); err != nil {
+			return nil, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+
+		val, err := parseDotenvValue(rawVal)
+		if err != nil {
+			return nil, fmt.Errorf("line %d: %w", lineNum, err)
+		}
+		pairs = append(pairs, envPair{key: key, value: val})
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return pairs, nil
+}
+
+func validateEnvKey(key string) error {
+	if key == "" {
+		return fmt.Errorf("empty variable name")
+	}
+	if strings.ContainsAny(key, " \t\r\n=") {
+		return fmt.Errorf("variable name %q contains invalid whitespace or '='", key)
+	}
+	return nil
+}
+
+func parseDotenvValue(raw string) (string, error) {
+	s := strings.TrimLeft(raw, " \t")
+	if s == "" {
+		return "", nil
+	}
+
+	switch s[0] {
+	case '\'':
+		end := strings.IndexByte(s[1:], '\'')
+		if end < 0 {
+			return "", fmt.Errorf("unterminated single-quoted value")
+		}
+		val := s[1 : 1+end]
+		rest := strings.TrimSpace(s[2+end:])
+		if rest != "" && !strings.HasPrefix(rest, "#") {
+			return "", fmt.Errorf("unexpected trailing characters after closing single quote")
+		}
+		return val, nil
+
+	case '"':
+		var b strings.Builder
+		escaped := false
+		closed := -1
+		for i := 1; i < len(s); i++ {
+			c := s[i]
+			if escaped {
+				switch c {
+				case 'n':
+					b.WriteByte('\n')
+				case 'r':
+					b.WriteByte('\r')
+				case 't':
+					b.WriteByte('\t')
+				case '"':
+					b.WriteByte('"')
+				case '\\':
+					b.WriteByte('\\')
+				default:
+					b.WriteByte('\\')
+					b.WriteByte(c)
+				}
+				escaped = false
+				continue
+			}
+			if c == '\\' {
+				escaped = true
+				continue
+			}
+			if c == '"' {
+				closed = i
+				break
+			}
+			b.WriteByte(c)
+		}
+		if closed < 0 {
+			return "", fmt.Errorf("unterminated double-quoted value")
+		}
+		rest := strings.TrimSpace(s[closed+1:])
+		if rest != "" && !strings.HasPrefix(rest, "#") {
+			return "", fmt.Errorf("unexpected trailing characters after closing double quote")
+		}
+		return b.String(), nil
+
+	default:
+		return strings.TrimRight(s, " \t"), nil
+	}
+}

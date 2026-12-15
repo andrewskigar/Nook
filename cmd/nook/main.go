@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -56,22 +57,23 @@ func run() int {
 	}
 
 	actions := app.Actions{
-		GeneratePassword:     app.NewGeneratePassword(rand.Reader),
-		InitVault:            app.NewInitVault(store, envelope, rand.Reader, clock, app.WithInitPasskey(envelope, passkeys)),
-		UnlockVault:          app.NewUnlockVault(auth, openSession),
-		AddEntry:             app.NewAddEntry(rand.Reader, clock, app.WithAddEntrySSHCodec(envelope)),
-		GetEntry:             app.NewGetEntry(),
-		ListEntries:          app.NewListEntries(),
-		UpdateEntry:          app.NewUpdateEntry(rand.Reader, clock, app.WithUpdateEntrySSHCodec(envelope)),
-		ArchiveEntry:         app.NewArchiveEntry(clock),
-		DeleteEntry:          app.NewDeleteEntry(clock),
-		RestoreEntry:         app.NewRestoreEntry(clock),
-		PurgeEntries:         app.NewPurgeEntries(),
-		ListKeySlots:         app.NewListKeySlots(),
-		AddPasskeySlot:       app.NewAddPasskeySlot(auth, store, envelope, passkeys, rand.Reader, clock),
-		ChangeMasterPassword: app.NewChangeMasterPassword(auth, store, envelope, clock),
-		RemoveKeySlot:        app.NewRemoveKeySlot(),
-		ExportSSHKey:         app.NewExportSSHKey(identityfile.NewWriter()),
+		GeneratePassword:        app.NewGeneratePassword(rand.Reader),
+		InitVault:               app.NewInitVault(store, envelope, rand.Reader, clock, app.WithInitPasskey(envelope, passkeys)),
+		UnlockVault:             app.NewUnlockVault(auth, openSession),
+		AddEntry:                app.NewAddEntry(rand.Reader, clock, app.WithAddEntrySSHCodec(envelope)),
+		GetEntry:                app.NewGetEntry(),
+		ListEntries:             app.NewListEntries(),
+		UpdateEntry:             app.NewUpdateEntry(rand.Reader, clock, app.WithUpdateEntrySSHCodec(envelope)),
+		ArchiveEntry:            app.NewArchiveEntry(clock),
+		DeleteEntry:             app.NewDeleteEntry(clock),
+		RestoreEntry:            app.NewRestoreEntry(clock),
+		PurgeEntries:            app.NewPurgeEntries(),
+		ListKeySlots:            app.NewListKeySlots(),
+		AddPasskeySlot:          app.NewAddPasskeySlot(auth, store, envelope, passkeys, rand.Reader, clock),
+		ChangeMasterPassword:    app.NewChangeMasterPassword(auth, store, envelope, clock),
+		RemoveKeySlot:           app.NewRemoveKeySlot(),
+		ExportSSHKey:            app.NewExportSSHKey(identityfile.NewWriter()),
+		ResolveSecretReferences: app.NewResolveSecretReferences(clock),
 	}
 
 	err := cli.Execute(ctx, os.Args[1:], cli.Dependencies{
@@ -80,6 +82,7 @@ func run() int {
 		Prompter:    cli.NewTerminalPrompter(os.Stdin, os.Stderr),
 		Clock:       clock,
 		Getenv:      os.Getenv,
+		Environ:     os.Environ,
 		UserHomeDir: os.UserHomeDir,
 		In:          os.Stdin,
 		Out:         os.Stdout,
@@ -87,6 +90,10 @@ func run() int {
 		Version:     resolveVersion(),
 	})
 	if err != nil {
+		var exitErr *cli.ExitCodeError
+		if errors.As(err, &exitErr) {
+			return exitErr.Code
+		}
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		return 1
 	}
