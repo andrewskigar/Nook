@@ -27,10 +27,15 @@ func TestGeneratePassword_GeneratesDefaultCharacterPasswordAndPassphrase(t *test
 	if charOut.Secret.Len() != 24 {
 		t.Fatalf("expected 24-char secret, got %d", charOut.Secret.Len())
 	}
+	if charOut.EntropyBits <= 150 {
+		t.Fatalf("expected default character entropy > 150 bits, got %.2f", charOut.EntropyBits)
+	}
 
 	passPolicy, err := secret.NewPassphrasePolicy(secret.PassphrasePolicy{
-		Words:     4,
-		Separator: "_",
+		Words:         4,
+		Separator:     "_",
+		Capitalize:    true,
+		IncludeNumber: true,
 	})
 	if err != nil {
 		t.Fatalf("unexpected policy error: %v", err)
@@ -49,6 +54,9 @@ func TestGeneratePassword_GeneratesDefaultCharacterPasswordAndPassphrase(t *test
 	}
 	if words := strings.Split(passOut.Secret.UnsafeString(), "_"); len(words) != 4 {
 		t.Fatalf("expected 4 underscore-separated words, got %q", passOut.Secret.UnsafeString())
+	}
+	if passOut.EntropyBits != passPolicy.EntropyBits() {
+		t.Fatalf("expected EntropyBits %.4f, got %.4f", passPolicy.EntropyBits(), passOut.EntropyBits)
 	}
 }
 

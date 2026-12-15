@@ -1,0 +1,71 @@
+package cli
+
+import (
+	"bytes"
+	"testing"
+)
+
+func TestSecretMasker_ChunkBoundariesOverlappingAndMultiline(t *testing.T) {
+	// 1. Byte-by-byte streaming catches a secret split across every Write call.
+	var dst bytes.Buffer
+	m := newSecretMasker(&dst, [][]byte{[]byte("super-secret-token")})
+	input := "prefix super-secret-token suffix"
+	for i := range len(input) {
+		if _, err := m.Write([]byte{input[i]}); err != nil {
+			t.Fatalf("Write byte %d: %v", i, err)
+		}
+	}
+	if err := m.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if got := dst.String(); got != "prefix [REDACTED] suffix" {
+		t.Fatalf("byte-by-byte masking got %q, want %q", got, "prefix [REDACTED] suffix")
+	}
+
+	// 2. Overlapping prefix/longer secret prefers longest match so no tail leaks.
+	dst.Reset()
+	m = newSecretMasker(&dst, [][]byte{[]byte("alpha"), []byte("alpha-beta")})
+	_, _ = m.Write([]byte("val=alpha-beta and alpha!"))
+	_ = m.Close()
+	if got := dst.String(); got != "val=[REDACTED] and [REDACTED]!" {
+		t.Fatalf("longest-first masking got %q", got)
+	}
+
+	// 2b. Prefix secret split across Write calls must wait for the longer secret instead of leaking its tail.
+	dst.Reset()
+	m = newSecretMasker(&dst, [][]byte{[]byte("alpha"), []byte("alpha-beta")})
+	_, _ = m.Write([]byte("prefix alpha"))
+	_, _ = m.Write([]byte("-beta suffix"))
+	_ = m.Close()
+	if got := dst.String(); got != "prefix [REDACTED] suffix" {
+		t.Fatalf("split prefix-overlap masking got %q, want %q", got, "prefix [REDACTED] suffix")
+	}
+
+	// 2c. Shorter prefix secret still redacts cleanly when the next chunk does NOT complete the longer secret.
+	dst.Reset()
+	m = newSecretMasker(&dst, [][]byte{[]byte("alpha"), []byte("alpha-beta")})
+	_, _ = m.Write([]byte("prefix alpha"))
+	_, _ = m.Write([]byte(" plain"))
+	_ = m.Close()
+	if got := dst.String(); got != "prefix [REDACTED] plain" {
+		t.Fatalf("split shorter secret masking got %q, want %q", got, "prefix [REDACTED] plain")
+	}
+
+	// 3. Multi-line LF secret redacts both LF and CRLF output forms.
+	dst.Reset()
+	m = newSecretMasker(&dst, [][]byte{[]byte("line1\nline2\nline3")})
+	_, _ = m.Write([]byte("before line1\r\nline2\r\nline3 after"))
+	_ = m.Close()
+	if got := dst.String(); got != "before [REDACTED] after" {
+		t.Fatalf("CRLF multiline masking got %q", got)
+	}
+
+	// 4. Non-matching partial prefix flushes cleanly on Close without losing bytes.
+	dst.Reset()
+	m = newSecretMasker(&dst, [][]byte{[]byte("secret999")})
+	_, _ = m.Write([]byte("almost secret99"))
+	_ = m.Close()
+	if got := dst.String(); got != "almost secret99" {
+		t.Fatalf("partial prefix flush got %q, want %q", got, "almost secret99")
+	}
+}

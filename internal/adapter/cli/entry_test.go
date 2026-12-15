@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -109,22 +110,23 @@ func (h cliVaultHarness) deps(in string, out, errOut *bytes.Buffer, prompter cli
 	auth := app.NewVaultKeyAuthenticator(h.store, h.env, app.WithPasskeyAuthentication(h.env, h.passkeys))
 	return cli.Dependencies{
 		Actions: app.Actions{
-			GeneratePassword:     app.NewGeneratePassword(rand.Reader),
-			InitVault:            app.NewInitVault(h.store, h.env, rand.Reader, clk, app.WithInitPasskey(h.env, h.passkeys)),
-			UnlockVault:          app.NewUnlockVault(auth, openSession),
-			AddEntry:             app.NewAddEntry(rand.Reader, clk, app.WithAddEntrySSHCodec(h.env)),
-			GetEntry:             app.NewGetEntry(),
-			ListEntries:          app.NewListEntries(),
-			UpdateEntry:          app.NewUpdateEntry(rand.Reader, clk, app.WithUpdateEntrySSHCodec(h.env)),
-			ArchiveEntry:         app.NewArchiveEntry(clk),
-			DeleteEntry:          app.NewDeleteEntry(clk),
-			RestoreEntry:         app.NewRestoreEntry(clk),
-			PurgeEntries:         app.NewPurgeEntries(),
-			ListKeySlots:         app.NewListKeySlots(),
-			AddPasskeySlot:       app.NewAddPasskeySlot(auth, h.store, h.env, h.passkeys, rand.Reader, clk),
-			ChangeMasterPassword: app.NewChangeMasterPassword(auth, h.store, h.env, clk),
-			RemoveKeySlot:        app.NewRemoveKeySlot(),
-			ExportSSHKey:         app.NewExportSSHKey(identityfile.NewWriter()),
+			GeneratePassword:        app.NewGeneratePassword(rand.Reader),
+			InitVault:               app.NewInitVault(h.store, h.env, rand.Reader, clk, app.WithInitPasskey(h.env, h.passkeys)),
+			UnlockVault:             app.NewUnlockVault(auth, openSession),
+			AddEntry:                app.NewAddEntry(rand.Reader, clk, app.WithAddEntrySSHCodec(h.env)),
+			GetEntry:                app.NewGetEntry(),
+			ListEntries:             app.NewListEntries(),
+			UpdateEntry:             app.NewUpdateEntry(rand.Reader, clk, app.WithUpdateEntrySSHCodec(h.env)),
+			ArchiveEntry:            app.NewArchiveEntry(clk),
+			DeleteEntry:             app.NewDeleteEntry(clk),
+			RestoreEntry:            app.NewRestoreEntry(clk),
+			PurgeEntries:            app.NewPurgeEntries(),
+			ListKeySlots:            app.NewListKeySlots(),
+			AddPasskeySlot:          app.NewAddPasskeySlot(auth, h.store, h.env, h.passkeys, rand.Reader, clk),
+			ChangeMasterPassword:    app.NewChangeMasterPassword(auth, h.store, h.env, clk),
+			RemoveKeySlot:           app.NewRemoveKeySlot(),
+			ExportSSHKey:            app.NewExportSSHKey(identityfile.NewWriter()),
+			ResolveSecretReferences: app.NewResolveSecretReferences(clk),
 		},
 		Clipboard: clip,
 		Prompter:  prompter,
@@ -139,6 +141,18 @@ func (h cliVaultHarness) deps(in string, out, errOut *bytes.Buffer, prompter cli
 				return h.vaultPath
 			}
 			return ""
+		},
+		Environ: func() []string {
+			base := os.Environ()
+			if h.extraEnv == nil {
+				return base
+			}
+			out := make([]string, 0, len(base)+len(h.extraEnv))
+			out = append(out, base...)
+			for k, v := range h.extraEnv {
+				out = append(out, k+"="+v)
+			}
+			return out
 		},
 		UserHomeDir: func() (string, error) {
 			if h.home == "" {

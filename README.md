@@ -19,7 +19,8 @@ It protects secrets offline inside a single portable SQLite-backed **Vault** usi
 - **Typed Secret Kinds**: Store and manage **Logins** (`login`), multi-line **Secure Notes** (`secure-note`), **API Tokens** (`api-token`) with case-preserving scopes and advisory expiration tracking, and **SSH Keys** (`ssh-key`) with inline Ed25519 keypair generation, OpenSSH/PEM import validation (Ed25519, RSA, ECDSA), derived `authorized_keys` public keys and `SHA256:...` fingerprints, and safe public-key clipboard defaults.
 - **SSH Key Export**: `nook ssh export <selector> [path]` writes a stored SSH Key out as ready-to-use OpenSSH identity files: the private key exactly as stored (key passphrase encryption preserved, LF line endings, trailing newline) plus `<path>.pub`, defaulting to `~/.ssh/id_ed25519` / `id_rsa` / `id_ecdsa` by key type. Private keys are created owner-only from the first byte (Unix `0600`; Windows protected DACL for the user, SYSTEM, and Administrators), so `ssh` accepts them immediately. Existing files are never overwritten unless `--force`, which replaces both files atomically via temporary files.
 - **Bounded Rotation History**: Rotating a **Login** password or **API Token** value via `nook update` automatically retains up to the 5 most recent prior credentials with rotation timestamps inside the encrypted Secret envelope (`nook get --history`).
-- **Standalone Secret Generator**: Generate unbiased `crypto/rand` character passwords or multi-word EFF **Passphrases** (`nook generate`) under a validated **Password Policy** without needing an initialized or unlocked Vault.
+- **Standalone Secret Generator**: Generate unbiased `crypto/rand` character passwords or multi-word EFF **Passphrases** (`nook generate`, with optional `--capitalize` and `--include-number` modifiers and honest theoretical entropy reporting via `--entropy`, `--clip`, and `--json`) under a validated **Password Policy** without needing an initialized or unlocked Vault.
+- **Hardened Clipboard & Secret-Injected Execution**: Sensitive clipboard copies exclude secrets from Windows `Win+V` Clipboard History and Cloud Clipboard via zero-`cgo` Win32 formats and support opt-in foreground `--clear-after <duration>` auto-clear (clearing only if unchanged). `nook run` injects whole-value `nook://<selector>[/<field>]` **Secret References** from `-e`, `--env-file`, or inherited env into a child process after closing the Vault Session, masking sensitive fields as `[REDACTED]` on stdout and stderr by default (`--no-masking` for direct TTY passthrough).
 - **Strict CLI & Memory Hygiene**: Plaintext secrets are never accepted via CLI flags (`os.Args`), `nook get` masks sensitive Secret Fields (`••••••••`) by default without ever turning them into strings, `nook get <ssh-key> --clip` copies the public key (an SSH Key's Primary Field) by default, `nook ssh export` writes key material only to the identity file (never to stdout or stderr), Secrets are encoded to and decoded from the Vault format straight from and into `*secret.Bytes` (no immutable Go string copies), and sensitive buffers (`*secret.Bytes`, `Vault Key`, HKDF subkeys, exported key buffers) wipe backing memory via `clear()` on cleanup and redact `fmt` output as `[REDACTED]`.
 - **100% Pure Go & Adapter-Isolated Core**: `internal/domain` imports **zero** external packages; the entire binary compiles with `CGO_ENABLED=0` across Windows, Linux, and macOS, and `app.Actions` can be driven in-process by future Web Service (HTTP/gRPC) or Desktop GUI adapters without touching domain or application code.
 
@@ -41,7 +42,7 @@ flowchart TB
     end
 
     subgraph App["internal/app (Usecase / Action Layer)"]
-        Actions["app.Actions (GeneratePassword, InitVault, UnlockVault, AddEntry, GetEntry, ListEntries, UpdateEntry, ArchiveEntry, DeleteEntry, RestoreEntry, PurgeEntries, ListKeySlots, AddPasskeySlot, ChangeMasterPassword, RemoveKeySlot, ExportSSHKey)"]
+        Actions["app.Actions (GeneratePassword, InitVault, UnlockVault, AddEntry, GetEntry, ListEntries, UpdateEntry, ArchiveEntry, DeleteEntry, RestoreEntry, PurgeEntries, ListKeySlots, AddPasskeySlot, ChangeMasterPassword, RemoveKeySlot, ExportSSHKey, ResolveSecretReferences)"]
         Auth["VaultKeyAuthenticator (Vault path + Unlock Credential → Vault Key; shared by UnlockVault, AddPasskeySlot, ChangeMasterPassword)"]
         Sources["Credential sources (ExplicitPassword / GeneratedPassword, GenerateSSHKey / ImportSSHKey; sealed per-kind Add & Update Secret inputs)"]
         Ports["Narrow Consumer-Defined Ports (VaultSession, VaultCreator, VaultMetadataReader, PasskeyProvider, SSHKeyCodec, IdentityFileWriter, EntropySource, Clock)"]
@@ -154,7 +155,8 @@ nook/
 ├── docs/adr/                         # Architecture Decision Records
 │   ├── 0001-multi-slot-envelope-and-split-entry-encryption.md
 │   ├── 0002-pure-go-sqlite-ciphertext-store.md
-│   └── 0003-port-isolated-ssh-key-parsing-and-generation.md
+│   ├── 0003-port-isolated-ssh-key-parsing-and-generation.md
+│   └── 0004-secret-reference-resolution-and-run-isolation.md
 ├── cmd/nook/
 │   └── main.go                       # Explicit constructor Composition Root
 └── internal/
@@ -278,10 +280,11 @@ nook key change-password
 
 | Command | Description | Key Flags |
 | :--- | :--- | :--- |
-| `nook generate` | Generate a character password or EFF Passphrase without a Vault | `-l/--length`, `--no-upper`, `--no-lower`, `--no-digits`, `--no-symbols`, `--exclude-ambiguous`, `-p/--passphrase`, `-w/--words`, `-s/--separator`, `-c/--clip`, `-n/--no-newline`, `--json` |
+| `nook generate` | Generate a character password or EFF Passphrase without a Vault | `-l/--length`, `--no-upper`, `--no-lower`, `--no-digits`, `--no-symbols`, `--exclude-ambiguous`, `-p/--passphrase`, `-w/--words`, `-s/--separator`, `--capitalize`, `--include-number`, `--entropy`, `-c/--clip`, `--clear-after`, `-n/--no-newline`, `--json` |
 | `nook init` | Create a new encrypted Vault with an initial Master Password Key Slot | `--label`, `--with-passkey`, `--passkey-label`, `--password-stdin`, `--json` |
 | `nook add <title>` | Add a new Active Entry (`login`, `secure-note`, `api-token`, `ssh-key`) | `--kind`, `-u/--username`, `--url`, `-t/--tag`, `--scope`, `--expires-at`, `--comment`, `--notes`, `--from-file`, `-g/--generate`, `--prompt-passphrase`, `--passphrase-stdin`, `--secret-stdin`, `--password-stdin`, `--master-password-stdin`, `--json` |
-| `nook get <selector>` | Retrieve an Active or Archived Entry by UUIDv7, prefix, or Title; `--clip` without `--field` copies the kind's Primary Field (password, content, token, or SSH public key) | `--reveal`, `--history`, `-c/--clip`, `--field` (a Secret Field such as `password`, `token`, `public_key` / `public-key`, or Metadata such as `username`; composable with `--clip`), `-n/--no-newline`, `--json` |
+| `nook get <selector>` | Retrieve an Active or Archived Entry by UUIDv7, prefix, or Title; `--clip` without `--field` copies the kind's Primary Field (password, content, token, or SSH public key) | `--reveal`, `--history`, `-c/--clip`, `--clear-after`, `--field` (a Secret Field such as `password`, `token`, `public_key` / `public-key`, or Metadata such as `username`; composable with `--clip`), `-n/--no-newline`, `--json` |
+| `nook run [flags] -- <cmd>` | Execute a child command with whole-value `nook://<selector>[/<field>]` Secret References injected into its environment (Active Entries only; Vault Session closed before exec; stdout/stderr masked by default) | `-e/--env`, `--env-file`, `--no-masking`, `--password-stdin`, `--master-password-stdin` |
 | `nook ssh export <selector> [path]` | Write an SSH Key to `[path]` (exactly as stored, owner-only) and `[path].pub` as OpenSSH identity files; defaults to `~/.ssh/id_ed25519` / `id_rsa` / `id_ecdsa` by key type; refuses to overwrite existing files unless `--force` (atomic temp-file replace) | `--no-public`, `-f/--force`, `--password-stdin`, `--master-password-stdin` |
 | `nook list` | List and search Entry Metadata without decrypting Secrets | `--kind`, `-t/--tag`, `-s/--search`, `--archived`, `--trashed`, `-a/--all`, `--json` |
 | `nook update <selector>` | Modify an Active Entry's Metadata and/or typed Secret | `--title`, `-u/--username`, `--url`, `-t/--tag`, `--clear-tags`, `--scope`, `--clear-scopes`, `--expires-at`, `--clear-expires`, `--comment`, `--notes`, `--from-file`, `--prompt-secret`, `-P/--prompt-password`, `--prompt-passphrase`, `--passphrase-stdin`, `-g/--generate`, `--secret-stdin`, `--password-stdin`, `--master-password-stdin`, `--json` |
@@ -336,6 +339,7 @@ Two test suites pin output byte-for-byte against checked-in files, so format dri
 - [ADR-0001: Multi-slot envelope encryption and split entry ciphertexts](./docs/adr/0001-multi-slot-envelope-and-split-entry-encryption.md)
 - [ADR-0002: Pure-Go SQLite storing opaque AEAD ciphertext blobs](./docs/adr/0002-pure-go-sqlite-ciphertext-store.md)
 - [ADR-0003: Isolate OpenSSH key parsing and generation behind an application port](./docs/adr/0003-port-isolated-ssh-key-parsing-and-generation.md)
+- [ADR-0004: Whole-value Secret References, Active-only resolution, and masked-by-default subprocess execution](./docs/adr/0004-secret-reference-resolution-and-run-isolation.md)
 
 ## License
 

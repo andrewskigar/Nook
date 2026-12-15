@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -20,21 +22,26 @@ type policyFlags struct {
 	noSymbols        bool
 	excludeAmbiguous bool
 
-	passphrase bool
-	words      int
-	separator  string
+	passphrase    bool
+	words         int
+	separator     string
+	capitalize    bool
+	includeNumber bool
 }
 
 type generateFlags struct {
 	policyFlags
-	clip      bool
-	asJSON    bool
-	noNewline bool
+	clip       bool
+	clearAfter time.Duration
+	asJSON     bool
+	noNewline  bool
+	entropy    bool
 }
 
 type generateJSONOutput struct {
-	Kind   secret.PolicyKind `json:"kind"`
-	Secret string            `json:"secret"`
+	Kind        secret.PolicyKind `json:"kind"`
+	Secret      string            `json:"secret"`
+	EntropyBits float64           `json:"entropy_bits"`
 }
 
 func bindPolicyFlags(f *pflag.FlagSet, pf *policyFlags) {
@@ -48,12 +55,14 @@ func bindPolicyFlags(f *pflag.FlagSet, pf *policyFlags) {
 	f.BoolVarP(&pf.passphrase, "passphrase", "p", false, "Generate a multi-word Passphrase instead of a character password")
 	f.IntVarP(&pf.words, "words", "w", secret.DefaultPassphraseWords, "Number of words in generated Passphrase (3-32)")
 	f.StringVarP(&pf.separator, "separator", "s", secret.DefaultPassphraseSeparator, "Separator between Passphrase words")
+	f.BoolVar(&pf.capitalize, "capitalize", false, "Capitalize the first letter of each Passphrase word")
+	f.BoolVar(&pf.includeNumber, "include-number", false, "Append a random digit (0-9) to one randomly chosen Passphrase word")
 }
 
 func anyPolicyFlagChanged(f *pflag.FlagSet) bool {
 	for _, name := range []string{
 		"length", "no-upper", "no-lower", "no-digits", "no-symbols", "exclude-ambiguous",
-		"passphrase", "words", "separator",
+		"passphrase", "words", "separator", "capitalize", "include-number",
 	} {
 		if f.Changed(name) {
 			return true
@@ -70,12 +79,14 @@ func buildPasswordPolicy(f *pflag.FlagSet, pf policyFlags) (secret.PasswordPolic
 			}
 		}
 		return secret.NewPassphrasePolicy(secret.PassphrasePolicy{
-			Words:     pf.words,
-			Separator: pf.separator,
+			Words:         pf.words,
+			Separator:     pf.separator,
+			Capitalize:    pf.capitalize,
+			IncludeNumber: pf.includeNumber,
 		})
 	}
 
-	for _, passFlag := range []string{"words", "separator"} {
+	for _, passFlag := range []string{"words", "separator", "capitalize", "include-number"} {
 		if f.Changed(passFlag) {
 			return secret.PasswordPolicy{}, fmt.Errorf("flag --%s requires --passphrase", passFlag)
 		}
@@ -104,6 +115,12 @@ func newGenerateCommand(deps Dependencies) *cobra.Command {
 			if flags.clip && flags.asJSON {
 				return errors.New("cannot combine --clip and --json")
 			}
+			if flags.entropy && flags.asJSON {
+				return errors.New("cannot combine --entropy and --json")
+			}
+			if err := validateClearAfterFlag(cmd.Flags().Changed("clear-after"), flags.clip, flags.clearAfter); err != nil {
+				return err
+			}
 
 			policy, err := buildPasswordPolicy(cmd.Flags(), flags.policyFlags)
 			if err != nil {
@@ -118,39 +135,58 @@ func newGenerateCommand(deps Dependencies) *cobra.Command {
 			}
 			defer out.Secret.Zero()
 
+			roundedEntropy := math.Round(out.EntropyBits*10) / 10
+
 			if flags.clip {
 				if deps.Clipboard == nil {
 					return errors.New("clipboard is not available")
 				}
-				if err := deps.Clipboard.WriteAll(out.Secret.UnsafeString()); err != nil {
+				clearFn, err := deps.Clipboard.Write(out.Secret.UnsafeString(), true)
+				out.Secret.Zero()
+				if err != nil {
 					return fmt.Errorf("copy secret to clipboard: %w", err)
 				}
-				_, err := fmt.Fprintln(cmd.ErrOrStderr(), "Copied generated secret to clipboard.")
-				return err
+				if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "Copied generated secret to clipboard (~%.1f bits of entropy).\n", roundedEntropy); err != nil {
+					return err
+				}
+				if flags.clearAfter > 0 {
+					return waitAndClearClipboard(cmd.Context(), cmd.ErrOrStderr(), deps.Sleep, flags.clearAfter, clearFn)
+				}
+				return nil
 			}
 
 			if flags.asJSON {
 				enc := json.NewEncoder(cmd.OutOrStdout())
 				return enc.Encode(generateJSONOutput{
-					Kind:   out.Kind,
-					Secret: out.Secret.UnsafeString(),
+					Kind:        out.Kind,
+					Secret:      out.Secret.UnsafeString(),
+					EntropyBits: roundedEntropy,
 				})
 			}
 
 			if flags.noNewline {
-				_, err := cmd.OutOrStdout().Write(out.Secret.CloneBytes())
+				if _, err := cmd.OutOrStdout().Write(out.Secret.CloneBytes()); err != nil {
+					return err
+				}
+			} else if _, err := fmt.Fprintln(cmd.OutOrStdout(), out.Secret.UnsafeString()); err != nil {
 				return err
 			}
-			_, err = fmt.Fprintln(cmd.OutOrStdout(), out.Secret.UnsafeString())
-			return err
+
+			if flags.entropy {
+				_, err := fmt.Fprintf(cmd.ErrOrStderr(), "Generated secret entropy: ~%.1f bits\n", roundedEntropy)
+				return err
+			}
+			return nil
 		},
 	}
 
 	f := cmd.Flags()
 	bindPolicyFlags(f, &flags.policyFlags)
 	f.BoolVarP(&flags.clip, "clip", "c", false, "Copy generated secret directly to the OS clipboard")
+	f.DurationVar(&flags.clearAfter, "clear-after", 0, "Clear clipboard after duration if unchanged (requires --clip, e.g. 30s)")
 	f.BoolVar(&flags.asJSON, "json", false, "Emit generated secret as structured JSON")
 	f.BoolVarP(&flags.noNewline, "no-newline", "n", false, "Omit trailing newline on raw output")
+	f.BoolVar(&flags.entropy, "entropy", false, "Print generated secret entropy in bits to stderr")
 
 	return cmd
 }

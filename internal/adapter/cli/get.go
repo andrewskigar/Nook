@@ -23,6 +23,7 @@ type getFlags struct {
 	reveal              bool
 	history             bool
 	clip                bool
+	clearAfter          time.Duration
 	field               string
 	asJSON              bool
 	noNewline           bool
@@ -44,6 +45,9 @@ func newGetCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			if err := validateGetModeFlags(flags); err != nil {
 				return err
 			}
+			if err := validateClearAfterFlag(cmd.Flags().Changed("clear-after"), flags.clip, flags.clearAfter); err != nil {
+				return err
+			}
 
 			stdinBuf := bufio.NewReader(deps.In)
 			masterFromStdin := flags.passwordStdin || flags.masterPasswordStdin
@@ -52,9 +56,14 @@ func newGetCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer func() {
-				_ = sess.Close()
-			}()
+			sessClosed := false
+			closeSession := func() {
+				if !sessClosed {
+					sessClosed = true
+					_ = sess.Close()
+				}
+			}
+			defer closeSession()
 
 			out, err := deps.Actions.GetEntry.Execute(cmd.Context(), sess, app.GetEntryInput{
 				Selector: args[0],
@@ -74,25 +83,38 @@ func newGetCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 					return errors.New("clipboard is not available")
 				}
 				var (
-					label string
-					val   string
+					label     string
+					val       string
+					sensitive bool
 				)
 				if strings.TrimSpace(flags.field) != "" {
 					label = strings.ToLower(strings.TrimSpace(flags.field))
-					val, err = resolveEntryField(out.Entry.Metadata, fields, flags.field)
-					if err != nil {
-						return err
+					f, ok := out.Entry.Metadata.LookupField(fields, flags.field)
+					if !ok {
+						return fmt.Errorf("unknown Entry field %q for kind %q", flags.field, out.Entry.Metadata.Kind)
 					}
+					val = f.Reveal()
+					sensitive = f.IsSensitive()
 				} else {
 					primary := fields.PrimaryField()
 					label = strings.ReplaceAll(primary.Name, "_", "-")
 					val = primary.Reveal()
+					sensitive = primary.IsSensitive()
 				}
-				if err := deps.Clipboard.WriteAll(val); err != nil {
+				entryTitle := out.Entry.Metadata.Title
+				clearFn, err := deps.Clipboard.Write(val, sensitive)
+				out.Entry.Zero()
+				closeSession()
+				if err != nil {
 					return fmt.Errorf("copy %s to clipboard: %w", label, err)
 				}
-				_, err := fmt.Fprintf(cmd.ErrOrStderr(), "Copied %s for %q to clipboard.\n", label, out.Entry.Metadata.Title)
-				return err
+				if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "Copied %s for %q to clipboard.\n", label, entryTitle); err != nil {
+					return err
+				}
+				if flags.clearAfter > 0 {
+					return waitAndClearClipboard(cmd.Context(), cmd.ErrOrStderr(), deps.Sleep, flags.clearAfter, clearFn)
+				}
+				return nil
 			}
 
 			if flags.field != "" {
@@ -111,6 +133,7 @@ func newGetCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	f.BoolVar(&flags.reveal, "reveal", false, "Reveal plaintext secret(s) in terminal output")
 	f.BoolVar(&flags.history, "history", false, "Include Rotation History in output")
 	f.BoolVarP(&flags.clip, "clip", "c", false, "Copy the Entry's default clipboard field (or --field) directly to the OS clipboard")
+	f.DurationVar(&flags.clearAfter, "clear-after", 0, "Clear clipboard after duration if unchanged (requires --clip, e.g. 30s)")
 	f.StringVar(&flags.field, "field", "", "Extract a single field value (combine with --clip to copy that field to the clipboard)")
 	f.BoolVar(&flags.asJSON, "json", false, "Emit the Entry Metadata and Secret as structured JSON")
 	f.BoolVarP(&flags.noNewline, "no-newline", "n", false, "Omit trailing newline when printing --field")
@@ -143,41 +166,17 @@ func validateGetModeFlags(flags getFlags) error {
 // entryMetadataLabelWidth fits "Username:" plus one space; every kind's human summary shares at least this label column.
 const entryMetadataLabelWidth = len("Username: ")
 
-func resolveEntryField(meta entry.Metadata, fields secret.SecretFields, field string) (string, error) {
-	switch strings.ToLower(strings.TrimSpace(field)) {
-	case "id":
-		return meta.ID.String(), nil
-	case "short_id", "short-id":
-		return meta.ShortID(), nil
-	case "title":
-		return meta.Title, nil
-	case "kind":
-		return string(meta.Kind), nil
-	case "status":
-		return string(meta.Status), nil
-	case "username":
-		return meta.Username, nil
-	case "url", "primary_url", "primary-url":
-		return meta.PrimaryURL, nil
-	case "tags":
-		return strings.Join(meta.Tags, ","), nil
-	}
-	if f, ok := fields.Lookup(field); ok {
-		return f.Reveal(), nil
-	}
-	return "", fmt.Errorf("unknown Entry field %q for kind %q", field, meta.Kind)
-}
-
 func writeSingleEntryField(w io.Writer, meta entry.Metadata, fields secret.SecretFields, field string, noNewline bool) error {
-	val, err := resolveEntryField(meta, fields, field)
-	if err != nil {
-		return err
+	f, ok := meta.LookupField(fields, field)
+	if !ok {
+		return fmt.Errorf("unknown Entry field %q for kind %q", field, meta.Kind)
 	}
+	val := f.Reveal()
 	if noNewline {
 		_, err := io.WriteString(w, val)
 		return err
 	}
-	_, err = fmt.Fprintln(w, val)
+	_, err := fmt.Fprintln(w, val)
 	return err
 }
 
