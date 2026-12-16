@@ -124,4 +124,25 @@ func TestKeyCommands_ListChangePasswordRemoveAndLockoutGuard(t *testing.T) {
 	if err := cli.Execute(ctx, []string{"key", "change-password", "--password", "leaked"}, h.deps("", &out, &errOut, nil, nil)); err == nil {
 		t.Fatal("expected nook key change-password to reject --password flag")
 	}
+
+	// Interactive change-password: mismatched confirmation fails cleanly.
+	err = cli.Execute(ctx, []string{"key", "change-password"}, h.deps("", &out, &errOut, &queuedPrompter{
+		answers: []string{"new-master", "brand-new-pass", "mismatch-pass"},
+	}, nil))
+	if !errors.Is(err, vault.ErrPasswordMismatch) {
+		t.Fatalf("expected ErrPasswordMismatch on interactive mismatch, got %v", err)
+	}
+
+	// Interactive change-password with a short new password succeeds and prints the short-password warning on stderr.
+	out.Reset()
+	errOut.Reset()
+	err = cli.Execute(ctx, []string{"key", "change-password"}, h.deps("", &out, &errOut, &queuedPrompter{
+		answers: []string{"new-master", "short123", "short123"},
+	}, nil))
+	if err != nil {
+		t.Fatalf("interactive change-password failed: %v", err)
+	}
+	if !strings.Contains(errOut.String(), "shorter than") {
+		t.Fatalf("expected short Master Password warning on stderr, got %q", errOut.String())
+	}
 }
