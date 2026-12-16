@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="text-scale" content="scale">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <title>nook: a local-first password manager for your terminal</title>
@@ -29,6 +30,7 @@
       <nav aria-label="Primary">
         <ul class="nav">
           <li><a href="#features">Features</a></li>
+          <li><a href="#commands">Commands</a></li>
           <li><a href="#security">Security</a></li>
           <li><a href="#install">Install</a></li>
           <li><a href="https://github.com/andrewskigar/nook" rel="noopener">GitHub</a></li>
@@ -41,7 +43,7 @@
     <!-- Hero: the doorway -->
     <section class="hero wrap" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <p class="eyebrow"><span class="badge">v0.x preview</span> Open-source · MIT · Go</p>
+        <p class="eyebrow"><span class="badge" id="release-version">v0.1.0</span> Open-source · MIT · Go</p>
         <h1 id="hero-title">Your secrets<br>stay home.</h1>
         <p class="lede">
           nook keeps passwords, API tokens, SSH keys and notes in one encrypted file on your machine.
@@ -128,6 +130,305 @@
       </ul>
     </section>
 
+    <!-- Commands -->
+    <section id="commands" class="section wrap" aria-labelledby="commands-title">
+      <header class="section-head">
+        <h2 id="commands-title">Everyday commands.</h2>
+        <p>Secrets never pass through CLI flags. Every sensitive prompt hides terminal echo, and every block below is ready to copy.</p>
+      </header>
+
+      <div class="tabs">
+        <div class="tablist" role="tablist" aria-label="Command categories">
+          <button type="button" role="tab" id="tab-cmd-vault" aria-selected="true">Vault &amp; logins</button>
+          <button type="button" role="tab" id="tab-cmd-generate" aria-selected="false" tabindex="-1">Generator</button>
+          <button type="button" role="tab" id="tab-cmd-kinds" aria-selected="false" tabindex="-1">Tokens, notes &amp; SSH</button>
+          <button type="button" role="tab" id="tab-cmd-run" aria-selected="false" tabindex="-1">Subprocesses</button>
+          <button type="button" role="tab" id="tab-cmd-lifecycle" aria-selected="false" tabindex="-1">Rotation &amp; keys</button>
+        </div>
+
+        <div role="tabpanel" id="panel-cmd-vault" aria-labelledby="tab-cmd-vault">
+          <div class="examples">
+            <div class="example">
+              <div class="example-copy">
+                <h3>Initialize a vault</h3>
+                <p>Creates an owner-only <span class="mono">vault.nook</span> file. Enroll Windows Hello or a FIDO2 key upfront on Windows if you want passkey unlock.</p>
+              </div>
+              <div class="copyable">
+                <pre class="sh"><code id="cmd-ex-init"><span class="l">nook init</span>
+<span class="l">nook init --with-passkey --passkey-label "Windows Hello"</span></code></pre>
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="cmd-ex-init" aria-label="Copy vault initialization commands"><span class="icon" aria-hidden="true"></span></button>
+                  <span class="tip" role="status"></span>
+                </span>
+              </div>
+            </div>
+
+            <div class="example">
+              <div class="example-copy">
+                <h3>Save a login</h3>
+                <p>Omit <span class="mono">-g</span> to type an existing password at a hidden prompt, or generate a fresh password or passphrase inline.</p>
+              </div>
+              <div class="copyable">
+                <pre class="sh"><code id="cmd-ex-add-login"><span class="l">nook add "GitHub" -u you@example.com --url https://github.com -t dev -g</span>
+<span class="l">nook add "Fastmail" -u you@fastmail.com -g --passphrase --words 5</span></code></pre>
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="cmd-ex-add-login" aria-label="Copy add login commands"><span class="icon" aria-hidden="true"></span></button>
+                  <span class="tip" role="status"></span>
+                </span>
+              </div>
+            </div>
+
+            <div class="example">
+              <div class="example-copy">
+                <h3>Browse and search</h3>
+                <p>Filters across titles, usernames, URLs and tags while leaving every password, token and key encrypted on disk.</p>
+              </div>
+              <div class="copyable">
+                <pre class="sh"><code id="cmd-ex-list"><span class="l">nook list</span>
+<span class="l">nook list --tag dev --search github</span>
+<span class="l">nook list --kind ssh-key --json</span></code></pre>
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="cmd-ex-list" aria-label="Copy list and search commands"><span class="icon" aria-hidden="true"></span></button>
+                  <span class="tip" role="status"></span>
+                </span>
+              </div>
+            </div>
+
+            <div class="example">
+              <div class="example-copy">
+                <h3>Inspect or copy a secret</h3>
+                <p>Sensitive fields stay masked as <span class="mono">••••••••</span> unless you pass <span class="mono">--reveal</span>. Timed clipboard copies clear only if unchanged.</p>
+              </div>
+              <div class="copyable">
+                <pre class="sh"><code id="cmd-ex-get"><span class="l">nook get "GitHub"</span>
+<span class="l">nook get "GitHub" --clip --clear-after 30s</span>
+<span class="l">nook get "GitHub" --field username --clip</span></code></pre>
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="cmd-ex-get" aria-label="Copy get and clipboard commands"><span class="icon" aria-hidden="true"></span></button>
+                  <span class="tip" role="status"></span>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div role="tabpanel" id="panel-cmd-generate" aria-labelledby="tab-cmd-generate" hidden="until-found">
+          <div class="examples">
+            <div class="example">
+              <div class="example-copy">
+                <h3>Character passwords</h3>
+                <p>Runs without an initialized vault. Uses unbiased <span class="mono">crypto/rand</span> rejection sampling across enabled character sets.</p>
+              </div>
+              <div class="copyable">
+                <pre class="sh"><code id="cmd-ex-gen-char"><span class="l">nook generate --entropy</span>
+<span class="l">nook generate -l 32 --no-symbols --exclude-ambiguous</span></code></pre>
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="cmd-ex-gen-char" aria-label="Copy character password generator commands"><span class="icon" aria-hidden="true"></span></button>
+                  <span class="tip" role="status"></span>
+                </span>
+              </div>
+            </div>
+
+            <div class="example">
+              <div class="example-copy">
+                <h3>EFF passphrases</h3>
+                <p>Draws words from the 7,776-word EFF list, with optional capitalization and a random digit for strict site policies.</p>
+              </div>
+              <div class="copyable">
+                <pre class="sh"><code id="cmd-ex-gen-phrase"><span class="l">nook generate --passphrase --words 5 --separator "-"</span>
+<span class="l">nook generate --passphrase --capitalize --include-number --entropy</span></code></pre>
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="cmd-ex-gen-phrase" aria-label="Copy passphrase generator commands"><span class="icon" aria-hidden="true"></span></button>
+                  <span class="tip" role="status"></span>
+                </span>
+              </div>
+            </div>
+
+            <div class="example">
+              <div class="example-copy">
+                <h3>Clipboard or JSON output</h3>
+                <p>Copy a fresh secret straight to the clipboard without printing it to the terminal, or emit structured JSON for tooling.</p>
+              </div>
+              <div class="copyable">
+                <pre class="sh"><code id="cmd-ex-gen-out"><span class="l">nook generate --clip --clear-after 30s</span>
+<span class="l">nook generate --passphrase -w 6 -s "." --json</span></code></pre>
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="cmd-ex-gen-out" aria-label="Copy generator clipboard and JSON commands"><span class="icon" aria-hidden="true"></span></button>
+                  <span class="tip" role="status"></span>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div role="tabpanel" id="panel-cmd-kinds" aria-labelledby="tab-cmd-kinds" hidden="until-found">
+          <div class="examples">
+            <div class="example">
+              <div class="example-copy">
+                <h3>API tokens with expiry</h3>
+                <p>Track case-preserving permission scopes and an advisory expiration date (<span class="mono">RFC3339</span>, <span class="mono">YYYY-MM-DD</span>, or <span class="mono">30d</span>).</p>
+              </div>
+              <div class="copyable">
+                <pre class="sh"><code id="cmd-ex-token"><span class="l">nook add "GitHub CI" --kind api-token -u ci-bot --scope repo --scope read:org --expires-at 90d</span>
+<span class="l">nook get "GitHub CI" --clip --clear-after 30s</span></code></pre>
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="cmd-ex-token" aria-label="Copy API token commands"><span class="icon" aria-hidden="true"></span></button>
+                  <span class="tip" role="status"></span>
+                </span>
+              </div>
+            </div>
+
+            <div class="example">
+              <div class="example-copy">
+                <h3>Multi-line secure notes</h3>
+                <p>Import recovery codes or certificates from a file, or omit <span class="mono">--from-file</span> to paste into an echo-hidden multi-line prompt.</p>
+              </div>
+              <div class="copyable">
+                <pre class="sh"><code id="cmd-ex-note"><span class="l">nook add "Recovery Codes" --kind secure-note -t backup --from-file ./codes.txt</span>
+<span class="l">nook get "Recovery Codes" --reveal</span></code></pre>
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="cmd-ex-note" aria-label="Copy secure note commands"><span class="icon" aria-hidden="true"></span></button>
+                  <span class="tip" role="status"></span>
+                </span>
+              </div>
+            </div>
+
+            <div class="example">
+              <div class="example-copy">
+                <h3>Generate or import SSH keys</h3>
+                <p>Generate Ed25519 keys inline or import OpenSSH/PEM keys. <span class="mono">nook get --clip</span> safely copies the public key by default.</p>
+              </div>
+              <div class="copyable">
+                <pre class="sh"><code id="cmd-ex-ssh-add"><span class="l">nook add "Prod Bastion" --kind ssh-key -u ops -g --comment ops@prod --prompt-passphrase</span>
+<span class="l">nook add "Legacy Deploy" --kind ssh-key --from-file ~/.ssh/id_rsa</span>
+<span class="l">nook get "Prod Bastion" --clip</span></code></pre>
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="cmd-ex-ssh-add" aria-label="Copy SSH key creation commands"><span class="icon" aria-hidden="true"></span></button>
+                  <span class="tip" role="status"></span>
+                </span>
+              </div>
+            </div>
+
+            <div class="example">
+              <div class="example-copy">
+                <h3>Export OpenSSH identity files</h3>
+                <p>Writes owner-only private keys (preserving passphrase encryption) and <span class="mono">.pub</span> files without ever printing key material.</p>
+              </div>
+              <div class="copyable">
+                <pre class="sh"><code id="cmd-ex-ssh-export"><span class="l">nook ssh export "Prod Bastion"</span>
+<span class="l">nook ssh export "Prod Bastion" ~/.ssh/id_prod --force</span></code></pre>
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="cmd-ex-ssh-export" aria-label="Copy SSH key export commands"><span class="icon" aria-hidden="true"></span></button>
+                  <span class="tip" role="status"></span>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div role="tabpanel" id="panel-cmd-run" aria-labelledby="tab-cmd-run" hidden="until-found">
+          <div class="examples">
+            <div class="example">
+              <div class="example-copy">
+                <h3>Inject inline references</h3>
+                <p>Resolves Active <span class="mono">nook://</span> references, closes the vault and zeroes keys, then masks secrets as <span class="mono">[REDACTED]</span> on stdout and stderr.</p>
+              </div>
+              <div class="copyable">
+                <pre class="sh"><code id="cmd-ex-run-inline"><span class="l">nook run -e GH_TOKEN="nook://GitHub CI" -- gh pr list</span>
+<span class="l">nook run -e DB_USER="nook://Prod DB/username" -e DB_PASS="nook://Prod DB" -- ./migrate.sh</span></code></pre>
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="cmd-ex-run-inline" aria-label="Copy inline nook run commands"><span class="icon" aria-hidden="true"></span></button>
+                  <span class="tip" role="status"></span>
+                </span>
+              </div>
+            </div>
+
+            <div class="example">
+              <div class="example-copy">
+                <h3>Use a reference dotenv file</h3>
+                <p>Commit <span class="mono">nook://</span> URIs in <span class="mono">.env.nook</span> instead of plaintext credentials on disk, and resolve them at launch.</p>
+              </div>
+              <div class="copyable">
+                <pre class="sh"><code id="cmd-ex-run-envfile"><span class="l">nook run --env-file .env.nook -- go test ./...</span></code></pre>
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="cmd-ex-run-envfile" aria-label="Copy env-file nook run command"><span class="icon" aria-hidden="true"></span></button>
+                  <span class="tip" role="status"></span>
+                </span>
+              </div>
+            </div>
+
+            <div class="example">
+              <div class="example-copy">
+                <h3>Interactive TTYs &amp; scripts</h3>
+                <p>Pass <span class="mono">--no-masking</span> for interactive TUIs that need a real TTY, or extract single fields cleanly with <span class="mono">--no-newline</span>.</p>
+              </div>
+              <div class="copyable">
+                <pre class="sh"><code id="cmd-ex-run-tty"><span class="l">nook run --no-masking -e PGPASSWORD="nook://Prod DB/password" -- psql -h db.internal -U app</span>
+<span class="l">nook get "Prod Bastion" --field public-key --no-newline</span></code></pre>
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="cmd-ex-run-tty" aria-label="Copy interactive TTY and script commands"><span class="icon" aria-hidden="true"></span></button>
+                  <span class="tip" role="status"></span>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div role="tabpanel" id="panel-cmd-lifecycle" aria-labelledby="tab-cmd-lifecycle" hidden="until-found">
+          <div class="examples">
+            <div class="example">
+              <div class="example-copy">
+                <h3>Rotate credentials &amp; history</h3>
+                <p>Rotating a login password or API token automatically keeps the 5 most recent prior values with timestamps inside the encrypted entry.</p>
+              </div>
+              <div class="copyable">
+                <pre class="sh"><code id="cmd-ex-rotate"><span class="l">nook update "GitHub" --generate --passphrase --words 4 --capitalize --include-number</span>
+<span class="l">nook get "GitHub" --history --reveal</span></code></pre>
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="cmd-ex-rotate" aria-label="Copy credential rotation commands"><span class="icon" aria-hidden="true"></span></button>
+                  <span class="tip" role="status"></span>
+                </span>
+              </div>
+            </div>
+
+            <div class="example">
+              <div class="example-copy">
+                <h3>Archive, trash, restore &amp; purge</h3>
+                <p>Lifecycle transitions update encrypted metadata without touching secrets. Trashed entries block secret reads until restored or purged.</p>
+              </div>
+              <div class="copyable">
+                <pre class="sh"><code id="cmd-ex-lifecycle"><span class="l">nook archive "Old Hosting"</span>
+<span class="l">nook delete "Old Hosting"</span>
+<span class="l">nook restore "Old Hosting"</span>
+<span class="l">nook purge --all</span></code></pre>
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="cmd-ex-lifecycle" aria-label="Copy entry lifecycle commands"><span class="icon" aria-hidden="true"></span></button>
+                  <span class="tip" role="status"></span>
+                </span>
+              </div>
+            </div>
+
+            <div class="example">
+              <div class="example-copy">
+                <h3>Key slots &amp; passkeys</h3>
+                <p>Unlock with <span class="mono">-k</span> (Windows), enroll backup authenticators, or rotate your Master Password in <span class="mono">O(1)</span> without re-encrypting entries.</p>
+              </div>
+              <div class="copyable">
+                <pre class="sh"><code id="cmd-ex-keys"><span class="l">nook key list</span>
+<span class="l">nook key add-passkey --label "YubiKey 5C"</span>
+<span class="l">nook -k get "GitHub" --clip</span>
+<span class="l">nook key change-password</span></code></pre>
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="cmd-ex-keys" aria-label="Copy key slot management commands"><span class="icon" aria-hidden="true"></span></button>
+                  <span class="tip" role="status"></span>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- Security -->
     <section id="security" class="section wrap" aria-labelledby="security-title">
       <header class="section-head">
@@ -204,7 +505,7 @@
           </div>
         </div>
 
-        <div role="tabpanel" id="panel-macos" aria-labelledby="tab-macos" hidden>
+        <div role="tabpanel" id="panel-macos" aria-labelledby="tab-macos" hidden="until-found">
           <div class="panel">
             <p>Apple silicon shown. Use <span class="mono">nook_darwin_amd64.tar.gz</span> on Intel Macs.</p>
             <div class="copyable">
@@ -221,7 +522,7 @@
           </div>
         </div>
 
-        <div role="tabpanel" id="panel-linux" aria-labelledby="tab-linux" hidden>
+        <div role="tabpanel" id="panel-linux" aria-labelledby="tab-linux" hidden="until-found">
           <div class="panel">
             <p>Use <span class="mono">nook_linux_arm64.tar.gz</span> on ARM machines.</p>
             <div class="copyable">
@@ -236,7 +537,7 @@
           </div>
         </div>
 
-        <div role="tabpanel" id="panel-go" aria-labelledby="tab-go" hidden>
+        <div role="tabpanel" id="panel-go" aria-labelledby="tab-go" hidden="until-found">
           <div class="panel">
             <p>Requires Go 1.27 or newer. Builds a pure-Go binary with no cgo.</p>
             <div class="copyable">
