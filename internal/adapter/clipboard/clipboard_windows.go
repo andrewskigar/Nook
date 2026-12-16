@@ -5,6 +5,7 @@ package clipboard
 import (
 	"encoding/binary"
 	"fmt"
+	"runtime"
 	"syscall"
 	"time"
 	"unsafe"
@@ -60,6 +61,7 @@ func writeOS(text string, sensitive bool) (ClearFunc, error) {
 		return nil, fmt.Errorf("GlobalLock failed: %w", lockErr)
 	}
 	_, _, _ = procRtlMoveMemory.Call(ptr, uintptr(unsafe.Pointer(&utf16Units[0])), sizeBytes)
+	runtime.KeepAlive(utf16Units)
 	_, _, _ = procGlobalUnlock.Call(hMem)
 
 	if err := openClipboardWithRetry(); err != nil {
@@ -128,6 +130,7 @@ func registerClipboardFormat(name string) (uintptr, error) {
 		return 0, fmt.Errorf("encode clipboard format %q: %w", name, err)
 	}
 	fmtID, _, regErr := procRegisterClipboardFormatW.Call(uintptr(unsafe.Pointer(utf16Name)))
+	runtime.KeepAlive(utf16Name)
 	if fmtID == 0 {
 		return 0, fmt.Errorf("RegisterClipboardFormatW(%q) failed: %w", name, regErr)
 	}
@@ -158,6 +161,7 @@ func setDWORDClipboardFormat(name string, value uint32) error {
 		return fmt.Errorf("GlobalLock(%s) failed: %w", name, lockErr)
 	}
 	_, _, _ = procRtlMoveMemory.Call(ptr, uintptr(unsafe.Pointer(&raw[0])), uintptr(len(raw)))
+	runtime.KeepAlive(raw)
 	_, _, _ = procGlobalUnlock.Call(hMem)
 
 	if handle, _, setErr := procSetClipboardData.Call(fmtID, hMem); handle == 0 {

@@ -193,7 +193,7 @@
             <p>In PowerShell. Use <span class="mono">nook_windows_arm64.zip</span> on ARM devices.</p>
             <div class="copyable">
               <pre class="ps"><code id="cmd-win"><span class="l">Invoke-WebRequest https://github.com/andrewskigar/nook/releases/latest/download/nook_windows_amd64.zip -OutFile nook.zip</span>
-<span class="l">Expand-Archive nook.zip -DestinationPath "$env:LOCALAPPDATA\Programs\nook"</span>
+<span class="l">Expand-Archive -Force nook.zip -DestinationPath "$env:LOCALAPPDATA\Programs\nook"</span>
 <span class="l">&amp; "$env:LOCALAPPDATA\Programs\nook\nook.exe" --version</span></code></pre>
               <span class="copy">
                 <button type="button" class="copy-button" command="--copy" commandfor="cmd-win" aria-label="Copy Windows install commands"><span class="icon" aria-hidden="true"></span></button>
@@ -210,7 +210,7 @@
             <div class="copyable">
               <pre class="sh"><code id="cmd-mac"><span class="l">curl -LO https://github.com/andrewskigar/nook/releases/latest/download/nook_darwin_arm64.tar.gz</span>
 <span class="l">tar -xzf nook_darwin_arm64.tar.gz nook</span>
-<span class="l">xattr -d com.apple.quarantine ./nook</span>
+<span class="l">xattr -dr com.apple.quarantine ./nook 2&gt;/dev/null || true</span>
 <span class="l">sudo mv nook /usr/local/bin/</span></code></pre>
               <span class="copy">
                 <button type="button" class="copy-button" command="--copy" commandfor="cmd-mac" aria-label="Copy macOS install commands"><span class="icon" aria-hidden="true"></span></button>
