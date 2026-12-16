@@ -1,2 +1,4 @@
+* text=auto eol=lf
+*.woff2 binary
 *.golden text eol=lf
 internal/adapter/entrycodec/testdata/*.json -text
