@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -60,15 +61,10 @@ func bindPolicyFlags(f *pflag.FlagSet, pf *policyFlags) {
 }
 
 func anyPolicyFlagChanged(f *pflag.FlagSet) bool {
-	for _, name := range []string{
+	return slices.ContainsFunc([]string{
 		"length", "no-upper", "no-lower", "no-digits", "no-symbols", "exclude-ambiguous",
 		"passphrase", "words", "separator", "capitalize", "include-number",
-	} {
-		if f.Changed(name) {
-			return true
-		}
-	}
-	return false
+	}, f.Changed)
 }
 
 func buildPasswordPolicy(f *pflag.FlagSet, pf policyFlags) (secret.PasswordPolicy, error) {

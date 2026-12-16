@@ -294,8 +294,7 @@ func TestAddAndGetCommands_InlineGenerateDuplicateDisambiguationAndForbiddenPass
 	// Ambiguous lookup by Title "GitHub" must fail with AmbiguousSelectorError listing both usernames and short IDs.
 	out.Reset()
 	err = cli.Execute(ctx, []string{"get", "GitHub", "--password-stdin"}, h.deps("master-pass\n", &out, &errOut, nil, nil))
-	var ambErr *entry.AmbiguousSelectorError
-	if !errors.As(err, &ambErr) {
+	if _, ok := errors.AsType[*entry.AmbiguousSelectorError](err); !ok {
 		t.Fatalf("expected AmbiguousSelectorError on duplicate title, got %v", err)
 	}
 	msg := err.Error()

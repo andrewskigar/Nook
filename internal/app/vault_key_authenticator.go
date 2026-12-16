@@ -162,15 +162,16 @@ func unwrapWithPasskey(
 
 	var target vault.KeySlot
 	sel := strings.TrimSpace(selector)
-	if sel != "" {
+	switch {
+	case sel != "":
 		matched, err := vault.ResolveKeySlotSelector(passkeySlots, sel)
 		if err != nil {
 			return nil, vault.KeySlot{}, err
 		}
 		target = matched
-	} else if len(passkeySlots) == 1 {
+	case len(passkeySlots) == 1:
 		target = passkeySlots[0]
-	} else {
+	default:
 		summaries := make([]vault.KeySlotSummary, 0, len(passkeySlots))
 		for _, s := range passkeySlots {
 			summaries = append(summaries, s.Summary())

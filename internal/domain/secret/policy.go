@@ -319,7 +319,7 @@ func uniformIndex(entropy io.Reader, n int) (int, error) {
 func stripChars(s, cutset string) string {
 	var b strings.Builder
 	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		if strings.IndexByte(cutset, s[i]) < 0 {
 			b.WriteByte(s[i])
 		}

@@ -3,10 +3,58 @@ version: "2"
 linters:
   default: standard
   enable:
+    - contextcheck
+    - copyloopvar
     - errorlint
+    - exhaustive
+    - gocritic
+    - gosec
+    - intrange
     - misspell
+    - modernize
+    - nilerr
+    - perfsprint
+    - sqlclosecheck
+    - thelper
     - unconvert
+    - usestdlibvars
+  settings:
+    exhaustive:
+      default-signifies-exhaustive: false
+    gosec:
+      excludes:
+        # G101 false-positives on UI prompt labels and HKDF domain-separation constants.
+        - G101
+        # G103 unsafe.Pointer is required for zero-cgo Win32 DLL interop in clipboard/passkey/ownerfs.
+        - G103
+        # G304 reading/writing user-specified Vault, envfile, and identity file paths is core CLI behavior.
+        - G304
+        # G115 narrow bit-packing/Win32 syscall casts are bounded by validation or Win32 ABI types.
+        - G115
+    govet:
+      enable:
+        - unusedwrite
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec
+      - path: internal/adapter/(cli/run|clipboard/clipboard_other)\.go
+        linters:
+          - gosec
+        text: "G204"
+      - path: internal/adapter/cli/root\.go
+        linters:
+          - contextcheck
 
 formatters:
   enable:
     - gofmt
+    - gofumpt
+    - goimports
+  settings:
+    gofmt:
+      simplify: true
+    goimports:
+      local-prefixes:
+        - github.com/andrewskigar/nook

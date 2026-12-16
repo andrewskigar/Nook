@@ -77,8 +77,7 @@ func (e *Envelope) ParsePrivateKey(privateKey, passphrase *secret.Bytes) (string
 		return derivePublicAndFingerprint(rawKey)
 	}
 
-	var missingPassErr *ssh.PassphraseMissingError
-	if errors.As(err, &missingPassErr) {
+	if _, ok := errors.AsType[*ssh.PassphraseMissingError](err); ok {
 		if !hasPassphrase {
 			return "", "", secret.ErrSSHPassphraseRequired
 		}

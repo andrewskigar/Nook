@@ -64,8 +64,7 @@ func run() int {
 		Version:     resolveVersion(),
 	})
 	if err != nil {
-		var exitErr *cli.ExitCodeError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*cli.ExitCodeError](err); ok {
 			return exitErr.Code
 		}
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)

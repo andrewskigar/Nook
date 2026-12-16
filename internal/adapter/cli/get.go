@@ -196,6 +196,8 @@ func writeEntryJSON(w io.Writer, meta entry.Metadata, fields secret.SecretFields
 		case secret.FieldTime:
 			members.add(f.Name, f.Time.UTC())
 			members.add("expired", f.Expired)
+		case secret.FieldText:
+			members.add(f.Name, f.Text)
 		default:
 			members.add(f.Name, f.Text)
 		}
@@ -321,6 +323,8 @@ func humanFieldValue(f secret.Field, reveal bool) string {
 			return f.Reveal() + " [EXPIRED]"
 		}
 		return f.Reveal()
+	case secret.FieldText:
+		return f.Text
 	default:
 		return f.Text
 	}

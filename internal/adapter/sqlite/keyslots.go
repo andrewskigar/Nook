@@ -148,7 +148,7 @@ func execImmediateTx(ctx context.Context, db *sql.DB, fn func(conn *sql.Conn) er
 	committed := false
 	defer func() {
 		if !committed {
-			_, _ = conn.ExecContext(context.Background(), "ROLLBACK;")
+			_, _ = conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK;")
 		}
 	}()
 
