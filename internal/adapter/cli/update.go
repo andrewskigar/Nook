@@ -27,7 +27,30 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update <selector>",
 		Short: "Update an Active Entry's Metadata and/or Secret",
-		Args:  cobra.ExactArgs(1),
+		Long: "Partially update an Active Entry's Metadata (title, username, URL, tags) and/or typed Secret.\n" +
+			"Metadata-only updates never decrypt the Entry's Secret ciphertext. Archived and Trashed Entries are\n" +
+			"read-only and must be Restored before updating.\n\n" +
+			"Rotating a Login password or API Token retains up to 5 previous values in Rotation History (rotating an\n" +
+			"API Token without --expires-at also clears any stale expiration). Replacing an SSH Key discards the old\n" +
+			"SSH Key Material without Rotation History.",
+		Example: `  # Metadata-only update (never decrypts the Secret)
+  nook update "GitHub" --username new-handle -t dev,primary
+
+  # Rotate a Login password interactively (hidden prompt)
+  nook update "GitHub" --prompt-secret
+
+  # Rotate a Login password with a newly generated Passphrase
+  nook update "GitHub" --generate --passphrase --capitalize --include-number
+
+  # Rotate an API Token and set a new 60-day expiry
+  nook update "GitHub CI" --prompt-secret --expires-at 60d
+
+  # Replace a Secure Note's content from a file
+  nook update "Recovery Codes" --from-file ./new-codes.txt
+
+  # Regenerate an SSH Key with a new comment
+  nook update "Prod Bastion" --generate --comment ops@prod-v2`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			f := cmd.Flags()
 			if f.Changed("tag") && flags.clearTags {

@@ -36,7 +36,18 @@ func newInitCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "init",
 		Short: "Initialize a new encrypted Nook Vault protected by a Master Password (and optional Passkey)",
-		Args:  cobra.NoArgs,
+		Long: "Create a new owner-only encrypted Vault file initialized with a random 256-bit Vault Key wrapped in a\n" +
+			"Master Password Key Slot (Argon2id + XChaCha20-Poly1305) and an optional Passkey Key Slot (--with-passkey).\n" +
+			"Refuses to overwrite an existing Vault file.",
+		Example: `  # Initialize at the default OS Vault path with interactive Master Password prompts
+  nook init
+
+  # Initialize a Vault at a custom path and immediately enroll a Passkey Key Slot
+  nook --vault ./work.nook init --label "Work Password" --with-passkey --passkey-label "YubiKey 5C"
+
+  # Non-interactive initialization reading the Master Password from stdin
+  printf '%s\n' "$MASTER_PW" | nook --vault ./ci.nook init --password-stdin --json`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if deps.App == nil {
 				return errors.New("nook application is not configured")

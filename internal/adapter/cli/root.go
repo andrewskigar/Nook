@@ -83,8 +83,23 @@ func newRootCommand(deps Dependencies) *cobra.Command {
 	var opts rootOptions
 
 	root := &cobra.Command{
-		Use:           "nook",
-		Short:         "Nook local-first encrypted password manager",
+		Use:   "nook",
+		Short: "Local-first encrypted CLI password manager",
+		Long: "Nook stores and generates secrets inside a local encrypted SQLite Vault protected by a Master Password\n" +
+			"and/or hardware/platform Passkeys (FIDO2 PRF). Entry Metadata and Secrets are encrypted separately so\n" +
+			"listing and searching never decrypt passwords, tokens, notes, or SSH keys into memory.\n\n" +
+			"Secrets are never accepted as CLI flags: pass them via interactive echo-disabled prompts, stdin, or --from-file.\n" +
+			"Use --vault or NOOK_VAULT to pick a Vault file, and -k/--passkey or NOOK_UNLOCK=passkey to unlock with a Passkey.",
+		Example: `  # Initialize a Vault and add a generated Login
+  nook init
+  nook add "GitHub" -u octocat --url https://github.com --generate
+
+  # List Active Entries and copy a password to the clipboard for 30s
+  nook list --search github
+  nook get "GitHub" --clip --clear-after 30s
+
+  # Inject Secrets into a subprocess without writing plaintext to disk
+  nook run -e DB_PASS="nook://Prod DB/password" -- ./migrate.sh`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Version:       deps.Version,

@@ -25,6 +25,12 @@ func newSSHCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "ssh",
 		Short: "Work with SSH Key Entries as OpenSSH identity files",
+		Long:  "Commands for exporting SSH Key Entries stored in a Vault as ready-to-use OpenSSH identity files on disk.",
+		Example: `  # Export an SSH Key to its default ~/.ssh/id_<type> path
+  nook ssh export "Prod Bastion"
+
+  # Export to an explicit path and overwrite existing files atomically
+  nook ssh export "Prod Bastion" ~/.ssh/id_prod --force`,
 	}
 	cmd.AddCommand(newSSHExportCommand(deps, rootOpts))
 	return cmd
@@ -42,6 +48,14 @@ func newSSHExportCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Comman
 			"Without [path], the ssh-keygen default for the key type is used (~/.ssh/id_ed25519, id_rsa, or id_ecdsa),\n" +
 			"creating ~/.ssh owner-only if needed. A missing parent directory of an explicit path is an error.\n" +
 			"Retrieve a key passphrase separately with `nook get <selector> --field passphrase`.",
+		Example: `  # Export to the default OpenSSH path (~/.ssh/id_ed25519, id_rsa, or id_ecdsa)
+  nook ssh export "Prod Bastion"
+
+  # Export to an explicit path (writes ./deploy_key and ./deploy_key.pub)
+  nook ssh export "Prod Bastion" ./deploy_key
+
+  # Atomically replace existing identity files without writing .pub
+  nook ssh export "Prod Bastion" ~/.ssh/id_prod --force --no-public`,
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			in := app.ExportSSHKeyInput{

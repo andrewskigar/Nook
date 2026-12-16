@@ -38,7 +38,20 @@ func newRunCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "run [flags] -- <command> [args...]",
 		Short: "Run a command with nook:// Secret References injected into its environment",
-		Args:  cobra.MinimumNArgs(1),
+		Long: "Resolve whole-value Secret References (nook://<selector> or nook://<selector>/<field>) from -e,\n" +
+			"--env-file, or inherited environment variables against Active Entries only, close the Vault Session\n" +
+			"and wipe key material from memory, then execute <command>.\n\n" +
+			"Resolved sensitive Secret Fields are masked as [REDACTED] on child stdout and stderr by default;\n" +
+			"pass --no-masking when running an interactive TUI or tool requiring direct TTY stdio.",
+		Example: `  # Inject a Login password and username inline
+  nook run -e DB_USER="nook://Prod DB/username" -e DB_PASS="nook://Prod DB" -- ./migrate.sh
+
+  # Load bindings from a dotenv file containing nook:// Secret References
+  nook run --env-file .env.nook -- go test ./...
+
+  # Resolve an inherited environment variable with raw TTY passthrough
+  API_TOKEN="nook://GitHub CI" nook run --no-masking -- gh status`,
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			env := newEnvMap(deps.Environ())
 

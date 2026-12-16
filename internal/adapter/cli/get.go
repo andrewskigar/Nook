@@ -36,7 +36,27 @@ func newGetCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get <selector>",
 		Short: "Retrieve an Entry by UUIDv7, unique ID prefix, or Title",
-		Args:  cobra.ExactArgs(1),
+		Long: "Look up an Active or Archived Entry by full UUIDv7, unique ID prefix, or case-insensitive Title.\n" +
+			"Sensitive Secret Fields are masked (••••••••) by default; pass --reveal to print plaintext.\n\n" +
+			"With --clip, Nook copies the Entry's Primary Field: password (login), content (secure-note), token (api-token),\n" +
+			"or public-key (ssh-key — never private-key unless requested explicitly via --field private-key).\n" +
+			"Supported --field names include metadata fields (id, short-id, title, kind, status, username, url, tags)\n" +
+			"and kind-specific Secret Fields (password, content, token, scopes, expires-at, private-key, public-key, fingerprint, passphrase, notes).",
+		Example: `  # Inspect an Entry with sensitive fields masked
+  nook get "GitHub"
+
+  # Copy the Primary Field to the clipboard and clear it automatically after 30s
+  nook get "GitHub" --clip --clear-after 30s
+
+  # Reveal plaintext and show up to 5 prior rotated credentials
+  nook get "GitHub" --reveal --history
+
+  # Extract a single field for scripts (no trailing newline)
+  nook get "Prod Bastion" --field public-key --no-newline
+
+  # Copy an SSH Key's passphrase explicitly
+  nook get "Prod Bastion" --field passphrase --clip --clear-after 15s`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := validateGetModeFlags(flags); err != nil {
 				return err

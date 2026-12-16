@@ -74,7 +74,26 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "add <title>",
 		Short: "Add a new Active Entry to the Vault",
-		Args:  cobra.MaximumNArgs(1),
+		Long: "Add a new Active Entry of kind login (default), secure-note, api-token, or ssh-key.\n" +
+			"Secrets are never passed as flags: omit source flags to enter them interactively with terminal echo hidden,\n" +
+			"or use --generate (login/ssh-key), --from-file (secure-note/ssh-key), or --secret-stdin.\n\n" +
+			"When piping both the Master Password and Entry Secret on stdin, pass --master-password-stdin --secret-stdin\n" +
+			"(line 1: Master Password, remaining lines: Entry Secret).",
+		Example: `  # Add a Login with an inline generated Passphrase
+  nook add "GitHub" -u octocat --url https://github.com -t dev,work --generate --passphrase
+
+  # Add a Secure Note from a local file
+  nook add "Recovery Codes" --kind secure-note -t backup --from-file ./codes.txt
+
+  # Add an API Token with scopes and 90-day expiry (prompts hidden for token)
+  nook add "GitHub CI" --kind api-token -u ci-bot --scope repo --scope read:org --expires-at 90d
+
+  # Generate a passphrase-protected Ed25519 SSH Key inline
+  nook add "Prod Bastion" --kind ssh-key -u ops --url ssh://bastion.example --generate --comment ops@prod --prompt-passphrase
+
+  # Import an existing OpenSSH private key file (prompts for key passphrase if encrypted)
+  nook add "Legacy Deploy" --kind ssh-key --from-file ~/.ssh/id_rsa`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			f := cmd.Flags()
 			kind, err := secret.ParseKind(flags.kind)
