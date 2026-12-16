@@ -6,12 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
 
+	"github.com/andrewskigar/nook/internal/adapter/ownerfs"
 	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/vault"
 )
@@ -312,6 +315,25 @@ func scanKeySlot(rows *sql.Rows) (vault.KeySlot, error) {
 	default:
 		return vault.KeySlot{}, fmt.Errorf("%w: unsupported slot kind %q", vault.ErrInvalidKeySlot, kind)
 	}
+}
+
+// createVaultFile exclusively creates path with owner-only permissions (protected DACL on Windows; umask-pinned
+// 0600 on Unix), creating missing parent directories first with an owner-only leaf directory.
+func createVaultFile(path string) error {
+	if _, err := ownerfs.EnsureDirAll(filepath.Dir(path)); err != nil {
+		return fmt.Errorf("create vault directory: %w", err)
+	}
+	f, err := ownerfs.CreateFile(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return fmt.Errorf("%w: %s", vault.ErrVaultAlreadyExists, path)
+		}
+		return fmt.Errorf("create vault file: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("close newly created vault file: %w", err)
+	}
+	return nil
 }
 
 func removeVaultFiles(path string) {

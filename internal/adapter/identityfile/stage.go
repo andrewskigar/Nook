@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/andrewskigar/nook/internal/adapter/ownerfs"
 )
 
 // tempPrefix marks Nook's staged temporary files, which are hidden dotfiles beside their target.
@@ -29,7 +31,7 @@ func (s *stagedFile) commit() error {
 		_ = os.Remove(s.tmp)
 		return err
 	}
-	return syncDir(filepath.Dir(s.target))
+	return ownerfs.SyncDir(filepath.Dir(s.target))
 }
 
 // discard removes the temporary file, leaving the target untouched.

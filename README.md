@@ -61,7 +61,8 @@ flowchart TB
         ACodec["internal/adapter/entrycodec (versioned Entry format: Metadata & Secret ⇄ plaintext bytes)"]
         APasskey["internal/adapter/passkey (Windows webauthn.dll PRF)"]
         AClip["internal/adapter/clipboard (Win32 / POSIX Clipboard)"]
-        AIdent["internal/adapter/identityfile (OpenSSH identity files: owner-only modes / Windows DACL)"]
+        AIdent["internal/adapter/identityfile (OpenSSH identity files: transactional keypair writes)"]
+        AOwnerFS["internal/adapter/ownerfs (Unix 0600/0700 & Windows protected DACL)"]
     end
 
     Main --> CLI
@@ -90,10 +91,12 @@ flowchart TB
     Session --> DVault
 
     ASQL -.->|implements| Ports
+    ASQL --> AOwnerFS
     ACrypto -.->|implements| Ports
     ACrypto --> ACodec
     APasskey -.->|implements| Ports
     AIdent -.->|implements| Ports
+    AIdent --> AOwnerFS
 ```
 
 ### 2. Cryptographic Envelope & Split Ciphertexts
@@ -174,7 +177,8 @@ nook/
         ├── clipboard/                # Zero-cgo Win32 (concealed history/cloud) & POSIX conditional-clear clipboard adapter
         ├── crypto/                   # Argon2id, HKDF-SHA256, XChaCha20-Poly1305 EntryCipher & OpenSSH SSHKeyCodec
         ├── entrycodec/               # Versioned plaintext Entry format (pinned per-kind shapes, string-free secrets)
-        ├── identityfile/             # OpenSSH identity file writer for SSH Key Export (exclusive create, owner-only modes)
+        ├── identityfile/             # OpenSSH identity file writer for SSH Key Export (transactional keypair writes)
+        ├── ownerfs/                  # Cross-platform owner-only file & directory creation (Unix 0600/0700, Windows protected DACL)
         ├── passkey/                  # Zero-cgo Windows webauthn.dll PRF adapter & non-Windows fallback
         └── sqlite/                   # Pure-Go modernc.org/sqlite WAL Vault & Session adapter
 ```
@@ -338,7 +342,7 @@ Two test suites pin output byte-for-byte against checked-in files, so format dri
 - **Adding Additional Secret Kinds**: No SQLite table migration or `Entry` aggregate restructuring is required. Each step lives with the kind:
   1. In `internal/domain/secret`, add the `Kind` constant (and accept it in `Kind.IsValid`) and a type implementing `secret.Value` (`Kind()`, `Validate()`, `Zero()`, and `Fields(at)` listing its Secret Fields and Primary Field), plus a `secret.Change` type that owns its update rules.
   2. In `internal/adapter/entrycodec/secret_shapes.go`, add its explicit storage shape (encode and decode), then pin it: add an input to `formatFixtureSecrets` in `internal/adapter/crypto/entry_cipher_format_test.go` and record its fixture with `-record-entry-format`.
-  3. In `internal/app`, add its `AddSecretInput` and `UpdateSecretInput` implementations; in `internal/adapter/cli`, add its `add` / `update` flags. `nook get` renders the new kind from its Secret Fields with no further changes.
+  3. In `internal/app`, add its `AddSecretInput` and `UpdateSecretInput` implementations; in `internal/adapter/cli/secret_input.go`, add its flag rules and acquisition branch. `nook get` renders the new kind from its Secret Fields with no further changes.
 
 ## Documentation
 
