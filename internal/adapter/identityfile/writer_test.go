@@ -12,131 +12,6 @@ import (
 	"github.com/andrewskigar/nook/internal/app"
 )
 
-func TestWriter_WritesExactContentAndReportsExistence(t *testing.T) {
-	w := identityfile.NewWriter()
-	dir := t.TempDir()
-	privatePath := filepath.Join(dir, "id_ed25519")
-	publicPath := privatePath + ".pub"
-
-	for _, p := range []string{privatePath, publicPath} {
-		exists, err := w.Exists(p)
-		if err != nil || exists {
-			t.Fatalf("Exists(%s) before write = %v, %v; want false, nil", p, exists, err)
-		}
-	}
-
-	privateContent := []byte("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n")
-	publicContent := []byte("ssh-ed25519 AAAA test@host\n")
-	if err := w.WritePrivate(privatePath, privateContent); err != nil {
-		t.Fatalf("WritePrivate: %v", err)
-	}
-	if err := w.WritePublic(publicPath, publicContent); err != nil {
-		t.Fatalf("WritePublic: %v", err)
-	}
-
-	for p, want := range map[string][]byte{privatePath: privateContent, publicPath: publicContent} {
-		got, err := os.ReadFile(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if string(got) != string(want) {
-			t.Fatalf("%s = %q, want %q", p, got, want)
-		}
-		exists, err := w.Exists(p)
-		if err != nil || !exists {
-			t.Fatalf("Exists(%s) after write = %v, %v; want true, nil", p, exists, err)
-		}
-	}
-}
-
-func TestWriter_ExclusiveCreateFailsWhenFileAppearsAfterCheck(t *testing.T) {
-	w := identityfile.NewWriter()
-	writes := map[string]func(string, []byte) error{
-		"private": w.WritePrivate,
-		"public":  w.WritePublic,
-	}
-	for name, write := range writes {
-		t.Run(name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "id_ed25519")
-			exists, err := w.Exists(path)
-			if err != nil || exists {
-				t.Fatalf("pre-check = %v, %v; want false, nil", exists, err)
-			}
-
-			// A racing process creates the target between the existence check and the write.
-			if err := os.WriteFile(path, []byte("racer"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-
-			err = write(path, []byte("exported"))
-			if !errors.Is(err, fs.ErrExist) {
-				t.Fatalf("expected fs.ErrExist, got %v", err)
-			}
-			got, readErr := os.ReadFile(path)
-			if readErr != nil {
-				t.Fatal(readErr)
-			}
-			if string(got) != "racer" {
-				t.Fatalf("racing file was overwritten: %q", got)
-			}
-		})
-	}
-}
-
-func TestWriter_MissingParentDirectoryIsNotCreated(t *testing.T) {
-	w := identityfile.NewWriter()
-	parent := filepath.Join(t.TempDir(), "missing")
-	if err := w.WritePrivate(filepath.Join(parent, "id_ed25519"), []byte("key\n")); err == nil {
-		t.Fatal("expected an error writing into a missing directory")
-	}
-	if _, err := os.Lstat(parent); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("missing parent directory was created (err=%v)", err)
-	}
-}
-
-func TestWriter_ExistsCountsDirectories(t *testing.T) {
-	w := identityfile.NewWriter()
-	dir := filepath.Join(t.TempDir(), "id_ed25519")
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	exists, err := w.Exists(dir)
-	if err != nil || !exists {
-		t.Fatalf("Exists(dir) = %v, %v; want true, nil", exists, err)
-	}
-}
-
-func TestWriter_EnsurePrivateDir(t *testing.T) {
-	w := identityfile.NewWriter()
-	base := t.TempDir()
-	dir := filepath.Join(base, ".ssh")
-
-	created, err := w.EnsurePrivateDir(dir)
-	if err != nil || !created {
-		t.Fatalf("first EnsurePrivateDir = %v, %v; want true, nil", created, err)
-	}
-	created, err = w.EnsurePrivateDir(dir)
-	if err != nil || created {
-		t.Fatalf("second EnsurePrivateDir = %v, %v; want false, nil", created, err)
-	}
-
-	file := filepath.Join(base, "file")
-	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.EnsurePrivateDir(file); err == nil {
-		t.Fatal("expected an error when a regular file occupies the directory path")
-	}
-
-	missingParent := filepath.Join(base, "missing")
-	if _, err := w.EnsurePrivateDir(filepath.Join(missingParent, ".ssh")); err == nil {
-		t.Fatal("expected an error when the parent directory is missing")
-	}
-	if _, err := os.Lstat(missingParent); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("missing parent directory was created (err=%v)", err)
-	}
-}
-
 func assertNoTempFiles(t *testing.T, dir string) {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
@@ -150,81 +25,230 @@ func assertNoTempFiles(t *testing.T, dir string) {
 	}
 }
 
-func TestWriter_StageAndCommitReplacesTargetsAtomically(t *testing.T) {
+func TestWriter_WriteKeypairNormalizesLineEndingsAndRefusesExistingTargets(t *testing.T) {
 	w := identityfile.NewWriter()
-	stagers := map[string]func(string, []byte) (app.StagedIdentityFile, error){
-		"private": w.StagePrivate,
-		"public":  w.StagePublic,
+	dir := t.TempDir()
+	privatePath := filepath.Join(dir, "id_ed25519")
+	publicPath := privatePath + ".pub"
+
+	createdDir, err := w.WriteKeypair(app.IdentityKeypairWrite{
+		PrivatePath: privatePath,
+		PrivateKey:  []byte("-----BEGIN OPENSSH PRIVATE KEY-----\r\nabc\r\n-----END OPENSSH PRIVATE KEY-----\r\n\r\n"),
+		PublicPath:  publicPath,
+		PublicKey:   []byte("ssh-ed25519 AAAA test@host\r\n"),
+	})
+	if err != nil {
+		t.Fatalf("WriteKeypair: %v", err)
 	}
-	for name, stageFn := range stagers {
-		t.Run(name+" over existing file", func(t *testing.T) {
-			dir := t.TempDir()
-			target := filepath.Join(dir, "id_ed25519")
-			if err := os.WriteFile(target, []byte("old"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-
-			staged, err := stageFn(target, []byte("new\n"))
-			if err != nil {
-				t.Fatalf("stage: %v", err)
-			}
-			if got, _ := os.ReadFile(target); string(got) != "old" {
-				t.Fatalf("target changed before commit: %q", got)
-			}
-			if err := staged.Commit(); err != nil {
-				t.Fatalf("commit: %v", err)
-			}
-			if got, _ := os.ReadFile(target); string(got) != "new\n" {
-				t.Fatalf("target after commit = %q, want %q", got, "new\n")
-			}
-			assertNoTempFiles(t, dir)
-		})
-
-		t.Run(name+" onto missing target", func(t *testing.T) {
-			dir := t.TempDir()
-			target := filepath.Join(dir, "id_ed25519")
-			staged, err := stageFn(target, []byte("new\n"))
-			if err != nil {
-				t.Fatalf("stage: %v", err)
-			}
-			if err := staged.Commit(); err != nil {
-				t.Fatalf("commit: %v", err)
-			}
-			if got, _ := os.ReadFile(target); string(got) != "new\n" {
-				t.Fatalf("target after commit = %q", got)
-			}
-			assertNoTempFiles(t, dir)
-		})
-
-		t.Run(name+" discard leaves target intact", func(t *testing.T) {
-			dir := t.TempDir()
-			target := filepath.Join(dir, "id_ed25519")
-			if err := os.WriteFile(target, []byte("old"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			staged, err := stageFn(target, []byte("new\n"))
-			if err != nil {
-				t.Fatalf("stage: %v", err)
-			}
-			if err := staged.Discard(); err != nil {
-				t.Fatalf("discard: %v", err)
-			}
-			if got, _ := os.ReadFile(target); string(got) != "old" {
-				t.Fatalf("target changed by discard: %q", got)
-			}
-			assertNoTempFiles(t, dir)
-		})
-
-		t.Run(name+" refuses a directory target", func(t *testing.T) {
-			dir := t.TempDir()
-			target := filepath.Join(dir, "id_ed25519")
-			if err := os.Mkdir(target, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := stageFn(target, []byte("new\n")); err == nil {
-				t.Fatal("expected staging over a directory to fail")
-			}
-			assertNoTempFiles(t, dir)
-		})
+	if createdDir != "" {
+		t.Fatalf("expected empty createdDir when EnsureDir is empty, got %q", createdDir)
 	}
+
+	wantPrivate := "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n"
+	wantPublic := "ssh-ed25519 AAAA test@host\n"
+	for path, want := range map[string]string{privatePath: wantPrivate, publicPath: wantPublic} {
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want {
+			t.Fatalf("%s = %q, want %q", filepath.Base(path), got, want)
+		}
+	}
+
+	// Re-exporting without Force fails with ErrIdentityFileExists and leaves both files untouched.
+	_, err = w.WriteKeypair(app.IdentityKeypairWrite{
+		PrivatePath: privatePath,
+		PrivateKey:  []byte("other-private"),
+		PublicPath:  publicPath,
+		PublicKey:   []byte("other-public"),
+	})
+	if !errors.Is(err, app.ErrIdentityFileExists) {
+		t.Fatalf("expected ErrIdentityFileExists, got %v", err)
+	}
+	if got, _ := os.ReadFile(privatePath); string(got) != wantPrivate {
+		t.Fatalf("existing private key was modified: %q", got)
+	}
+	if got, _ := os.ReadFile(publicPath); string(got) != wantPublic {
+		t.Fatalf("existing public key was modified: %q", got)
+	}
+}
+
+func TestWriter_WriteKeypairRefusesExistingPublicKeyBeforeWritingPrivateKey(t *testing.T) {
+	w := identityfile.NewWriter()
+	dir := t.TempDir()
+	privatePath := filepath.Join(dir, "id_ed25519")
+	publicPath := privatePath + ".pub"
+	if err := os.WriteFile(publicPath, []byte("preexisting-pub\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := w.WriteKeypair(app.IdentityKeypairWrite{
+		PrivatePath: privatePath,
+		PrivateKey:  []byte("new-private"),
+		PublicPath:  publicPath,
+		PublicKey:   []byte("new-public"),
+	})
+	if !errors.Is(err, app.ErrIdentityFileExists) {
+		t.Fatalf("expected ErrIdentityFileExists, got %v", err)
+	}
+	if _, statErr := os.Lstat(privatePath); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("private key should not have been created when public key already exists (err=%v)", statErr)
+	}
+}
+
+func TestWriter_WriteKeypairMissingParentDirectoryIsNotCreated(t *testing.T) {
+	w := identityfile.NewWriter()
+	parent := filepath.Join(t.TempDir(), "missing")
+	_, err := w.WriteKeypair(app.IdentityKeypairWrite{
+		PrivatePath: filepath.Join(parent, "id_ed25519"),
+		PrivateKey:  []byte("key"),
+	})
+	if err == nil {
+		t.Fatal("expected an error writing into a missing directory")
+	}
+	if _, statErr := os.Lstat(parent); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("missing parent directory was created (err=%v)", statErr)
+	}
+}
+
+func TestWriter_WriteKeypairEnsureDirLifecycleAndGuards(t *testing.T) {
+	w := identityfile.NewWriter()
+	base := t.TempDir()
+	sshDir := filepath.Join(base, ".ssh")
+
+	created, err := w.WriteKeypair(app.IdentityKeypairWrite{
+		PrivatePath: filepath.Join(sshDir, "id_ed25519"),
+		PrivateKey:  []byte("key-1"),
+		EnsureDir:   sshDir,
+	})
+	if err != nil || created != sshDir {
+		t.Fatalf("first WriteKeypair createdDir = %q, err = %v; want %q, nil", created, err, sshDir)
+	}
+
+	// Second export into the same existing directory reports createdDir == "".
+	created, err = w.WriteKeypair(app.IdentityKeypairWrite{
+		PrivatePath: filepath.Join(sshDir, "id_rsa"),
+		PrivateKey:  []byte("key-2"),
+		EnsureDir:   sshDir,
+	})
+	if err != nil || created != "" {
+		t.Fatalf("second WriteKeypair createdDir = %q, err = %v; want empty, nil", created, err)
+	}
+
+	// Regular file occupying EnsureDir fails cleanly.
+	file := filepath.Join(base, "file")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteKeypair(app.IdentityKeypairWrite{
+		PrivatePath: filepath.Join(file, "id_ed25519"),
+		PrivateKey:  []byte("key"),
+		EnsureDir:   file,
+	}); err == nil {
+		t.Fatal("expected an error when a regular file occupies EnsureDir")
+	}
+
+	// EnsureDir never creates a missing parent directory.
+	missingParent := filepath.Join(base, "missing")
+	if _, err := w.WriteKeypair(app.IdentityKeypairWrite{
+		PrivatePath: filepath.Join(missingParent, ".ssh", "id_ed25519"),
+		PrivateKey:  []byte("key"),
+		EnsureDir:   filepath.Join(missingParent, ".ssh"),
+	}); err == nil {
+		t.Fatal("expected an error when EnsureDir's parent directory is missing")
+	}
+	if _, statErr := os.Lstat(missingParent); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("missing parent directory was created (err=%v)", statErr)
+	}
+}
+
+func TestWriter_WriteKeypairForceAtomicallyReplacesAndRefusesDirectories(t *testing.T) {
+	w := identityfile.NewWriter()
+
+	t.Run("replaces existing private and public files cleanly", func(t *testing.T) {
+		dir := t.TempDir()
+		privatePath := filepath.Join(dir, "id_ed25519")
+		publicPath := privatePath + ".pub"
+		if err := os.WriteFile(privatePath, []byte("old-priv\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(publicPath, []byte("old-pub\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := w.WriteKeypair(app.IdentityKeypairWrite{
+			PrivatePath: privatePath,
+			PrivateKey:  []byte("new-priv"),
+			PublicPath:  publicPath,
+			PublicKey:   []byte("new-pub"),
+			Force:       true,
+		}); err != nil {
+			t.Fatalf("Force WriteKeypair: %v", err)
+		}
+		if got, _ := os.ReadFile(privatePath); string(got) != "new-priv\n" {
+			t.Fatalf("private = %q, want %q", got, "new-priv\n")
+		}
+		if got, _ := os.ReadFile(publicPath); string(got) != "new-pub\n" {
+			t.Fatalf("public = %q, want %q", got, "new-pub\n")
+		}
+		assertNoTempFiles(t, dir)
+	})
+
+	t.Run("force creates missing targets cleanly", func(t *testing.T) {
+		dir := t.TempDir()
+		privatePath := filepath.Join(dir, "id_ed25519")
+		publicPath := privatePath + ".pub"
+
+		if _, err := w.WriteKeypair(app.IdentityKeypairWrite{
+			PrivatePath: privatePath,
+			PrivateKey:  []byte("fresh-priv"),
+			PublicPath:  publicPath,
+			PublicKey:   []byte("fresh-pub"),
+			Force:       true,
+		}); err != nil {
+			t.Fatalf("Force WriteKeypair onto missing targets: %v", err)
+		}
+		if got, _ := os.ReadFile(privatePath); string(got) != "fresh-priv\n" {
+			t.Fatalf("private = %q, want %q", got, "fresh-priv\n")
+		}
+		assertNoTempFiles(t, dir)
+	})
+
+	t.Run("refuses directory target without leaving staged files or modifying originals", func(t *testing.T) {
+		dir := t.TempDir()
+		privatePath := filepath.Join(dir, "id_ed25519")
+		publicPath := privatePath + ".pub"
+		if err := os.WriteFile(privatePath, []byte("old-priv\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(publicPath, 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		// Without Force: directory counts as existing.
+		if _, err := w.WriteKeypair(app.IdentityKeypairWrite{
+			PrivatePath: privatePath,
+			PrivateKey:  []byte("new-priv"),
+			PublicPath:  publicPath,
+			PublicKey:   []byte("new-pub"),
+		}); !errors.Is(err, app.ErrIdentityFileExists) {
+			t.Fatalf("expected ErrIdentityFileExists on directory target, got %v", err)
+		}
+
+		// With Force: staging public over directory fails and discards staged private file, leaving old-priv intact.
+		if _, err := w.WriteKeypair(app.IdentityKeypairWrite{
+			PrivatePath: privatePath,
+			PrivateKey:  []byte("new-priv"),
+			PublicPath:  publicPath,
+			PublicKey:   []byte("new-pub"),
+			Force:       true,
+		}); err == nil {
+			t.Fatal("expected Force WriteKeypair over a directory target to fail")
+		}
+		if got, _ := os.ReadFile(privatePath); string(got) != "old-priv\n" {
+			t.Fatalf("original private key changed when public staging failed: %q", got)
+		}
+		assertNoTempFiles(t, dir)
+	})
 }

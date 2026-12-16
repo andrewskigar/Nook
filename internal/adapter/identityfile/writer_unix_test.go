@@ -22,11 +22,13 @@ func TestWriter_UnixModesAreExactRegardlessOfUmask(t *testing.T) {
 			w := identityfile.NewWriter()
 			dir := t.TempDir()
 			privatePath := filepath.Join(dir, "id_ed25519")
-			if err := w.WritePrivate(privatePath, []byte("key\n")); err != nil {
-				t.Fatalf("WritePrivate: %v", err)
-			}
-			if err := w.WritePublic(privatePath+".pub", []byte("pub\n")); err != nil {
-				t.Fatalf("WritePublic: %v", err)
+			if _, err := w.WriteKeypair(app.IdentityKeypairWrite{
+				PrivatePath: privatePath,
+				PrivateKey:  []byte("key\n"),
+				PublicPath:  privatePath + ".pub",
+				PublicKey:   []byte("pub\n"),
+			}); err != nil {
+				t.Fatalf("WriteKeypair: %v", err)
 			}
 
 			for path, want := range map[string]fs.FileMode{privatePath: 0o600, privatePath + ".pub": 0o644} {
@@ -49,9 +51,13 @@ func TestWriter_UnixPrivateDirModeIsExactRegardlessOfUmask(t *testing.T) {
 			defer syscall.Umask(old)
 
 			dir := filepath.Join(t.TempDir(), ".ssh")
-			created, err := identityfile.NewWriter().EnsurePrivateDir(dir)
-			if err != nil || !created {
-				t.Fatalf("EnsurePrivateDir = %v, %v; want true, nil", created, err)
+			created, err := identityfile.NewWriter().WriteKeypair(app.IdentityKeypairWrite{
+				PrivatePath: filepath.Join(dir, "id_ed25519"),
+				PrivateKey:  []byte("key\n"),
+				EnsureDir:   dir,
+			})
+			if err != nil || created != dir {
+				t.Fatalf("WriteKeypair EnsureDir = %q, %v; want %q, nil", created, err, dir)
 			}
 			info, err := os.Stat(dir)
 			if err != nil {
@@ -74,9 +80,13 @@ func TestWriter_EnsurePrivateDirAcceptsSymlinkedDirectoryUntouched(t *testing.T)
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	created, err := identityfile.NewWriter().EnsurePrivateDir(link)
-	if err != nil || created {
-		t.Fatalf("EnsurePrivateDir(symlink) = %v, %v; want false, nil", created, err)
+	created, err := identityfile.NewWriter().WriteKeypair(app.IdentityKeypairWrite{
+		PrivatePath: filepath.Join(link, "id_ed25519"),
+		PrivateKey:  []byte("key\n"),
+		EnsureDir:   link,
+	})
+	if err != nil || created != "" {
+		t.Fatalf("WriteKeypair(symlink EnsureDir) = %q, %v; want empty, nil", created, err)
 	}
 	info, err := os.Stat(target)
 	if err != nil {
@@ -102,17 +112,14 @@ func TestWriter_UnixReplacementTakesFinalModeNotTheOriginals(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for path, stageFn := range map[string]func(string, []byte) (app.StagedIdentityFile, error){
-		privatePath:          w.StagePrivate,
-		privatePath + ".pub": w.StagePublic,
-	} {
-		staged, err := stageFn(path, []byte("new\n"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := staged.Commit(); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := w.WriteKeypair(app.IdentityKeypairWrite{
+		PrivatePath: privatePath,
+		PrivateKey:  []byte("new\n"),
+		PublicPath:  privatePath + ".pub",
+		PublicKey:   []byte("new-pub\n"),
+		Force:       true,
+	}); err != nil {
+		t.Fatal(err)
 	}
 
 	for path, want := range map[string]fs.FileMode{privatePath: 0o600, privatePath + ".pub": 0o644} {

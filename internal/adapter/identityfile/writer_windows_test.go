@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/andrewskigar/nook/internal/adapter/identityfile"
+	"github.com/andrewskigar/nook/internal/app"
 )
 
 const (
@@ -114,11 +115,13 @@ func TestWriter_WindowsPrivateFileGetsProtectedOwnerOnlyDACL(t *testing.T) {
 	dir := looseDir(t)
 	w := identityfile.NewWriter()
 	privatePath := filepath.Join(dir, "id_ed25519")
-	if err := w.WritePrivate(privatePath, []byte("key\n")); err != nil {
-		t.Fatalf("WritePrivate: %v", err)
-	}
-	if err := w.WritePublic(privatePath+".pub", []byte("pub\n")); err != nil {
-		t.Fatalf("WritePublic: %v", err)
+	if _, err := w.WriteKeypair(app.IdentityKeypairWrite{
+		PrivatePath: privatePath,
+		PrivateKey:  []byte("key\n"),
+		PublicPath:  privatePath + ".pub",
+		PublicKey:   []byte("pub\n"),
+	}); err != nil {
+		t.Fatalf("WriteKeypair: %v", err)
 	}
 
 	assertOwnerOnly(t, privatePath, 0)
@@ -132,9 +135,13 @@ func TestWriter_WindowsPrivateFileGetsProtectedOwnerOnlyDACL(t *testing.T) {
 
 func TestWriter_WindowsPrivateDirGetsInheritableOwnerOnlyDACL(t *testing.T) {
 	dir := filepath.Join(looseDir(t), ".ssh")
-	created, err := identityfile.NewWriter().EnsurePrivateDir(dir)
-	if err != nil || !created {
-		t.Fatalf("EnsurePrivateDir = %v, %v; want true, nil", created, err)
+	created, err := identityfile.NewWriter().WriteKeypair(app.IdentityKeypairWrite{
+		PrivatePath: filepath.Join(dir, "id_ed25519"),
+		PrivateKey:  []byte("key\n"),
+		EnsureDir:   dir,
+	})
+	if err != nil || created != dir {
+		t.Fatalf("WriteKeypair EnsureDir = %q, %v; want %q, nil", created, err, dir)
 	}
 	assertOwnerOnly(t, dir, objectAndContainerInherit)
 
@@ -162,11 +169,11 @@ func TestWriter_WindowsReplacedPrivateKeyGetsOwnerOnlyDACL(t *testing.T) {
 		t.Fatalf("precondition: original should inherit Everyone read, got %v", sids(aces))
 	}
 
-	staged, err := identityfile.NewWriter().StagePrivate(target, []byte("new\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := staged.Commit(); err != nil {
+	if _, err := identityfile.NewWriter().WriteKeypair(app.IdentityKeypairWrite{
+		PrivatePath: target,
+		PrivateKey:  []byte("new\n"),
+		Force:       true,
+	}); err != nil {
 		t.Fatal(err)
 	}
 	assertOwnerOnly(t, target, 0)
