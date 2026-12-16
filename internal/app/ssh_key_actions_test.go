@@ -174,6 +174,32 @@ func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteO
 		t.Fatalf("AddEntry encrypted ECDSA failed: %v", err)
 	}
 
+	// On-demand RequestPassphrase callback supplies the passphrase in a single AddEntry call and wipes its buffer.
+	rawCallbackPass := []byte("ecdsa-pass-77")
+	callbackCalls := 0
+	if _, err := sess.AddEntry(ctx, app.AddEntryInput{
+		Title: "Prompted ECDSA",
+		Secret: &app.AddSSHKeyInput{
+			Source: app.ImportSSHKey{
+				PrivateKey: secret.NewBytes(ecdsaPEM),
+				RequestPassphrase: func() (*secret.Bytes, error) {
+					callbackCalls++
+					return secret.TakeBytes(rawCallbackPass), nil
+				},
+			},
+		},
+	}); err != nil {
+		t.Fatalf("AddEntry encrypted ECDSA via RequestPassphrase failed: %v", err)
+	}
+	if callbackCalls != 1 {
+		t.Fatalf("expected RequestPassphrase called once, got %d", callbackCalls)
+	}
+	for i, b := range rawCallbackPass {
+		if b != 0 {
+			t.Fatalf("expected RequestPassphrase buffer byte %d wiped, got %d", i, b)
+		}
+	}
+
 	// 4. Raw SQLite inspection: neither OPENSSH PRIVATE KEY header, passphrase, public key, nor fingerprint appear in plaintext on disk.
 	db, err := sql.Open("sqlite", h.vaultPath)
 	if err != nil {
