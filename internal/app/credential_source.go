@@ -72,20 +72,33 @@ func (g GenerateSSHKey) zero() {
 }
 
 // ImportSSHKey supplies an existing OpenSSH or PEM private key, with its key passphrase when it is encrypted.
+// When Passphrase is empty and the key requires a passphrase, RequestPassphrase (if set) is invoked once to supply
+// it without retrying the enclosing operation; ImportSSHKey zeroes the returned buffer before returning.
 type ImportSSHKey struct {
-	PrivateKey *secret.Bytes
-	Passphrase *secret.Bytes
+	PrivateKey        *secret.Bytes
+	Passphrase        *secret.Bytes
+	RequestPassphrase func() (*secret.Bytes, error)
 }
 
 func (i ImportSSHKey) acquireSSHKeyMaterial(codec SSHKeyCodec) (secret.SSHKeyMaterial, error) {
 	if i.PrivateKey == nil || i.PrivateKey.Len() == 0 {
 		return secret.SSHKeyMaterial{}, secret.ErrEmptySSHPrivateKey
 	}
-	publicKey, fingerprint, err := codec.ParsePrivateKey(i.PrivateKey, i.Passphrase)
+	pass := i.Passphrase
+	publicKey, fingerprint, err := codec.ParsePrivateKey(i.PrivateKey, pass)
+	if errors.Is(err, secret.ErrSSHPassphraseRequired) && (pass == nil || pass.Len() == 0) && i.RequestPassphrase != nil {
+		prompted, pErr := i.RequestPassphrase()
+		if pErr != nil {
+			return secret.SSHKeyMaterial{}, pErr
+		}
+		defer prompted.Zero()
+		pass = prompted
+		publicKey, fingerprint, err = codec.ParsePrivateKey(i.PrivateKey, pass)
+	}
 	if err != nil {
 		return secret.SSHKeyMaterial{}, err
 	}
-	return secret.NewSSHKeyMaterial(cloneSecret(i.PrivateKey), cloneSecret(i.Passphrase), publicKey, fingerprint)
+	return secret.NewSSHKeyMaterial(cloneSecret(i.PrivateKey), cloneSecret(pass), publicKey, fingerprint)
 }
 
 func (i ImportSSHKey) zero() {
