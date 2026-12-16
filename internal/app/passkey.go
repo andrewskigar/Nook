@@ -41,40 +41,17 @@ type PasskeyProvider interface {
 	AssertPRF(ctx context.Context, req PasskeyAssertion) (*secret.Bytes, error)
 }
 
-// PasskeySlotWrapper wraps a 256-bit Vault Key into a Passkey Key Slot using a 32-byte PRF secret.
-type PasskeySlotWrapper interface {
-	WrapPasskeySlot(
-		header vault.Header,
-		vaultKey *secret.Bytes,
-		slotID id.UUID,
-		label string,
-		params vault.PasskeyParams,
-		prfSecret *secret.Bytes,
-		now time.Time,
-	) (vault.KeySlot, error)
-}
-
-// PasskeySlotUnwrapper verifies and decrypts the 256-bit Vault Key from a Passkey Key Slot using a 32-byte PRF secret.
-type PasskeySlotUnwrapper interface {
-	UnwrapPasskeySlot(header vault.Header, slot vault.KeySlot, prfSecret *secret.Bytes) (*secret.Bytes, error)
-}
-
-// KeySlotAdder appends a newly enrolled Key Slot to an existing Vault.
-type KeySlotAdder interface {
-	AddKeySlot(ctx context.Context, path string, slot vault.KeySlot) error
-}
-
 func enrollPasskeyKeySlot(
 	ctx context.Context,
 	header vault.Header,
 	vaultKey *secret.Bytes,
 	label string,
 	provider PasskeyProvider,
-	wrapper PasskeySlotWrapper,
+	crypto VaultCrypto,
 	entropy EntropySource,
 	now time.Time,
 ) (vault.KeySlot, error) {
-	if provider == nil || wrapper == nil {
+	if provider == nil || crypto == nil {
 		return vault.KeySlot{}, errors.New("passkey enrollment is not configured")
 	}
 	if entropy == nil {
@@ -114,5 +91,5 @@ func enrollPasskeyKeySlot(
 		CredentialID: enrollment.CredentialID,
 		Salt:         salt,
 	}
-	return wrapper.WrapPasskeySlot(header, vaultKey, slotID, label, params, enrollment.PRFSecret, now)
+	return crypto.WrapPasskeySlot(header, vaultKey, slotID, label, params, enrollment.PRFSecret, now)
 }

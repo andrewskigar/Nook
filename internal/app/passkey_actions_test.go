@@ -74,25 +74,17 @@ func TestPasskeyActions_InitWithPasskeyMultiPasskeySelectionRevocationLockoutAnd
 		Parallelism: 1,
 	}))
 	passkeys := newFakePasskeyProvider()
-
-	openSession := func(ctx context.Context, path string, header vault.Header, vaultKey *secret.Bytes) (app.VaultSession, error) {
-		cipher, err := env.NewEntryCipher(header, vaultKey)
-		if err != nil {
-			return nil, err
-		}
-		return store.OpenSession(ctx, path, cipher)
-	}
+	nook := app.New(app.Config{
+		Store:    store,
+		Crypto:   env,
+		Passkeys: passkeys,
+		Clock:    clk,
+	})
 
 	vaultPath := filepath.Join(t.TempDir(), "passkey-vault.nook")
-	initAct := app.NewInitVault(store, env, rand.Reader, clk, app.WithInitPasskey(env, passkeys))
-	unlockAct := app.NewUnlockVault(app.NewVaultKeyAuthenticator(store, env, app.WithPasskeyAuthentication(env, passkeys)), openSession)
-	addEntryAct := app.NewAddEntry(rand.Reader, clk)
-	getEntryAct := app.NewGetEntry()
-	addPasskeyAct := app.NewAddPasskeySlot(app.NewVaultKeyAuthenticator(store, env, app.WithPasskeyAuthentication(env, passkeys)), store, env, passkeys, rand.Reader, clk)
-	removeSlotAct := app.NewRemoveKeySlot()
 
 	// 1. InitVault with --with-passkey creates both Master Password KeySlot and initial Passkey KeySlot!
-	initOut, err := initAct.Execute(ctx, app.InitVaultInput{
+	initOut, err := nook.InitVault(ctx, app.InitVaultInput{
 		Path:           vaultPath,
 		MasterPassword: secret.NewString("master-pw-1"),
 		EnrollPasskey:  true,
@@ -106,14 +98,14 @@ func TestPasskeyActions_InitWithPasskeyMultiPasskeySelectionRevocationLockoutAnd
 	}
 
 	// Add an Entry while unlocked via Master Password.
-	pwSess, err := unlockAct.Execute(ctx, app.UnlockVaultInput{
+	pwSess, err := nook.UnlockVault(ctx, app.UnlockVaultInput{
 		Path:       vaultPath,
 		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-pw-1")},
 	})
 	if err != nil {
 		t.Fatalf("UnlockVault via Master Password: %v", err)
 	}
-	if _, err := addEntryAct.Execute(ctx, pwSess, app.AddEntryInput{
+	if _, err := pwSess.AddEntry(ctx, app.AddEntryInput{
 		Title:    "GitHub",
 		Username: "andrew",
 		Secret:   &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("shared-vault-secret-99")}},
@@ -123,26 +115,26 @@ func TestPasskeyActions_InitWithPasskeyMultiPasskeySelectionRevocationLockoutAnd
 	_ = pwSess.Close()
 
 	// 2. Unlock via Passkey (single Passkey enrolled -> auto-selected!) and verify identical Entry decrypts!
-	pkSess, err := unlockAct.Execute(ctx, app.UnlockVaultInput{
+	pkSess, err := nook.UnlockVault(ctx, app.UnlockVaultInput{
 		Path:       vaultPath,
 		Credential: app.PasskeyCredential{},
 	})
 	if err != nil {
 		t.Fatalf("UnlockVault via single Passkey failed: %v", err)
 	}
-	got, err := getEntryAct.Execute(ctx, pkSess, app.GetEntryInput{Selector: "GitHub"})
+	got, err := pkSess.GetEntry(ctx, "GitHub")
 	if err != nil {
 		t.Fatalf("GetEntry via Passkey session failed: %v", err)
 	}
-	if got.Entry.Secret.(*secret.Login).Password.UnsafeString() != "shared-vault-secret-99" {
+	if got.Secret.(*secret.Login).Password.UnsafeString() != "shared-vault-secret-99" {
 		t.Fatal("expected Passkey unlock to decrypt identical Entry Secret")
 	}
-	got.Entry.Zero()
+	got.Zero()
 	_ = pkSess.Close()
 
 	// 3. Wrong PRF secret output from authenticator must fail cleanly with ErrInvalidUnlockCredential!
 	passkeys.corruptPRF = true
-	if _, err := unlockAct.Execute(ctx, app.UnlockVaultInput{
+	if _, err := nook.UnlockVault(ctx, app.UnlockVaultInput{
 		Path:       vaultPath,
 		Credential: app.PasskeyCredential{},
 	}); !errors.Is(err, app.ErrInvalidUnlockCredential) {
@@ -152,7 +144,7 @@ func TestPasskeyActions_InitWithPasskeyMultiPasskeySelectionRevocationLockoutAnd
 
 	// 4. Enroll a second Passkey ("YubiKey 5C") while authenticating via the first Passkey!
 	clk.now = t0.Add(5 * time.Minute)
-	secondPK, err := addPasskeyAct.Execute(ctx, app.AddPasskeySlotInput{
+	secondPK, err := nook.AddPasskeySlot(ctx, app.AddPasskeySlotInput{
 		Path:       vaultPath,
 		Credential: app.PasskeyCredential{},
 		Label:      "YubiKey 5C",
@@ -164,14 +156,14 @@ func TestPasskeyActions_InitWithPasskeyMultiPasskeySelectionRevocationLockoutAnd
 	// With 2 Passkeys enrolled, unlocking with a PasskeyCredential and no Selector returns AmbiguousKeySlotError;
 	// specifying a Selector by label or ShortID unlocks cleanly!
 	var ambSlotErr *vault.AmbiguousKeySlotError
-	if _, err := unlockAct.Execute(ctx, app.UnlockVaultInput{
+	if _, err := nook.UnlockVault(ctx, app.UnlockVaultInput{
 		Path:       vaultPath,
 		Credential: app.PasskeyCredential{},
 	}); !errors.As(err, &ambSlotErr) || len(ambSlotErr.Matches) != 2 {
 		t.Fatalf("expected AmbiguousKeySlotError when 2 Passkey slots exist without selector, got %v", err)
 	}
 
-	yubiSess, err := unlockAct.Execute(ctx, app.UnlockVaultInput{
+	yubiSess, err := nook.UnlockVault(ctx, app.UnlockVaultInput{
 		Path:       vaultPath,
 		Credential: app.PasskeyCredential{Selector: "yubikey 5c"},
 	})
@@ -182,20 +174,20 @@ func TestPasskeyActions_InitWithPasskeyMultiPasskeySelectionRevocationLockoutAnd
 	// 5. Revoke "Windows Hello", then revoke "Master Password", leaving ONLY "YubiKey 5C":
 	//    - revoked "Windows Hello" and revoked "Master Password" both fail unlock,
 	//    - attempting to remove "YubiKey 5C" (now the last remaining Key Slot!) fails with ErrLastKeySlot!
-	if _, err := removeSlotAct.Execute(ctx, yubiSess, app.RemoveKeySlotInput{Selector: "Windows Hello"}); err != nil {
+	if _, err := yubiSess.RemoveKeySlot(ctx, app.RemoveKeySlotInput{Selector: "Windows Hello"}); err != nil {
 		t.Fatalf("RemoveKeySlot Windows Hello failed: %v", err)
 	}
-	if _, err := unlockAct.Execute(ctx, app.UnlockVaultInput{
+	if _, err := nook.UnlockVault(ctx, app.UnlockVaultInput{
 		Path:       vaultPath,
 		Credential: app.PasskeyCredential{Selector: "Windows Hello"},
 	}); err == nil {
 		t.Fatal("expected revoked Windows Hello Passkey slot to fail unlock")
 	}
 
-	if _, err := removeSlotAct.Execute(ctx, yubiSess, app.RemoveKeySlotInput{Selector: initOut.KeySlotID.String()}); err != nil {
+	if _, err := yubiSess.RemoveKeySlot(ctx, app.RemoveKeySlotInput{Selector: initOut.KeySlotID.String()}); err != nil {
 		t.Fatalf("RemoveKeySlot Master Password failed: %v", err)
 	}
-	if _, err := removeSlotAct.Execute(ctx, yubiSess, app.RemoveKeySlotInput{Selector: secondPK.KeySlot.ShortID()}); !errors.Is(err, vault.ErrLastKeySlot) {
+	if _, err := yubiSess.RemoveKeySlot(ctx, app.RemoveKeySlotInput{Selector: secondPK.KeySlot.ShortID()}); !errors.Is(err, vault.ErrLastKeySlot) {
 		t.Fatalf("expected ErrLastKeySlot removing sole remaining Passkey slot, got %v", err)
 	}
 	_ = yubiSess.Close()

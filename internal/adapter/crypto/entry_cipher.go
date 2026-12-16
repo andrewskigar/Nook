@@ -12,6 +12,7 @@ import (
 	"golang.org/x/crypto/chacha20poly1305"
 
 	"github.com/andrewskigar/nook/internal/adapter/entrycodec"
+	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/secret"
@@ -39,6 +40,14 @@ type EntryCipher struct {
 	metaKey       []byte
 	secretKey     []byte
 	closed        bool
+}
+
+// Compile-time check that Envelope satisfies app.VaultCrypto.
+var _ app.VaultCrypto = (*Envelope)(nil)
+
+// OpenEntryCipher derives HKDF-separated Metadata and Secret subkeys and returns them behind app.EntryCipher.
+func (e *Envelope) OpenEntryCipher(header vault.Header, vaultKey *secret.Bytes) (app.EntryCipher, error) {
+	return e.NewEntryCipher(header, vaultKey)
 }
 
 // NewEntryCipher derives distinct 256-bit HKDF-SHA256 Metadata and Secret subkeys from vaultKey.

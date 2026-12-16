@@ -60,10 +60,6 @@ func newKeyListCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command 
 		Short: "List all Key Slots enrolled on the Vault",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if deps.Actions.ListKeySlots == nil {
-				return errors.New("list key slots action is not configured")
-			}
-
 			stdinBuf := bufio.NewReader(deps.In)
 			sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, stdinBuf, flags.passwordStdin || flags.masterPasswordStdin)
 			if err != nil {
@@ -71,20 +67,20 @@ func newKeyListCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command 
 			}
 			defer func() { _ = sess.Close() }()
 
-			out, err := deps.Actions.ListKeySlots.Execute(cmd.Context(), sess)
+			slots, err := sess.ListKeySlots(cmd.Context())
 			if err != nil {
 				return err
 			}
 
 			if flags.asJSON {
-				rows := make([]keySlotSummaryJSON, 0, len(out.Slots))
-				for _, s := range out.Slots {
+				rows := make([]keySlotSummaryJSON, 0, len(slots))
+				for _, s := range slots {
 					rows = append(rows, toKeySlotSummaryJSON(s))
 				}
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(rows)
 			}
 
-			return writeKeySlotsTable(cmd.OutOrStdout(), out.Slots)
+			return writeKeySlotsTable(cmd.OutOrStdout(), slots)
 		},
 	}
 
@@ -111,8 +107,8 @@ func newKeyAddPasskeyCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Co
 		Short: "Enroll a hardware or platform Passkey Key Slot (FIDO2 PRF / hmac-secret)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if deps.Actions.AddPasskeySlot == nil {
-				return errors.New("add passkey slot action is not configured")
+			if deps.App == nil {
+				return errors.New("nook application is not configured")
 			}
 
 			vaultPath, err := resolveVaultPath(rootOpts.vaultPath, deps.Getenv)
@@ -125,7 +121,7 @@ func newKeyAddPasskeyCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Co
 				return err
 			}
 
-			out, err := deps.Actions.AddPasskeySlot.Execute(cmd.Context(), app.AddPasskeySlotInput{
+			out, err := deps.App.AddPasskeySlot(cmd.Context(), app.AddPasskeySlotInput{
 				Path:       vaultPath,
 				Credential: cred,
 				Label:      flags.label,
@@ -171,8 +167,8 @@ func newKeyChangePasswordCommand(deps Dependencies, rootOpts *rootOptions) *cobr
 		Short: "Rotate the Vault's Master Password without re-encrypting Entries",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if deps.Actions.ChangeMasterPassword == nil {
-				return errors.New("change master password action is not configured")
+			if deps.App == nil {
+				return errors.New("nook application is not configured")
 			}
 
 			vaultPath, err := resolveVaultPath(rootOpts.vaultPath, deps.Getenv)
@@ -204,7 +200,7 @@ func newKeyChangePasswordCommand(deps Dependencies, rootOpts *rootOptions) *cobr
 
 			shortNewPw := vault.IsShortMasterPassword(newPw)
 
-			out, err := deps.Actions.ChangeMasterPassword.Execute(cmd.Context(), app.ChangeMasterPasswordInput{
+			out, err := deps.App.ChangeMasterPassword(cmd.Context(), app.ChangeMasterPasswordInput{
 				Path:              vaultPath,
 				Credential:        cred,
 				NewMasterPassword: newPw,
@@ -258,10 +254,6 @@ func newKeyRemoveCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Comman
 		Short: "Revoke a Key Slot by UUIDv7, unique ID prefix, or label",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if deps.Actions.RemoveKeySlot == nil {
-				return errors.New("remove key slot action is not configured")
-			}
-
 			stdinBuf := bufio.NewReader(deps.In)
 			sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, stdinBuf, flags.passwordStdin || flags.masterPasswordStdin)
 			if err != nil {
@@ -282,7 +274,7 @@ func newKeyRemoveCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Comman
 				}
 			}
 
-			out, err := deps.Actions.RemoveKeySlot.Execute(cmd.Context(), sess, app.RemoveKeySlotInput{
+			out, err := sess.RemoveKeySlot(cmd.Context(), app.RemoveKeySlotInput{
 				Selector: args[0],
 				Confirm:  confirmFn,
 			})

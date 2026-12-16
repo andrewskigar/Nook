@@ -109,8 +109,8 @@ func newGenerateCommand(deps Dependencies) *cobra.Command {
 		Short: "Generate a random password or multi-word Passphrase without unlocking a Vault",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if deps.Actions.GeneratePassword == nil {
-				return errors.New("generate password action is not configured")
+			if deps.App == nil {
+				return errors.New("nook application is not configured")
 			}
 			if flags.clip && flags.asJSON {
 				return errors.New("cannot combine --clip and --json")
@@ -127,7 +127,7 @@ func newGenerateCommand(deps Dependencies) *cobra.Command {
 				return err
 			}
 
-			out, err := deps.Actions.GeneratePassword.Execute(cmd.Context(), app.GeneratePasswordInput{
+			out, err := deps.App.GeneratePassword(cmd.Context(), app.GeneratePasswordInput{
 				Policy: policy,
 			})
 			if err != nil {

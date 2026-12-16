@@ -3,7 +3,6 @@ package cli_test
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -45,9 +44,7 @@ func (f *fakeClipboard) externalWrite(text string) {
 
 func newTestDeps(out, errOut *bytes.Buffer, clip cli.Clipboard) cli.Dependencies {
 	return cli.Dependencies{
-		Actions: app.Actions{
-			GeneratePassword: app.NewGeneratePassword(rand.Reader),
-		},
+		App:       app.New(app.Config{}),
 		Clipboard: clip,
 		In:        strings.NewReader(""),
 		Out:       out,

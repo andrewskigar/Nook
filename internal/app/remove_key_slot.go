@@ -10,9 +10,6 @@ import (
 // ErrKeySlotRemovalAborted reports that the user declined interactive Key Slot removal confirmation.
 var ErrKeySlotRemovalAborted = errors.New("key slot removal aborted by user")
 
-// RemoveKeySlot is the Usecase Action that revokes a Key Slot while enforcing the last-slot lockout invariant.
-type RemoveKeySlot struct{}
-
 // RemoveKeySlotInput specifies the target Key Slot selector and optional interactive confirmation callback.
 type RemoveKeySlotInput struct {
 	Selector string
@@ -24,21 +21,17 @@ type RemoveKeySlotOutput struct {
 	Removed vault.KeySlotSummary
 }
 
-// NewRemoveKeySlot constructs a RemoveKeySlot Action.
-func NewRemoveKeySlot() *RemoveKeySlot {
-	return &RemoveKeySlot{}
-}
-
-// Execute resolves the target Key Slot, verifies removing it will not lock the Vault, seeks confirmation if configured, and removes it.
-func (a *RemoveKeySlot) Execute(ctx context.Context, session VaultSession, in RemoveKeySlotInput) (RemoveKeySlotOutput, error) {
+// RemoveKeySlot resolves the target Key Slot, verifies removing it will not lock the Vault,
+// seeks confirmation if configured, and removes it.
+func (s *VaultSession) RemoveKeySlot(ctx context.Context, in RemoveKeySlotInput) (RemoveKeySlotOutput, error) {
 	if err := ctx.Err(); err != nil {
 		return RemoveKeySlotOutput{}, err
 	}
-	if session == nil {
-		return RemoveKeySlotOutput{}, errors.New("unlocked vault session is required")
+	if s == nil || s.store == nil {
+		return RemoveKeySlotOutput{}, errNilSession
 	}
 
-	slots, err := session.ListKeySlots(ctx)
+	slots, err := s.store.ListKeySlots(ctx)
 	if err != nil {
 		return RemoveKeySlotOutput{}, err
 	}
@@ -62,7 +55,7 @@ func (a *RemoveKeySlot) Execute(ctx context.Context, session VaultSession, in Re
 		}
 	}
 
-	if err := session.RemoveKeySlot(ctx, matched.ID); err != nil {
+	if err := s.store.RemoveKeySlot(ctx, matched.ID); err != nil {
 		return RemoveKeySlotOutput{}, err
 	}
 

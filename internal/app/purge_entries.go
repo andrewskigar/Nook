@@ -11,9 +11,6 @@ import (
 // ErrPurgeAborted reports that the user declined interactive Purge confirmation.
 var ErrPurgeAborted = errors.New("purge aborted by user")
 
-// PurgeEntries is the Usecase Action that irreversibly removes one or all Trashed Entries from a Vault.
-type PurgeEntries struct{}
-
 // PurgeEntriesInput targets either a single Trashed Entry via Selector or all Trashed Entries via AllTrashed.
 type PurgeEntriesInput struct {
 	Selector   string
@@ -26,18 +23,14 @@ type PurgeEntriesOutput struct {
 	Purged []entry.Metadata
 }
 
-// NewPurgeEntries constructs a PurgeEntries Action.
-func NewPurgeEntries() *PurgeEntries {
-	return &PurgeEntries{}
-}
-
-// Execute validates that target Entries are in the Trashed state, optionally seeks confirmation, and permanently deletes them.
-func (a *PurgeEntries) Execute(ctx context.Context, session VaultSession, in PurgeEntriesInput) (PurgeEntriesOutput, error) {
+// PurgeEntries validates that target Entries are in the Trashed state, optionally seeks confirmation,
+// and permanently removes them from the Vault.
+func (s *VaultSession) PurgeEntries(ctx context.Context, in PurgeEntriesInput) (PurgeEntriesOutput, error) {
 	if err := ctx.Err(); err != nil {
 		return PurgeEntriesOutput{}, err
 	}
-	if session == nil {
-		return PurgeEntriesOutput{}, errors.New("unlocked vault session is required")
+	if s == nil || s.store == nil {
+		return PurgeEntriesOutput{}, errNilSession
 	}
 	if in.AllTrashed && in.Selector != "" {
 		return PurgeEntriesOutput{}, errors.New("cannot specify both an Entry selector and --all")
@@ -46,7 +39,7 @@ func (a *PurgeEntries) Execute(ctx context.Context, session VaultSession, in Pur
 		return PurgeEntriesOutput{}, entry.ErrEmptySelector
 	}
 
-	metas, err := session.ListMetadata(ctx)
+	metas, err := s.store.ListMetadata(ctx)
 	if err != nil {
 		return PurgeEntriesOutput{}, err
 	}
@@ -82,7 +75,7 @@ func (a *PurgeEntries) Execute(ctx context.Context, session VaultSession, in Pur
 	for _, t := range targets {
 		ids = append(ids, t.ID)
 	}
-	if err := session.DeleteEntries(ctx, ids); err != nil {
+	if err := s.store.DeleteEntries(ctx, ids); err != nil {
 		return PurgeEntriesOutput{}, err
 	}
 	return PurgeEntriesOutput{Purged: targets}, nil

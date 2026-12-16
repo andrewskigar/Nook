@@ -44,10 +44,6 @@ func newSSHExportCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Comman
 			"Retrieve a key passphrase separately with `nook get <selector> --field passphrase`.",
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if deps.Actions.ExportSSHKey == nil {
-				return errors.New("ssh export action is not configured")
-			}
-
 			in := app.ExportSSHKeyInput{
 				Selector:      args[0],
 				IncludePublic: !flags.noPublic,
@@ -75,7 +71,7 @@ func newSSHExportCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Comman
 				_ = sess.Close()
 			}()
 
-			out, err := deps.Actions.ExportSSHKey.Execute(cmd.Context(), sess, in)
+			out, err := sess.ExportSSHKey(cmd.Context(), in)
 			if err != nil {
 				if errors.Is(err, app.ErrIdentityFileExists) {
 					return fmt.Errorf("%w (pass --force to overwrite)", err)

@@ -22,26 +22,30 @@ type fixedClock struct {
 
 func (c fixedClock) Now() time.Time { return c.now }
 
-func newTestInitVaultAction(now time.Time) (*app.InitVault, *sqlite.Store, *crypto.Envelope) {
+func newTestNook(now time.Time) (*app.Nook, *sqlite.Store, *crypto.Envelope) {
 	store := sqlite.NewStore()
 	env := crypto.NewEnvelope(rand.Reader, crypto.WithArgon2Params(vault.Argon2Params{
 		MemoryKiB:   vault.MinArgon2MemoryKiB,
 		Iterations:  1,
 		Parallelism: 1,
 	}))
-	action := app.NewInitVault(store, env, rand.Reader, fixedClock{now: now})
-	return action, store, env
+	nook := app.New(app.Config{
+		Store:  store,
+		Crypto: env,
+		Clock:  fixedClock{now: now},
+	})
+	return nook, store, env
 }
 
 func TestInitVault_CreatesEncryptedVaultAndZeroesMasterPassword(t *testing.T) {
 	now := time.Date(2026, 12, 7, 18, 0, 0, 0, time.UTC)
-	action, store, env := newTestInitVaultAction(now)
+	nook, store, env := newTestNook(now)
 
 	vaultPath := filepath.Join(t.TempDir(), "sub", "vault.nook")
 	rawPasswordBuf := []byte("correct-horse-battery-staple")
 	masterPw := secret.TakeBytes(rawPasswordBuf)
 
-	out, err := action.Execute(context.Background(), app.InitVaultInput{
+	out, err := nook.InitVault(context.Background(), app.InitVaultInput{
 		Path:           vaultPath,
 		MasterPassword: masterPw,
 	})
@@ -50,7 +54,7 @@ func TestInitVault_CreatesEncryptedVaultAndZeroesMasterPassword(t *testing.T) {
 	}
 
 	if !masterPw.IsZeroed() {
-		t.Fatal("expected MasterPassword container to be zeroed before Execute returns")
+		t.Fatal("expected MasterPassword container to be zeroed before InitVault returns")
 	}
 	for i, b := range rawPasswordBuf {
 		if b != 0 {
@@ -84,10 +88,10 @@ func TestInitVault_CreatesEncryptedVaultAndZeroesMasterPassword(t *testing.T) {
 
 func TestInitVault_RejectsEmptyPasswordBeforeCreatingFileAndRefusesOverwrite(t *testing.T) {
 	now := time.Date(2026, 12, 7, 18, 0, 0, 0, time.UTC)
-	action, store, _ := newTestInitVaultAction(now)
+	nook, store, _ := newTestNook(now)
 
 	vaultPath := filepath.Join(t.TempDir(), "vault.nook")
-	_, err := action.Execute(context.Background(), app.InitVaultInput{
+	_, err := nook.InitVault(context.Background(), app.InitVaultInput{
 		Path:           vaultPath,
 		MasterPassword: secret.NewString(""),
 	})
@@ -98,7 +102,7 @@ func TestInitVault_RejectsEmptyPasswordBeforeCreatingFileAndRefusesOverwrite(t *
 		t.Fatalf("expected no Vault file created on empty password, got stat err: %v", statErr)
 	}
 
-	firstOut, err := action.Execute(context.Background(), app.InitVaultInput{
+	firstOut, err := nook.InitVault(context.Background(), app.InitVaultInput{
 		Path:           vaultPath,
 		MasterPassword: secret.NewString("first-password"),
 	})
@@ -106,7 +110,7 @@ func TestInitVault_RejectsEmptyPasswordBeforeCreatingFileAndRefusesOverwrite(t *
 		t.Fatalf("first InitVault failed: %v", err)
 	}
 
-	_, err = action.Execute(context.Background(), app.InitVaultInput{
+	_, err = nook.InitVault(context.Background(), app.InitVaultInput{
 		Path:           vaultPath,
 		MasterPassword: secret.NewString("second-password"),
 	})

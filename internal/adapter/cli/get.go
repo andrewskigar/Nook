@@ -12,7 +12,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 )
@@ -39,9 +38,6 @@ func newGetCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 		Short: "Retrieve an Entry by UUIDv7, unique ID prefix, or Title",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if deps.Actions.GetEntry == nil {
-				return errors.New("get entry action is not configured")
-			}
 			if err := validateGetModeFlags(flags); err != nil {
 				return err
 			}
@@ -65,17 +61,15 @@ func newGetCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			}
 			defer closeSession()
 
-			out, err := deps.Actions.GetEntry.Execute(cmd.Context(), sess, app.GetEntryInput{
-				Selector: args[0],
-			})
+			ent, err := sess.GetEntry(cmd.Context(), args[0])
 			if err != nil {
 				return err
 			}
-			defer out.Entry.Zero()
+			defer ent.Zero()
 
-			fields := out.Entry.Secret.Fields(deps.Clock.Now().UTC())
+			fields := ent.Secret.Fields(deps.Clock.Now().UTC())
 			if flags.history && !fields.KeepsHistory {
-				return fmt.Errorf("%w: rotation history is not supported for %q entries", entry.ErrKindMismatch, out.Entry.Metadata.Kind)
+				return fmt.Errorf("%w: rotation history is not supported for %q entries", entry.ErrKindMismatch, ent.Metadata.Kind)
 			}
 
 			if flags.clip {
@@ -89,9 +83,9 @@ func newGetCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				)
 				if strings.TrimSpace(flags.field) != "" {
 					label = strings.ToLower(strings.TrimSpace(flags.field))
-					f, ok := out.Entry.Metadata.LookupField(fields, flags.field)
+					f, ok := ent.Metadata.LookupField(fields, flags.field)
 					if !ok {
-						return fmt.Errorf("unknown Entry field %q for kind %q", flags.field, out.Entry.Metadata.Kind)
+						return fmt.Errorf("unknown Entry field %q for kind %q", flags.field, ent.Metadata.Kind)
 					}
 					val = f.Reveal()
 					sensitive = f.IsSensitive()
@@ -101,9 +95,9 @@ func newGetCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 					val = primary.Reveal()
 					sensitive = primary.IsSensitive()
 				}
-				entryTitle := out.Entry.Metadata.Title
+				entryTitle := ent.Metadata.Title
 				clearFn, err := deps.Clipboard.Write(val, sensitive)
-				out.Entry.Zero()
+				ent.Zero()
 				closeSession()
 				if err != nil {
 					return fmt.Errorf("copy %s to clipboard: %w", label, err)
@@ -118,14 +112,14 @@ func newGetCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			}
 
 			if flags.field != "" {
-				return writeSingleEntryField(cmd.OutOrStdout(), out.Entry.Metadata, fields, flags.field, flags.noNewline)
+				return writeSingleEntryField(cmd.OutOrStdout(), ent.Metadata, fields, flags.field, flags.noNewline)
 			}
 
 			if flags.asJSON {
-				return writeEntryJSON(cmd.OutOrStdout(), out.Entry.Metadata, fields, flags.history)
+				return writeEntryJSON(cmd.OutOrStdout(), ent.Metadata, fields, flags.history)
 			}
 
-			return writeHumanEntrySummary(cmd.OutOrStdout(), out.Entry.Metadata, fields, flags.reveal, flags.history)
+			return writeHumanEntrySummary(cmd.OutOrStdout(), ent.Metadata, fields, flags.reveal, flags.history)
 		},
 	}
 

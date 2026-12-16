@@ -2,41 +2,27 @@ package app
 
 import (
 	"context"
-	"errors"
 
 	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
-// ListKeySlots is the Usecase Action that lists enrolled Key Slot summaries on an unlocked Vault without exposing salts or wrapped keys.
-type ListKeySlots struct{}
-
-// ListKeySlotsOutput carries public KeySlotSummary items safe for display or serialization.
-type ListKeySlotsOutput struct {
-	Slots []vault.KeySlotSummary
-}
-
-// NewListKeySlots constructs a ListKeySlots Action.
-func NewListKeySlots() *ListKeySlots {
-	return &ListKeySlots{}
-}
-
-// Execute loads enrolled Key Slots from session and projects each into a KeySlotSummary.
-func (a *ListKeySlots) Execute(ctx context.Context, session VaultSession) (ListKeySlotsOutput, error) {
+// ListKeySlots loads enrolled Key Slots from the unlocked Vault and projects each into a public KeySlotSummary.
+func (s *VaultSession) ListKeySlots(ctx context.Context) ([]vault.KeySlotSummary, error) {
 	if err := ctx.Err(); err != nil {
-		return ListKeySlotsOutput{}, err
+		return nil, err
 	}
-	if session == nil {
-		return ListKeySlotsOutput{}, errors.New("unlocked vault session is required")
+	if s == nil || s.store == nil {
+		return nil, errNilSession
 	}
 
-	slots, err := session.ListKeySlots(ctx)
+	slots, err := s.store.ListKeySlots(ctx)
 	if err != nil {
-		return ListKeySlotsOutput{}, err
+		return nil, err
 	}
 
 	summaries := make([]vault.KeySlotSummary, 0, len(slots))
-	for _, s := range slots {
-		summaries = append(summaries, s.Summary())
+	for _, slot := range slots {
+		summaries = append(summaries, slot.Summary())
 	}
-	return ListKeySlotsOutput{Slots: summaries}, nil
+	return summaries, nil
 }

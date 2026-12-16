@@ -77,8 +77,8 @@ func newCLIVaultHarness(t *testing.T, masterPassword string) cliVaultHarness {
 		Parallelism: 1,
 	}))
 	vaultPath := filepath.Join(t.TempDir(), "cli.nook")
-	initAct := app.NewInitVault(store, env, rand.Reader, app.SystemClock{})
-	if _, err := initAct.Execute(context.Background(), app.InitVaultInput{
+	nook := app.New(app.Config{Store: store, Crypto: env})
+	if _, err := nook.InitVault(context.Background(), app.InitVaultInput{
 		Path:           vaultPath,
 		MasterPassword: secret.NewString(masterPassword),
 	}); err != nil {
@@ -93,13 +93,6 @@ func newCLIVaultHarness(t *testing.T, masterPassword string) cliVaultHarness {
 }
 
 func (h cliVaultHarness) deps(in string, out, errOut *bytes.Buffer, prompter cli.SecretPrompter, clip cli.Clipboard) cli.Dependencies {
-	openSession := func(ctx context.Context, path string, header vault.Header, vaultKey *secret.Bytes) (app.VaultSession, error) {
-		cipher, err := h.env.NewEntryCipher(header, vaultKey)
-		if err != nil {
-			return nil, err
-		}
-		return h.store.OpenSession(ctx, path, cipher)
-	}
 	if clip == nil {
 		clip = &fakeClipboard{}
 	}
@@ -107,27 +100,15 @@ func (h cliVaultHarness) deps(in string, out, errOut *bytes.Buffer, prompter cli
 	if clk == nil {
 		clk = app.SystemClock{}
 	}
-	auth := app.NewVaultKeyAuthenticator(h.store, h.env, app.WithPasskeyAuthentication(h.env, h.passkeys))
+	nook := app.New(app.Config{
+		Store:         h.store,
+		Crypto:        h.env,
+		Passkeys:      h.passkeys,
+		IdentityFiles: identityfile.NewWriter(),
+		Clock:         clk,
+	})
 	return cli.Dependencies{
-		Actions: app.Actions{
-			GeneratePassword:        app.NewGeneratePassword(rand.Reader),
-			InitVault:               app.NewInitVault(h.store, h.env, rand.Reader, clk, app.WithInitPasskey(h.env, h.passkeys)),
-			UnlockVault:             app.NewUnlockVault(auth, openSession),
-			AddEntry:                app.NewAddEntry(rand.Reader, clk, app.WithAddEntrySSHCodec(h.env)),
-			GetEntry:                app.NewGetEntry(),
-			ListEntries:             app.NewListEntries(),
-			UpdateEntry:             app.NewUpdateEntry(rand.Reader, clk, app.WithUpdateEntrySSHCodec(h.env)),
-			ArchiveEntry:            app.NewArchiveEntry(clk),
-			DeleteEntry:             app.NewDeleteEntry(clk),
-			RestoreEntry:            app.NewRestoreEntry(clk),
-			PurgeEntries:            app.NewPurgeEntries(),
-			ListKeySlots:            app.NewListKeySlots(),
-			AddPasskeySlot:          app.NewAddPasskeySlot(auth, h.store, h.env, h.passkeys, rand.Reader, clk),
-			ChangeMasterPassword:    app.NewChangeMasterPassword(auth, h.store, h.env, clk),
-			RemoveKeySlot:           app.NewRemoveKeySlot(),
-			ExportSSHKey:            app.NewExportSSHKey(identityfile.NewWriter()),
-			ResolveSecretReferences: app.NewResolveSecretReferences(clk),
-		},
+		App:       nook,
 		Clipboard: clip,
 		Prompter:  prompter,
 		Clock:     clk,
