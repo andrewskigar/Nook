@@ -1,7 +1,7 @@
 package entrycodec
 
 import (
-	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"time"
 
@@ -47,9 +47,9 @@ type sshKeyJSON struct {
 	Notes       string     `json:"notes,omitempty"`
 }
 
-// secretShape maps sec onto its stored data shape; quoted collects the plaintext copies made while encoding it.
-func secretShape(sec secret.Value, quoted *scratch) (any, error) {
-	wrap := func(b *secret.Bytes) sensitive { return sensitive{value: b, scratch: quoted} }
+// secretShape maps sec onto its stored data shape.
+func secretShape(sec secret.Value) (any, error) {
+	wrap := func(b *secret.Bytes) sensitive { return sensitive{value: b} }
 
 	switch v := sec.(type) {
 	case *secret.Login:
@@ -98,7 +98,7 @@ func decodeSecretShape(kind secret.Kind, data []byte) (secret.Value, error) {
 	switch kind {
 	case secret.KindLogin:
 		var p loginJSON
-		if err := json.Unmarshal(data, &p); err != nil {
+		if err := jsonv2.Unmarshal(data, &p); err != nil {
 			p.zero()
 			return nil, fmt.Errorf("decode login secret: %w", err)
 		}
@@ -120,7 +120,7 @@ func decodeSecretShape(kind secret.Kind, data []byte) (secret.Value, error) {
 		return login, nil
 	case secret.KindSecureNote:
 		var p secureNoteJSON
-		if err := json.Unmarshal(data, &p); err != nil {
+		if err := jsonv2.Unmarshal(data, &p); err != nil {
 			p.Content.zero()
 			return nil, fmt.Errorf("decode secure note secret: %w", err)
 		}
@@ -132,7 +132,7 @@ func decodeSecretShape(kind secret.Kind, data []byte) (secret.Value, error) {
 		return note, nil
 	case secret.KindAPIToken:
 		var p apiTokenJSON
-		if err := json.Unmarshal(data, &p); err != nil {
+		if err := jsonv2.Unmarshal(data, &p); err != nil {
 			p.zero()
 			return nil, fmt.Errorf("decode api token secret: %w", err)
 		}
@@ -154,7 +154,7 @@ func decodeSecretShape(kind secret.Kind, data []byte) (secret.Value, error) {
 		return tok, nil
 	case secret.KindSSHKey:
 		var p sshKeyJSON
-		if err := json.Unmarshal(data, &p); err != nil {
+		if err := jsonv2.Unmarshal(data, &p); err != nil {
 			p.PrivateKey.zero()
 			p.Passphrase.zero()
 			return nil, fmt.Errorf("decode ssh key secret: %w", err)

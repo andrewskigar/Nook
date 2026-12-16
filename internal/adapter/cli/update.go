@@ -44,23 +44,18 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				Selector: args[0],
 			}
 			if f.Changed("title") {
-				v := flags.title
-				in.Title = &v
+				in.Title = new(flags.title)
 			}
 			if f.Changed("username") {
-				v := flags.username
-				in.Username = &v
+				in.Username = new(flags.username)
 			}
 			if f.Changed("url") {
-				v := flags.primaryURL
-				in.PrimaryURL = &v
+				in.PrimaryURL = new(flags.primaryURL)
 			}
 			if f.Changed("tag") {
-				cp := append([]string(nil), flags.tags...)
-				in.Tags = &cp
+				in.Tags = new(append([]string(nil), flags.tags...))
 			} else if flags.clearTags {
-				empty := []string{}
-				in.Tags = &empty
+				in.Tags = new([]string{})
 			}
 
 			if in.Title == nil && in.Username == nil && in.PrimaryURL == nil && in.Tags == nil && !plan.hasSecretChange {

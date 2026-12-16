@@ -76,8 +76,7 @@ func (n *Nook) InitVault(ctx context.Context, in InitVaultInput) (InitVaultOutpu
 			return InitVaultOutput{}, err
 		}
 		slots = append(slots, pkSlot)
-		idCopy := pkSlot.ID
-		passkeySlotID = &idCopy
+		passkeySlotID = new(pkSlot.ID)
 	}
 
 	if err := n.store.CreateVault(ctx, path, header, slots); err != nil {
