@@ -34,7 +34,20 @@ func newListCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List and filter Active Entries without decrypting any Secret ciphertexts",
-		Args:  cobra.NoArgs,
+		Long: "List Entry Metadata summaries from the unlocked Vault without reading or decrypting any Secret ciphertexts.\n" +
+			"Shows Active Entries by default; pass --archived, --trashed, or --all to view other lifecycle states.",
+		Example: `  # List all Active Entries
+  nook list
+
+  # Filter by Secret Kind and tag
+  nook list --kind api-token --tag ci
+
+  # Case-insensitive search across Title, username, URL, and tags
+  nook list --search github
+
+  # Inspect Trashed Entries as JSON before restoring or purging
+  nook list --trashed --json`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			statusModes := 0
 			if flags.archived {

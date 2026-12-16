@@ -149,11 +149,11 @@ stateDiagram-v2
 
 ```text
 nook/
-├── .github/workflows/ci.yml          # Cross-OS pure-Go CI, go vet, golangci-lint & Domain import guard
+├── .github/workflows/ci.yml          # Cross-OS pure-Go CI, race tests, go vet, golangci-lint & Domain import guard
 ├── .github/workflows/release.yml     # GoReleaser binaries + checksums on `v*` tags
 ├── .github/workflows/pages.yml       # Deploys site/ to GitHub Pages
 ├── .goreleaser.yaml                  # Release build matrix & unversioned archive names
-├── .golangci.yml                     # golangci-lint v2 & gofmt configuration
+├── .golangci.yml                     # golangci-lint v2, gofumpt & goimports configuration
 ├── site/                             # Static landing page (zero third-party requests)
 ├── CONTEXT.md                        # Canonical domain glossary (ubiquitous language)
 ├── LICENSE                           # MIT License
@@ -310,7 +310,7 @@ nook key change-password
 | `nook key change-password` | Rotate the Master Password in `O(1)` by re-wrapping the Vault Key; authenticate with the current Master Password or a Passkey (`-k`), and without `--label` the replaced Master Password Key Slot keeps its label | `--label`, `--password-stdin`, `--json` |
 | `nook key remove <selector>` | Revoke a Key Slot (enforces last-slot lockout guard) | `-f/--force`, `--json` |
 
-Global persistent flags available on all Vault commands: `--vault <path>`, `-k/--passkey`, `--passkey-slot <selector>`.
+Global persistent flags available on all Vault commands: `--vault <path>`, `-k/--passkey`, `--passkey-slot <selector>`. Run `nook <command> --help` (for example `nook add --help` or `nook key change-password --help`) for complete flag details, stdin line-order rules, and runnable examples.
 
 ---
 
@@ -321,9 +321,14 @@ Global persistent flags available on all Vault commands: `--vault <path>`, `-k/-
 $env:CGO_ENABLED = "0"
 go test -v -count=1 ./...
 
-# Static analysis & linting
+# Static analysis, formatting & linting
 go vet ./...
+go fix -diff ./...
+golangci-lint fmt --diff
 golangci-lint run ./...
+
+# Race detector (Linux/macOS or Windows with cgo toolchain; enforced in CI)
+CGO_ENABLED=1 go test -race ./...
 
 # Verify pure-Go domain layer has zero external dependencies
 go list -f "{{.ImportPath}}: {{.Imports}}" ./internal/domain/...

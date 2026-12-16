@@ -41,6 +41,15 @@ func newKeyCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	keyCmd := &cobra.Command{
 		Use:   "key",
 		Short: "Inspect and manage Vault Key Slots",
+		Long: "Manage the Key Slots that wrap your Vault's 256-bit Vault Key: list enrolled Master Password and\n" +
+			"Passkey slots, enroll new FIDO2 Passkeys, rotate your Master Password in O(1) without re-encrypting\n" +
+			"Entries, or revoke unused Key Slots.",
+		Example: `  # List enrolled Key Slots
+  nook key list
+
+  # Enroll a hardware/platform Passkey and later rotate the Master Password
+  nook key add-passkey --label "YubiKey 5C"
+  nook key change-password`,
 	}
 
 	keyCmd.AddCommand(
@@ -58,7 +67,14 @@ func newKeyListCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command 
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List all Key Slots enrolled on the Vault",
-		Args:  cobra.NoArgs,
+		Long: "Display public summaries (ID, kind, label, created timestamp) for every Key Slot enrolled on the Vault.\n" +
+			"Never prints KDF salts, credential secrets, or wrapped Vault Keys.",
+		Example: `  # List Key Slots as a table
+  nook key list
+
+  # List Key Slots as JSON using a Passkey to unlock
+  nook --passkey key list --json`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			stdinBuf := bufio.NewReader(deps.In)
 			sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, stdinBuf, flags.passwordStdin || flags.masterPasswordStdin)
@@ -105,7 +121,14 @@ func newKeyAddPasskeyCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Co
 	cmd := &cobra.Command{
 		Use:   "add-passkey",
 		Short: "Enroll a hardware or platform Passkey Key Slot (FIDO2 PRF / hmac-secret)",
-		Args:  cobra.NoArgs,
+		Long: "Authenticate with an existing Master Password or Passkey, register a FIDO2 authenticator supporting\n" +
+			"the PRF / hmac-secret extension, and store a new Passkey Key Slot wrapping the Vault Key.",
+		Example: `  # Enroll a platform Passkey (e.g. Windows Hello)
+  nook key add-passkey --label "Windows Hello"
+
+  # Enroll a backup hardware key while authenticating with an existing Passkey
+  nook --passkey key add-passkey --label "YubiKey 5C"`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if deps.App == nil {
 				return errors.New("nook application is not configured")
@@ -165,7 +188,19 @@ func newKeyChangePasswordCommand(deps Dependencies, rootOpts *rootOptions) *cobr
 	cmd := &cobra.Command{
 		Use:   "change-password",
 		Short: "Rotate the Vault's Master Password without re-encrypting Entries",
-		Args:  cobra.NoArgs,
+		Long: "Re-wrap the Vault's existing 256-bit Vault Key under a new Master Password and fresh Argon2id salt in O(1).\n" +
+			"Existing Entries are untouched and enrolled Passkey Key Slots remain valid.\n\n" +
+			"With --password-stdin: pass line 1 = current Master Password and line 2 = new Master Password\n" +
+			"(or, when authenticating with --passkey, line 1 = new Master Password only).",
+		Example: `  # Rotate Master Password interactively (prompts for current, new, and confirmation)
+  nook key change-password
+
+  # Rotate Master Password while authenticating with an enrolled Passkey
+  nook --passkey key change-password --label "Laptop Password"
+
+  # Non-interactive rotation reading current and new passwords from stdin
+  printf '%s\n%s\n' "$OLD_PW" "$NEW_PW" | nook key change-password --password-stdin`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if deps.App == nil {
 				return errors.New("nook application is not configured")
@@ -252,7 +287,14 @@ func newKeyRemoveCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Comman
 	cmd := &cobra.Command{
 		Use:   "remove <selector>",
 		Short: "Revoke a Key Slot by UUIDv7, unique ID prefix, or label",
-		Args:  cobra.ExactArgs(1),
+		Long: "Permanently revoke an enrolled Key Slot identified by UUIDv7, unique ID prefix, or label.\n" +
+			"Nook enforces a lockout guard and always refuses to remove the Vault's final remaining Key Slot.",
+		Example: `  # Revoke a Passkey Key Slot by label (prompts for confirmation)
+  nook key remove "Old YubiKey"
+
+  # Revoke a Key Slot by Short ID without prompting
+  nook key remove 0193a6e2-5c00 --force`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			stdinBuf := bufio.NewReader(deps.In)
 			sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, stdinBuf, flags.passwordStdin || flags.masterPasswordStdin)

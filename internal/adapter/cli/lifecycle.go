@@ -26,15 +26,19 @@ func newTransitionCommand(
 	rootOpts *rootOptions,
 	use string,
 	short string,
+	long string,
+	example string,
 	successFormat string,
 	transition func(sess *app.VaultSession, ctx context.Context, selector string) (entry.Metadata, error),
 ) *cobra.Command {
 	var flags transitionFlags
 
 	cmd := &cobra.Command{
-		Use:   use,
-		Short: short,
-		Args:  cobra.ExactArgs(1),
+		Use:     use,
+		Short:   short,
+		Long:    long,
+		Example: example,
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			stdinBuf := bufio.NewReader(deps.In)
 			sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, stdinBuf, flags.passwordStdin || flags.masterPasswordStdin)
@@ -64,6 +68,11 @@ func newArchiveCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command 
 		rootOpts,
 		"archive <selector>",
 		"Transition an Active Entry to Archived (read-only until Restored)",
+		"Archive an Active Entry without decrypting its Secret. Archived Entries are omitted from default `nook list`\n"+
+			"and cannot be updated or injected by `nook run`, but remain readable via `nook get` until Restored.",
+		`  # Archive an Entry by Title or unique ID prefix
+  nook archive "Old Hosting"
+  nook archive 0193a6e2-5c00 --json`,
 		"Archived Entry %q (ID: %s)\n",
 		(*app.VaultSession).ArchiveEntry,
 	)
@@ -75,6 +84,12 @@ func newDeleteCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 		rootOpts,
 		"delete <selector>",
 		"Move an Active or Archived Entry to Trashed",
+		"Soft-delete an Active or Archived Entry by moving it to Trashed without decrypting its Secret.\n"+
+			"Trashed Entries block `nook get` and `nook update`, and can be either Restored (`nook restore`) or\n"+
+			"permanently removed (`nook purge`).",
+		`  # Move an Entry to Trashed (reversible via nook restore)
+  nook delete "Old Hosting"
+  nook delete 0193a6e2-5c00`,
 		"Moved Entry %q to Trashed (ID: %s)\n",
 		(*app.VaultSession).TrashEntry,
 	)
@@ -86,6 +101,11 @@ func newRestoreCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command 
 		rootOpts,
 		"restore <selector>",
 		"Restore an Archived or Trashed Entry back to Active",
+		"Return an Archived or Trashed Entry back to Active without decrypting its Secret so it appears in\n"+
+			"default listings and can be read, updated, or referenced again.",
+		`  # Restore an Archived or Trashed Entry back to Active
+  nook restore "Old Hosting"
+  nook restore 0193a6e2-5c00`,
 		"Restored Entry %q to Active (ID: %s)\n",
 		(*app.VaultSession).RestoreEntry,
 	)
@@ -105,7 +125,15 @@ func newPurgeCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "purge [<selector> | --all]",
 		Short: "Irreversibly Purge one or all Trashed Entries from the Vault",
-		Args:  cobra.MaximumNArgs(1),
+		Long: "Permanently delete one Trashed Entry (by selector) or all Trashed Entries (--all) from the Vault.\n" +
+			"Active and Archived Entries must be moved to Trashed with `nook delete` first.\n" +
+			"Prompts for confirmation unless --force is passed.",
+		Example: `  # Permanently remove a single Trashed Entry (prompts for confirmation)
+  nook purge "Old Hosting"
+
+  # Permanently remove all Trashed Entries without prompting
+  nook purge --all --force`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if flags.all && len(args) > 0 {
 				return errors.New("cannot specify both an Entry selector and --all")

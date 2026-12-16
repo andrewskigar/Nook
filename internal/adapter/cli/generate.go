@@ -103,7 +103,20 @@ func newGenerateCommand(deps Dependencies) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "generate",
 		Short: "Generate a random password or multi-word Passphrase without unlocking a Vault",
-		Args:  cobra.NoArgs,
+		Long: "Generate a cryptographically random character password (default: 24 chars) or EFF wordlist Passphrase\n" +
+			"using an unbiased Password Policy. Works standalone without initializing or unlocking any Vault.",
+		Example: `  # Default 24-character password with entropy printed to stderr
+  nook generate --entropy
+
+  # 32-character alphanumeric password without ambiguous characters (0Oo1lI|)
+  nook generate -l 32 --no-symbols --exclude-ambiguous
+
+  # Site-compliant 5-word Passphrase copied to clipboard and auto-cleared after 30s
+  nook generate --passphrase --capitalize --include-number --clip --clear-after 30s
+
+  # Machine-readable JSON output
+  nook generate --passphrase -w 6 -s "." --json`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if deps.App == nil {
 				return errors.New("nook application is not configured")
