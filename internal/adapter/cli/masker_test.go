@@ -81,3 +81,41 @@ func TestSecretMasker_ChunkBoundariesOverlappingAndMultiline(t *testing.T) {
 	}
 	_ = m.Close()
 }
+
+type failingWriter struct {
+	err error
+}
+
+func (w failingWriter) Write([]byte) (int, error) {
+	return 0, w.err
+}
+
+func TestSecretMasker_EmptyPatternsEmptyWriteAndWriterError(t *testing.T) {
+	// Empty pattern list passes output through unchanged.
+	var dst bytes.Buffer
+	m := newSecretMasker(&dst, nil)
+	if n, err := m.Write(nil); err != nil || n != 0 {
+		t.Fatalf("empty write = %d, %v", n, err)
+	}
+	if _, err := m.Write([]byte("plain text\n")); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if err := m.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if dst.String() != "plain text\n" {
+		t.Fatalf("got %q, want %q", dst.String(), "plain text\n")
+	}
+
+	// Underlying writer errors propagate from Write and Close.
+	wantErr := bytes.ErrTooLarge
+	mErr := newSecretMasker(failingWriter{err: wantErr}, [][]byte{[]byte("secret-xyz")})
+	if _, err := mErr.Write([]byte("prefix secret-xyz suffix")); err == nil {
+		t.Fatal("expected writer error from Write")
+	}
+	mErrClose := newSecretMasker(failingWriter{err: wantErr}, [][]byte{[]byte("secret-xyz")})
+	_, _ = mErrClose.Write([]byte("sec"))
+	if err := mErrClose.Close(); err == nil {
+		t.Fatal("expected writer error from Close when flushing buffered prefix")
+	}
+}

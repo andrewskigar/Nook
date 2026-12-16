@@ -187,4 +187,47 @@ func TestEncode_RejectsMissingOrInvalidInput(t *testing.T) {
 	if _, err := entrycodec.EncodeMetadata(formatVersion, entry.Metadata{}); err == nil {
 		t.Fatal("invalid Metadata: want error")
 	}
+	if _, err := entrycodec.EncodeSecret(formatVersion, &secret.Login{}); !errors.Is(err, secret.ErrEmptyLoginPassword) {
+		t.Fatalf("invalid Login: err = %v, want ErrEmptyLoginPassword", err)
+	}
+	if _, err := entrycodec.EncodeSecret(formatVersion, stubUnsupportedSecret{}); !errors.Is(err, secret.ErrUnsupportedKind) {
+		t.Fatalf("unsupported custom Secret: err = %v, want ErrUnsupportedKind", err)
+	}
+}
+
+type stubUnsupportedSecret struct{}
+
+func (stubUnsupportedSecret) Kind() secret.Kind                    { return secret.Kind("custom") }
+func (stubUnsupportedSecret) Validate() error                      { return nil }
+func (stubUnsupportedSecret) Zero()                                {}
+func (stubUnsupportedSecret) Fields(time.Time) secret.SecretFields { return secret.SecretFields{} }
+
+func TestDecode_EdgeCasesForMetadataAndAllSecretKinds(t *testing.T) {
+	if _, err := entrycodec.DecodeMetadata(formatVersion, []byte(`{"v":1,"kind":"login","data":"not-an-object"}`)); err == nil {
+		t.Fatal("expected error for non-object metadata payload")
+	}
+	if _, err := entrycodec.DecodeMetadata(formatVersion, []byte(`{"v":1,"kind":"login","data":{"id":"not-a-uuid","title":"T","status":"active","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}}`)); !errors.Is(err, entrycodec.ErrInvalidEntryID) {
+		t.Fatalf("bad entry ID: err = %v, want ErrInvalidEntryID", err)
+	}
+	if _, err := entrycodec.DecodeMetadata(formatVersion, []byte(`{"v":1,"kind":"login","data":{"id":"0193a6e2-5c00-7000-8000-000000000001","title":"","status":"active","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}}`)); !errors.Is(err, entry.ErrEmptyTitle) {
+		t.Fatalf("empty metadata title: err = %v, want ErrEmptyTitle", err)
+	}
+
+	secretBadCases := map[string]string{
+		"null password":          `{"v":1,"kind":"login","data":{"password":null}}`,
+		"malformed login json":   `{"v":1,"kind":"login","data":"bad"}`,
+		"malformed note json":    `{"v":1,"kind":"secure-note","data":{"content":123}}`,
+		"empty secure note":      `{"v":1,"kind":"secure-note","data":{"content":""}}`,
+		"malformed token json":   `{"v":1,"kind":"api-token","data":{"token":"ok","history":"bad"}}`,
+		"empty api token":        `{"v":1,"kind":"api-token","data":{"token":""}}`,
+		"malformed ssh key json": `{"v":1,"kind":"ssh-key","data":{"private_key":"ok","passphrase":123}}`,
+		"invalid ssh key fields": `{"v":1,"kind":"ssh-key","data":{"private_key":"k","public_key":"","fingerprint":"SHA256:x"}}`,
+	}
+	for name, payload := range secretBadCases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := entrycodec.DecodeSecret(formatVersion, []byte(payload)); err == nil {
+				t.Fatalf("%s: expected error", name)
+			}
+		})
+	}
 }
