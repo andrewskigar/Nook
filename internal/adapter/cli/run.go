@@ -87,10 +87,6 @@ func newRunCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 
 			childStdin := deps.In
 			if len(bindings) > 0 {
-				if deps.Actions.ResolveSecretReferences == nil {
-					return errors.New("resolve secret references action is not configured")
-				}
-
 				masterFromStdin := flags.passwordStdin || flags.masterPasswordStdin
 				unlockIn := deps.In
 				if masterFromStdin {
@@ -105,7 +101,7 @@ func newRunCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 					return err
 				}
 
-				resolved, err := deps.Actions.ResolveSecretReferences.Execute(cmd.Context(), sess, app.ResolveSecretReferencesInput{
+				resolved, err := sess.ResolveSecretReferences(cmd.Context(), app.ResolveSecretReferencesInput{
 					Bindings: bindings,
 				})
 				// Close VaultSession immediately before spawning the child so no Vault Key remains in memory.

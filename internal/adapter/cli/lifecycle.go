@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,18 +21,21 @@ type transitionFlags struct {
 	masterPasswordStdin bool
 }
 
-func newArchiveCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
+func newTransitionCommand(
+	deps Dependencies,
+	rootOpts *rootOptions,
+	use string,
+	short string,
+	successFormat string,
+	transition func(sess *app.VaultSession, ctx context.Context, selector string) (entry.Metadata, error),
+) *cobra.Command {
 	var flags transitionFlags
 
 	cmd := &cobra.Command{
-		Use:   "archive <selector>",
-		Short: "Transition an Active Entry to Archived (read-only until Restored)",
+		Use:   use,
+		Short: short,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if deps.Actions.ArchiveEntry == nil {
-				return errors.New("archive entry action is not configured")
-			}
-
 			stdinBuf := bufio.NewReader(deps.In)
 			sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, stdinBuf, flags.passwordStdin || flags.masterPasswordStdin)
 			if err != nil {
@@ -39,87 +43,52 @@ func newArchiveCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command 
 			}
 			defer func() { _ = sess.Close() }()
 
-			out, err := deps.Actions.ArchiveEntry.Execute(cmd.Context(), sess, app.ArchiveEntryInput{Selector: args[0]})
+			meta, err := transition(sess, cmd.Context(), args[0])
 			if err != nil {
 				return err
 			}
 			if flags.asJSON {
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(toEntryMetadataJSON(out.Metadata))
+				return json.NewEncoder(cmd.OutOrStdout()).Encode(toEntryMetadataJSON(meta))
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Archived Entry %q (ID: %s)\n", out.Metadata.Title, out.Metadata.ShortID())
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), successFormat, meta.Title, meta.ShortID())
 			return err
 		},
 	}
 	bindTransitionFlags(cmd, &flags)
 	return cmd
+}
+
+func newArchiveCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
+	return newTransitionCommand(
+		deps,
+		rootOpts,
+		"archive <selector>",
+		"Transition an Active Entry to Archived (read-only until Restored)",
+		"Archived Entry %q (ID: %s)\n",
+		(*app.VaultSession).ArchiveEntry,
+	)
 }
 
 func newDeleteCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
-	var flags transitionFlags
-
-	cmd := &cobra.Command{
-		Use:   "delete <selector>",
-		Short: "Move an Active or Archived Entry to Trashed",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if deps.Actions.DeleteEntry == nil {
-				return errors.New("delete entry action is not configured")
-			}
-
-			stdinBuf := bufio.NewReader(deps.In)
-			sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, stdinBuf, flags.passwordStdin || flags.masterPasswordStdin)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = sess.Close() }()
-
-			out, err := deps.Actions.DeleteEntry.Execute(cmd.Context(), sess, app.DeleteEntryInput{Selector: args[0]})
-			if err != nil {
-				return err
-			}
-			if flags.asJSON {
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(toEntryMetadataJSON(out.Metadata))
-			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Moved Entry %q to Trashed (ID: %s)\n", out.Metadata.Title, out.Metadata.ShortID())
-			return err
-		},
-	}
-	bindTransitionFlags(cmd, &flags)
-	return cmd
+	return newTransitionCommand(
+		deps,
+		rootOpts,
+		"delete <selector>",
+		"Move an Active or Archived Entry to Trashed",
+		"Moved Entry %q to Trashed (ID: %s)\n",
+		(*app.VaultSession).TrashEntry,
+	)
 }
 
 func newRestoreCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
-	var flags transitionFlags
-
-	cmd := &cobra.Command{
-		Use:   "restore <selector>",
-		Short: "Restore an Archived or Trashed Entry back to Active",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if deps.Actions.RestoreEntry == nil {
-				return errors.New("restore entry action is not configured")
-			}
-
-			stdinBuf := bufio.NewReader(deps.In)
-			sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, stdinBuf, flags.passwordStdin || flags.masterPasswordStdin)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = sess.Close() }()
-
-			out, err := deps.Actions.RestoreEntry.Execute(cmd.Context(), sess, app.RestoreEntryInput{Selector: args[0]})
-			if err != nil {
-				return err
-			}
-			if flags.asJSON {
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(toEntryMetadataJSON(out.Metadata))
-			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Restored Entry %q to Active (ID: %s)\n", out.Metadata.Title, out.Metadata.ShortID())
-			return err
-		},
-	}
-	bindTransitionFlags(cmd, &flags)
-	return cmd
+	return newTransitionCommand(
+		deps,
+		rootOpts,
+		"restore <selector>",
+		"Restore an Archived or Trashed Entry back to Active",
+		"Restored Entry %q to Active (ID: %s)\n",
+		(*app.VaultSession).RestoreEntry,
+	)
 }
 
 type purgeFlags struct {
@@ -138,9 +107,6 @@ func newPurgeCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 		Short: "Irreversibly Purge one or all Trashed Entries from the Vault",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if deps.Actions.PurgeEntries == nil {
-				return errors.New("purge entries action is not configured")
-			}
 			if flags.all && len(args) > 0 {
 				return errors.New("cannot specify both an Entry selector and --all")
 			}
@@ -180,7 +146,7 @@ func newPurgeCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				}
 			}
 
-			out, err := deps.Actions.PurgeEntries.Execute(cmd.Context(), sess, app.PurgeEntriesInput{
+			out, err := sess.PurgeEntries(cmd.Context(), app.PurgeEntriesInput{
 				Selector:   selector,
 				AllTrashed: flags.all,
 				Confirm:    confirmFn,

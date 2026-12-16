@@ -5,7 +5,7 @@
 
 **Website:** <https://andrewskigar.github.io/nook/>
 
-**Nook** is a local-first, zero-`cgo` password manager written in **Go 1.27**, built with Domain-Driven Design (DDD), Hexagonal Architecture (Ports & Adapters), and single-purpose Usecase Actions wired through explicit Go struct composition.
+**Nook** is a local-first, zero-`cgo` password manager written in **Go 1.27**, built with Domain-Driven Design (DDD), Hexagonal Architecture (Ports & Adapters), and a deep `app.Nook` / `*app.VaultSession` application module wired through explicit Go struct composition.
 
 It protects secrets offline inside a single portable SQLite-backed **Vault** using **Multi-Slot Envelope Encryption** (`Argon2id` + `HKDF-SHA256` + `XChaCha20-Poly1305`), unlocks via either a **Master Password** or a hardware/platform **Passkey** (FIDO2 `hmac-secret` / WebAuthn PRF), and isolates **Entry Metadata** from **Secret** ciphertexts so listing and searching never decrypt Secrets into memory.
 
@@ -22,18 +22,18 @@ It protects secrets offline inside a single portable SQLite-backed **Vault** usi
 - **Standalone Secret Generator**: Generate unbiased `crypto/rand` character passwords or multi-word EFF **Passphrases** (`nook generate`, with optional `--capitalize` and `--include-number` modifiers and honest theoretical entropy reporting via `--entropy`, `--clip`, and `--json`) under a validated **Password Policy** without needing an initialized or unlocked Vault.
 - **Hardened Clipboard & Secret-Injected Execution**: Sensitive clipboard copies exclude secrets from Windows `Win+V` Clipboard History and Cloud Clipboard via zero-`cgo` Win32 formats and support opt-in foreground `--clear-after <duration>` auto-clear (clearing only if unchanged). `nook run` injects whole-value `nook://<selector>[/<field>]` **Secret References** from `-e`, `--env-file`, or inherited env into a child process after closing the Vault Session, masking sensitive fields as `[REDACTED]` on stdout and stderr by default (`--no-masking` for direct TTY passthrough).
 - **Strict CLI & Memory Hygiene**: Plaintext secrets are never accepted via CLI flags (`os.Args`), `nook get` masks sensitive Secret Fields (`••••••••`) by default without ever turning them into strings, `nook get <ssh-key> --clip` copies the public key (an SSH Key's Primary Field) by default, `nook ssh export` writes key material only to the identity file (never to stdout or stderr), Secrets are encoded to and decoded from the Vault format straight from and into `*secret.Bytes` (no immutable Go string copies), and sensitive buffers (`*secret.Bytes`, `Vault Key`, HKDF subkeys, exported key buffers) wipe backing memory via `clear()` on cleanup and redact `fmt` output as `[REDACTED]`.
-- **100% Pure Go & Adapter-Isolated Core**: `internal/domain` imports **zero** external packages; the entire binary compiles with `CGO_ENABLED=0` across Windows, Linux, and macOS, and `app.Actions` can be driven in-process by future Web Service (HTTP/gRPC) or Desktop GUI adapters without touching domain or application code.
+- **100% Pure Go & Adapter-Isolated Core**: `internal/domain` imports **zero** external packages; the entire binary compiles with `CGO_ENABLED=0` across Windows, Linux, and macOS, and `*app.Nook` (returning unlocked `*app.VaultSession` capabilities) can be driven in-process by future Web Service (HTTP/gRPC) or Desktop GUI adapters without touching domain or application code.
 
 ---
 
 ## Architecture
 
-### 1. Hexagonal Layers & Usecase/Action Composition
+### 1. Hexagonal Modules & Capability Composition
 
 ```mermaid
 flowchart TB
     subgraph Cmd["cmd/nook (Composition Root)"]
-        Main["main.go: wires concrete adapters into app.Actions"]
+        Main["main.go: wires concrete adapters into app.New(...)"]
     end
 
     subgraph Driving["Driving Adapters (Inbound)"]
@@ -41,11 +41,11 @@ flowchart TB
         Future["Future HTTP Service / Desktop GUI Adapters"]
     end
 
-    subgraph App["internal/app (Usecase / Action Layer)"]
-        Actions["app.Actions (GeneratePassword, InitVault, UnlockVault, AddEntry, GetEntry, ListEntries, UpdateEntry, ArchiveEntry, DeleteEntry, RestoreEntry, PurgeEntries, ListKeySlots, AddPasskeySlot, ChangeMasterPassword, RemoveKeySlot, ExportSSHKey, ResolveSecretReferences)"]
-        Auth["VaultKeyAuthenticator (Vault path + Unlock Credential → Vault Key; shared by UnlockVault, AddPasskeySlot, ChangeMasterPassword)"]
+    subgraph App["internal/app (Application Module)"]
+        Nook["app.Nook (GeneratePassword, InitVault, UnlockVault, AddPasskeySlot, ChangeMasterPassword)"]
+        Session["*app.VaultSession (AddEntry, GetEntry, ListEntries, ResolveActiveEntry, UpdateEntry, ArchiveEntry, TrashEntry, RestoreEntry, PurgeEntries, ListKeySlots, RemoveKeySlot, ExportSSHKey, ResolveSecretReferences, Close)"]
         Sources["Credential sources (ExplicitPassword / GeneratedPassword, GenerateSSHKey / ImportSSHKey; sealed per-kind Add & Update Secret inputs)"]
-        Ports["Narrow Consumer-Defined Ports (VaultSession, VaultCreator, VaultMetadataReader, PasskeyProvider, SSHKeyCodec, IdentityFileWriter, EntropySource, Clock)"]
+        Ports["Consumer-Defined Ports (VaultStore, SessionStore, VaultCrypto, EntryCipher, PasskeyProvider, IdentityFileWriter, EntropySource, Clock)"]
     end
 
     subgraph Domain["internal/domain (Pure Go Stdlib DDD Core)"]
@@ -65,26 +65,29 @@ flowchart TB
     end
 
     Main --> CLI
-    Main --> Actions
+    Main --> Nook
     Main --> ASQL
     Main --> ACrypto
     Main --> APasskey
     Main --> AClip
     Main --> AIdent
 
-    CLI --> Actions
+    CLI --> Nook
     CLI --> AClip
-    Future -.-> Actions
+    Future -.-> Nook
 
-    Actions --> Auth
-    Actions --> Sources
-    Auth --> Ports
+    Nook -->|unlocks| Session
+    Session --> Sources
+    Nook --> Ports
+    Session --> Ports
     Sources --> Ports
-    Actions --> Ports
-    Actions --> DID
-    Actions --> DSecret
-    Actions --> DEntry
-    Actions --> DVault
+    Nook --> DVault
+    Nook --> DID
+    Nook --> DSecret
+    Session --> DID
+    Session --> DSecret
+    Session --> DEntry
+    Session --> DVault
 
     ASQL -.->|implements| Ports
     ACrypto -.->|implements| Ports
@@ -165,7 +168,7 @@ nook/
     │   ├── secret/                   # Zeroing Bytes, Login, SecureNote, APIToken, SSHKey, RotationHistory, per-kind Changes, Secret Fields, PasswordPolicy
     │   ├── entry/                    # Entry aggregate, Metadata, lifecycle transitions, selector resolution, SecretReference, Filter
     │   └── vault/                    # Header, KeySlot (Argon2 & Passkey params), last-slot lockout guard
-    ├── app/                          # Single-purpose Usecase Actions & consumer-defined ports
+    ├── app/                          # Deep Nook & VaultSession application modules and consumer-defined ports
     └── adapter/
         ├── cli/                      # Driving Cobra CLI adapter, echo-off TTY prompter, formatters, streaming output masker
         ├── clipboard/                # Zero-cgo Win32 (concealed history/cloud) & POSIX conditional-clear clipboard adapter
@@ -331,7 +334,7 @@ Two test suites pin output byte-for-byte against checked-in files, so format dri
 
 ## Extending Nook
 
-- **Adding a Web Service or Desktop GUI**: Construct the same `app.Actions` struct wired in `cmd/nook/main.go` and mount an HTTP/gRPC or GUI (e.g., Wails/Fyne) driving adapter under `internal/adapter/`. Long-lived processes can hold an unlocked `app.VaultSession` in memory with an idle auto-lock timer calling `session.Close()` to wipe HKDF subkeys.
+- **Adding a Web Service or Desktop GUI**: Construct the same `*app.Nook` module wired in `cmd/nook/main.go` and mount an HTTP/gRPC or GUI (e.g., Wails/Fyne) driving adapter under `internal/adapter/`. Long-lived processes can hold an unlocked `*app.VaultSession` in memory with an idle auto-lock timer calling `session.Close()` to wipe HKDF subkeys.
 - **Adding Additional Secret Kinds**: No SQLite table migration or `Entry` aggregate restructuring is required. Each step lives with the kind:
   1. In `internal/domain/secret`, add the `Kind` constant (and accept it in `Kind.IsValid`) and a type implementing `secret.Value` (`Kind()`, `Validate()`, `Zero()`, and `Fields(at)` listing its Secret Fields and Primary Field), plus a `secret.Change` type that owns its update rules.
   2. In `internal/adapter/entrycodec/secret_shapes.go`, add its explicit storage shape (encode and decode), then pin it: add an input to `formatFixtureSecrets` in `internal/adapter/crypto/entry_cipher_format_test.go` and record its fixture with `-record-entry-format`.

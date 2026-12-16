@@ -3,7 +3,6 @@ package app_test
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"errors"
 	"testing"
@@ -18,26 +17,10 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 	ctx := context.Background()
 	t0 := time.Date(2026, 12, 8, 13, 30, 0, 0, time.UTC)
 	h := newEntryTestHarness(t, t0)
-
-	clk := &manualClock{now: t0}
-	listAct := app.NewListEntries()
-	updateAct := app.NewUpdateEntry(rand.Reader, clk)
-	archiveAct := app.NewArchiveEntry(clk)
-	deleteAct := app.NewDeleteEntry(clk)
-	restoreAct := app.NewRestoreEntry(clk)
-	purgeAct := app.NewPurgeEntries()
-
-	sess, err := h.unlock.Execute(ctx, app.UnlockVaultInput{
-		Path:       h.vaultPath,
-		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-secret-123")},
-	})
-	if err != nil {
-		t.Fatalf("UnlockVault: %v", err)
-	}
-	defer func() { _ = sess.Close() }()
+	sess := h.unlock(t)
 
 	// Seed a Login Entry alongside our Secure Note to verify --kind filtering.
-	if _, err := h.add.Execute(ctx, sess, app.AddEntryInput{
+	if _, err := sess.AddEntry(ctx, app.AddEntryInput{
 		Title:    "GitHub",
 		Username: "andrew",
 		Secret:   &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("gh-pw")}},
@@ -46,7 +29,7 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 	}
 
 	// Reject Username or PrimaryURL when adding a Secure Note.
-	if _, err := h.add.Execute(ctx, sess, app.AddEntryInput{
+	if _, err := sess.AddEntry(ctx, app.AddEntryInput{
 		Title:    "Invalid Note",
 		Username: "andrew",
 		Secret: &app.AddSecureNoteInput{
@@ -57,7 +40,7 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 	}
 
 	rawBody := []byte("recovery-alpha-111\nrecovery-beta-222\n  indented-gamma-333")
-	added, err := h.add.Execute(ctx, sess, app.AddEntryInput{
+	added, err := sess.AddEntry(ctx, app.AddEntryInput{
 		Title: "Vault Recovery Codes",
 		Tags:  []string{"Security", "Backup"},
 		Secret: &app.AddSecureNoteInput{
@@ -85,46 +68,44 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 
 	var metaBlob, secretBlob []byte
 	if err := db.QueryRow(`SELECT meta_ciphertext, secret_ciphertext FROM entries WHERE id = ?`, added.Metadata.ID.String()).Scan(&metaBlob, &secretBlob); err != nil {
-		t.Fatalf("query raw blobs: %v", err)
+		t.Fatalf("query raw ciphertexts: %v", err)
 	}
 	for _, needle := range []string{"Vault Recovery Codes", "security", "backup", "recovery-alpha-111", "indented-gamma-333"} {
 		if bytes.Contains(metaBlob, []byte(needle)) || bytes.Contains(secretBlob, []byte(needle)) {
-			t.Fatalf("plaintext %q leaked into SQLite ciphertext blob", needle)
+			t.Fatalf("plaintext %q leaked into SQLite ciphertext", needle)
 		}
 	}
 
 	// ListEntries --kind secure-note returns only the Secure Note without decrypting Secrets.
-	notesList, err := listAct.Execute(ctx, sess, app.ListEntriesInput{
-		Filter: entry.Filter{Kind: secret.KindSecureNote},
-	})
-	if err != nil || len(notesList.Entries) != 1 || notesList.Entries[0].ID != added.Metadata.ID {
-		t.Fatalf("expected 1 SecureNote in ListEntries, got %+v err=%v", notesList.Entries, err)
+	notesList, err := sess.ListEntries(ctx, entry.Filter{Kind: secret.KindSecureNote})
+	if err != nil || len(notesList) != 1 || notesList[0].ID != added.Metadata.ID {
+		t.Fatalf("expected 1 SecureNote in ListEntries, got %+v err=%v", notesList, err)
 	}
 
 	// GetEntry returns full multi-line Content verbatim.
-	got1, err := h.get.Execute(ctx, sess, app.GetEntryInput{Selector: "vault recovery codes"})
+	got1, err := sess.GetEntry(ctx, "vault recovery codes")
 	if err != nil {
 		t.Fatalf("GetEntry SecureNote failed: %v", err)
 	}
-	note1, ok := got1.Entry.Secret.(*secret.SecureNote)
+	note1, ok := got1.Secret.(*secret.SecureNote)
 	if !ok {
-		t.Fatalf("expected *secret.SecureNote, got %T", got1.Entry.Secret)
+		t.Fatalf("expected *secret.SecureNote, got %T", got1.Secret)
 	}
 	if note1.Content.UnsafeString() != "recovery-alpha-111\nrecovery-beta-222\n  indented-gamma-333" {
 		t.Fatalf("unexpected SecureNote content: %q", note1.Content.UnsafeString())
 	}
-	got1.Entry.Zero()
+	got1.Zero()
 
 	// UpdateEntry rejects Username, PrimaryURL, and Login fields on a Secure Note before decrypting Secret.
 	badUser := "intruder"
-	if _, err := updateAct.Execute(ctx, sess, app.UpdateEntryInput{
+	if _, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{
 		Selector: "Vault Recovery Codes",
 		Username: &badUser,
 	}); !errors.Is(err, entry.ErrSecureNoteDisallowsCredentialMetadata) {
 		t.Fatalf("expected ErrSecureNoteDisallowsCredentialMetadata on UpdateEntry, got %v", err)
 	}
 	badNotes := "login-notes"
-	if _, err := updateAct.Execute(ctx, sess, app.UpdateEntryInput{
+	if _, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{
 		Selector: "Vault Recovery Codes",
 		Secret:   &app.UpdateLoginInput{Notes: &badNotes},
 	}); !errors.Is(err, entry.ErrKindMismatch) {
@@ -132,10 +113,10 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 	}
 
 	// UpdateEntry overwrites Secure Note Content in place and updates Title/Tags.
-	clk.now = t0.Add(10 * time.Minute)
+	h.clock.now = t0.Add(10 * time.Minute)
 	newTitle := "Updated Recovery Codes"
 	rawReplaced := []byte("fresh-line-1\nfresh-line-2")
-	if _, err := updateAct.Execute(ctx, sess, app.UpdateEntryInput{
+	if _, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{
 		Selector: added.Metadata.ShortID(),
 		Title:    &newTitle,
 		Secret: &app.UpdateSecureNoteInput{
@@ -150,37 +131,37 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 		}
 	}
 
-	got2, err := h.get.Execute(ctx, sess, app.GetEntryInput{Selector: "Updated Recovery Codes"})
+	got2, err := sess.GetEntry(ctx, "Updated Recovery Codes")
 	if err != nil {
 		t.Fatalf("GetEntry after update failed: %v", err)
 	}
-	if got2.Entry.Secret.(*secret.SecureNote).Content.UnsafeString() != "fresh-line-1\nfresh-line-2" {
-		t.Fatalf("unexpected content after update: %q", got2.Entry.Secret.(*secret.SecureNote).Content.UnsafeString())
+	if got2.Secret.(*secret.SecureNote).Content.UnsafeString() != "fresh-line-1\nfresh-line-2" {
+		t.Fatalf("unexpected content after update: %q", got2.Secret.(*secret.SecureNote).Content.UnsafeString())
 	}
-	got2.Entry.Zero()
+	got2.Zero()
 
-	// Lifecycle: Archive (readable, not mutable) -> Delete/Trashed (GetEntry blocked) -> Restore -> Delete -> Purge.
-	if _, err := archiveAct.Execute(ctx, sess, app.ArchiveEntryInput{Selector: "Updated Recovery Codes"}); err != nil {
+	// Lifecycle: Archive (readable, not mutable) -> Trashed (GetEntry blocked) -> Restore -> Trash -> Purge.
+	if _, err := sess.ArchiveEntry(ctx, "Updated Recovery Codes"); err != nil {
 		t.Fatalf("ArchiveEntry failed: %v", err)
 	}
-	if gotArch, err := h.get.Execute(ctx, sess, app.GetEntryInput{Selector: "Updated Recovery Codes"}); err != nil {
+	if gotArch, err := sess.GetEntry(ctx, "Updated Recovery Codes"); err != nil {
 		t.Fatalf("expected Archived SecureNote readable: %v", err)
 	} else {
-		gotArch.Entry.Zero()
+		gotArch.Zero()
 	}
-	if _, err := deleteAct.Execute(ctx, sess, app.DeleteEntryInput{Selector: "Updated Recovery Codes"}); err != nil {
-		t.Fatalf("DeleteEntry failed: %v", err)
+	if _, err := sess.TrashEntry(ctx, "Updated Recovery Codes"); err != nil {
+		t.Fatalf("TrashEntry failed: %v", err)
 	}
-	if _, err := h.get.Execute(ctx, sess, app.GetEntryInput{Selector: "Updated Recovery Codes"}); !errors.Is(err, entry.ErrEntryTrashed) {
+	if _, err := sess.GetEntry(ctx, "Updated Recovery Codes"); !errors.Is(err, entry.ErrEntryTrashed) {
 		t.Fatalf("expected ErrEntryTrashed on GetEntry while Trashed, got %v", err)
 	}
-	if _, err := restoreAct.Execute(ctx, sess, app.RestoreEntryInput{Selector: "Updated Recovery Codes"}); err != nil {
+	if _, err := sess.RestoreEntry(ctx, "Updated Recovery Codes"); err != nil {
 		t.Fatalf("RestoreEntry failed: %v", err)
 	}
-	if _, err := deleteAct.Execute(ctx, sess, app.DeleteEntryInput{Selector: "Updated Recovery Codes"}); err != nil {
-		t.Fatalf("DeleteEntry 2 failed: %v", err)
+	if _, err := sess.TrashEntry(ctx, "Updated Recovery Codes"); err != nil {
+		t.Fatalf("TrashEntry 2 failed: %v", err)
 	}
-	if _, err := purgeAct.Execute(ctx, sess, app.PurgeEntriesInput{Selector: "Updated Recovery Codes"}); err != nil {
+	if _, err := sess.PurgeEntries(ctx, app.PurgeEntriesInput{Selector: "Updated Recovery Codes"}); err != nil {
 		t.Fatalf("PurgeEntries failed: %v", err)
 	}
 }

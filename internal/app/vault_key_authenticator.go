@@ -10,17 +10,17 @@ import (
 	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
-// ErrMissingUnlockCredential reports that an Action was asked to authenticate without any Unlock Credential.
+// ErrMissingUnlockCredential reports that an operation was asked to authenticate without any Unlock Credential.
 var ErrMissingUnlockCredential = errors.New("unlock credential is required")
 
 // UnlockCredential is what a user presents to open a Key Slot: a MasterPasswordCredential or a PasskeyCredential.
 type UnlockCredential interface {
-	openKeySlot(ctx context.Context, a *VaultKeyAuthenticator, header vault.Header, slots []vault.KeySlot) (*secret.Bytes, vault.KeySlot, error)
+	openKeySlot(ctx context.Context, a *vaultKeyAuthenticator, header vault.Header, slots []vault.KeySlot) (*secret.Bytes, vault.KeySlot, error)
 	validate() error
 	zero()
 }
 
-// MasterPasswordCredential opens a Master Password Key Slot. The Action receiving it owns and zeroes Password.
+// MasterPasswordCredential opens a Master Password Key Slot. The operation receiving it owns and zeroes Password.
 type MasterPasswordCredential struct {
 	Password *secret.Bytes
 }
@@ -29,8 +29,8 @@ func (c MasterPasswordCredential) validate() error { return vault.ValidateMaster
 
 func (c MasterPasswordCredential) zero() { c.Password.Zero() }
 
-func (c MasterPasswordCredential) openKeySlot(_ context.Context, a *VaultKeyAuthenticator, header vault.Header, slots []vault.KeySlot) (*secret.Bytes, vault.KeySlot, error) {
-	return unwrapWithMasterPassword(header, slots, a.pwUnwrapper, c.Password)
+func (c MasterPasswordCredential) openKeySlot(_ context.Context, a *vaultKeyAuthenticator, header vault.Header, slots []vault.KeySlot) (*secret.Bytes, vault.KeySlot, error) {
+	return unwrapWithMasterPassword(header, slots, a.crypto, c.Password)
 }
 
 // PasskeyCredential opens a Passkey Key Slot; Selector names which one when several are enrolled.
@@ -42,8 +42,8 @@ func (PasskeyCredential) validate() error { return nil }
 
 func (PasskeyCredential) zero() {}
 
-func (c PasskeyCredential) openKeySlot(ctx context.Context, a *VaultKeyAuthenticator, header vault.Header, slots []vault.KeySlot) (*secret.Bytes, vault.KeySlot, error) {
-	return unwrapWithPasskey(ctx, header, slots, c.Selector, a.passkeys, a.pkUnwrapper)
+func (c PasskeyCredential) openKeySlot(ctx context.Context, a *vaultKeyAuthenticator, header vault.Header, slots []vault.KeySlot) (*secret.Bytes, vault.KeySlot, error) {
+	return unwrapWithPasskey(ctx, header, slots, c.Selector, a.passkeys, a.crypto)
 }
 
 func zeroCredential(c UnlockCredential) {
@@ -52,84 +52,73 @@ func zeroCredential(c UnlockCredential) {
 	}
 }
 
-// AuthenticatedVault is a Vault's Header and Key Slots together with the Vault Key recovered from the Matched Key Slot.
-type AuthenticatedVault struct {
-	Path     string
-	Header   vault.Header
-	Slots    []vault.KeySlot
-	Matched  vault.KeySlot
-	VaultKey *secret.Bytes
+// authenticatedVault is a Vault's Header and Key Slots together with the Vault Key recovered from the matched Key Slot.
+type authenticatedVault struct {
+	path     string
+	header   vault.Header
+	slots    []vault.KeySlot
+	matched  vault.KeySlot
+	vaultKey *secret.Bytes
 }
 
-// Zero wipes the recovered Vault Key.
-func (v AuthenticatedVault) Zero() { v.VaultKey.Zero() }
+func (v authenticatedVault) zero() { v.vaultKey.Zero() }
 
-// AuthenticatorOption configures optional Passkey support on a VaultKeyAuthenticator.
-type AuthenticatorOption func(*VaultKeyAuthenticator)
+// vaultKeyAuthenticator turns a Vault path and an Unlock Credential into the Vault's 256-bit Vault Key.
+type vaultKeyAuthenticator struct {
+	store    VaultStore
+	crypto   VaultCrypto
+	passkeys PasskeyProvider
+}
 
-// WithPasskeyAuthentication enables opening Passkey Key Slots.
-func WithPasskeyAuthentication(unwrapper PasskeySlotUnwrapper, provider PasskeyProvider) AuthenticatorOption {
-	return func(a *VaultKeyAuthenticator) {
-		a.pkUnwrapper = unwrapper
-		a.passkeys = provider
+func newVaultKeyAuthenticator(store VaultStore, crypto VaultCrypto, passkeys PasskeyProvider) *vaultKeyAuthenticator {
+	return &vaultKeyAuthenticator{
+		store:    store,
+		crypto:   crypto,
+		passkeys: passkeys,
 	}
 }
 
-// VaultKeyAuthenticator turns a Vault path and an Unlock Credential into the Vault's 256-bit Vault Key.
-type VaultKeyAuthenticator struct {
-	reader      VaultMetadataReader
-	pwUnwrapper PasswordSlotUnwrapper
-	pkUnwrapper PasskeySlotUnwrapper
-	passkeys    PasskeyProvider
-}
-
-// NewVaultKeyAuthenticator constructs a VaultKeyAuthenticator; Passkey Key Slots stay closed unless WithPasskeyAuthentication is given.
-func NewVaultKeyAuthenticator(reader VaultMetadataReader, pwUnwrapper PasswordSlotUnwrapper, opts ...AuthenticatorOption) *VaultKeyAuthenticator {
-	a := &VaultKeyAuthenticator{reader: reader, pwUnwrapper: pwUnwrapper}
-	for _, opt := range opts {
-		opt(a)
-	}
-	return a
-}
-
-// Authenticate opens the Key Slot cred matches and returns the recovered Vault Key, which the caller must Zero.
+// authenticate opens the Key Slot cred matches and returns the recovered Vault Key, which the caller must zero.
 // It does not zero cred. Failures to open an enrolled Key Slot report ErrInvalidUnlockCredential.
-func (a *VaultKeyAuthenticator) Authenticate(ctx context.Context, path string, cred UnlockCredential) (AuthenticatedVault, error) {
+func (a *vaultKeyAuthenticator) authenticate(ctx context.Context, path string, cred UnlockCredential) (authenticatedVault, error) {
 	if err := ctx.Err(); err != nil {
-		return AuthenticatedVault{}, err
+		return authenticatedVault{}, err
+	}
+	if a == nil || a.store == nil || a.crypto == nil {
+		return authenticatedVault{}, errors.New("vault persistence and crypto adapters are required")
 	}
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return AuthenticatedVault{}, errors.New("vault path is required")
+		return authenticatedVault{}, errors.New("vault path is required")
 	}
 	if cred == nil {
-		return AuthenticatedVault{}, ErrMissingUnlockCredential
+		return authenticatedVault{}, ErrMissingUnlockCredential
 	}
 	if err := cred.validate(); err != nil {
-		return AuthenticatedVault{}, err
+		return authenticatedVault{}, err
 	}
 
-	header, slots, err := a.reader.ReadVaultMetadata(ctx, path)
+	header, slots, err := a.store.ReadVaultMetadata(ctx, path)
 	if err != nil {
-		return AuthenticatedVault{}, err
+		return authenticatedVault{}, err
 	}
 	vaultKey, matched, err := cred.openKeySlot(ctx, a, header, slots)
 	if err != nil {
-		return AuthenticatedVault{}, err
+		return authenticatedVault{}, err
 	}
-	return AuthenticatedVault{
-		Path:     path,
-		Header:   header,
-		Slots:    slots,
-		Matched:  matched,
-		VaultKey: vaultKey,
+	return authenticatedVault{
+		path:     path,
+		header:   header,
+		slots:    slots,
+		matched:  matched,
+		vaultKey: vaultKey,
 	}, nil
 }
 
 func unwrapWithMasterPassword(
 	header vault.Header,
 	slots []vault.KeySlot,
-	unwrapper PasswordSlotUnwrapper,
+	crypto VaultCrypto,
 	masterPassword *secret.Bytes,
 ) (*secret.Bytes, vault.KeySlot, error) {
 	var matched bool
@@ -138,7 +127,7 @@ func unwrapWithMasterPassword(
 			continue
 		}
 		matched = true
-		vaultKey, unwrapErr := unwrapper.UnwrapMasterPasswordSlot(header, slot, masterPassword)
+		vaultKey, unwrapErr := crypto.UnwrapMasterPasswordSlot(header, slot, masterPassword)
 		if unwrapErr == nil {
 			return vaultKey, slot, nil
 		}
@@ -155,9 +144,9 @@ func unwrapWithPasskey(
 	slots []vault.KeySlot,
 	selector string,
 	provider PasskeyProvider,
-	unwrapper PasskeySlotUnwrapper,
+	crypto VaultCrypto,
 ) (*secret.Bytes, vault.KeySlot, error) {
-	if provider == nil || unwrapper == nil {
+	if provider == nil || crypto == nil {
 		return nil, vault.KeySlot{}, errors.New("passkey unlock is not configured")
 	}
 
@@ -202,7 +191,7 @@ func unwrapWithPasskey(
 	}
 	defer prfSecret.Zero()
 
-	vaultKey, err := unwrapper.UnwrapPasskeySlot(header, target, prfSecret)
+	vaultKey, err := crypto.UnwrapPasskeySlot(header, target, prfSecret)
 	if err != nil {
 		return nil, vault.KeySlot{}, ErrInvalidUnlockCredential
 	}

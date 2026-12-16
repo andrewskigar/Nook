@@ -31,7 +31,7 @@ What a user presents to open a Key Slot and recover the Vault Key: a Master Pass
 _Avoid_: Auth method, login, factor
 
 **Vault Session**:
-An active, unlocked capability granting Actions access to a Vault's Entries without exposing raw key material or unlock mechanics.
+An active, unlocked capability through which callers operate on a Vault's Entries and Key Slots without exposing raw key material, persistence mechanics, or unlock mechanics.
 _Avoid_: Auth token, login session, connection
 
 ### Entries & Secrets

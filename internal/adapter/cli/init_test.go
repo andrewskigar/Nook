@@ -48,10 +48,10 @@ func newInitTestDeps(in string, out, errOut *bytes.Buffer, prompter cli.SecretPr
 		Parallelism: 1,
 	}))
 	return cli.Dependencies{
-		Actions: app.Actions{
-			GeneratePassword: app.NewGeneratePassword(rand.Reader),
-			InitVault:        app.NewInitVault(store, env, rand.Reader, app.SystemClock{}),
-		},
+		App: app.New(app.Config{
+			Store:  store,
+			Crypto: env,
+		}),
 		Clipboard: &fakeClipboard{},
 		Prompter:  prompter,
 		Getenv: func(k string) string {

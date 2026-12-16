@@ -47,10 +47,6 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 		Short: "Update an Active Entry's Metadata and/or Secret",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if deps.Actions.UpdateEntry == nil {
-				return errors.New("update entry action is not configured")
-			}
-
 			f := cmd.Flags()
 			if f.Changed("tag") && flags.clearTags {
 				return errors.New("cannot combine --tag and --clear-tags")
@@ -147,17 +143,11 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				_ = sess.Close()
 			}()
 
-			metas, err := sess.ListMetadata(cmd.Context())
+			matchedMeta, err := sess.ResolveActiveEntry(cmd.Context(), in.Selector)
 			if err != nil {
 				return err
 			}
-			matchedMeta, err := entry.ResolveMetadataSelector(metas, in.Selector)
-			if err != nil {
-				return err
-			}
-			if matchedMeta.Status != entry.StatusActive {
-				return fmt.Errorf("%w: current status is %q", entry.ErrEntryNotActive, matchedMeta.Status)
-			}
+			in.EntryID = matchedMeta.ID
 
 			if hasAPITokenMetaChange && matchedMeta.Kind != secret.KindAPIToken {
 				return fmt.Errorf("%w: --scope/--clear-scopes and --expires-at/--clear-expires are only supported for %q entries", entry.ErrKindMismatch, secret.KindAPIToken)
@@ -351,7 +341,7 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				}
 			}
 
-			out, err := deps.Actions.UpdateEntry.Execute(cmd.Context(), sess, in)
+			out, err := sess.UpdateEntry(cmd.Context(), in)
 			if err != nil && retrySSHPEM != nil && errors.Is(err, secret.ErrSSHPassphraseRequired) {
 				promptedPass, pErr := deps.Prompter.PromptSecret("Enter SSH Key Passphrase: ")
 				if pErr != nil {
@@ -367,7 +357,7 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 					NewKey: app.ImportSSHKey{PrivateKey: retrySSHPEM, Passphrase: promptedPass},
 					Notes:  notesPtr,
 				}
-				out, err = deps.Actions.UpdateEntry.Execute(cmd.Context(), sess, in)
+				out, err = sess.UpdateEntry(cmd.Context(), in)
 			}
 			if err != nil {
 				return err

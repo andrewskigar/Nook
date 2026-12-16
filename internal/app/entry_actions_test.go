@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/andrewskigar/nook/internal/adapter/crypto"
+	"github.com/andrewskigar/nook/internal/adapter/identityfile"
 	"github.com/andrewskigar/nook/internal/adapter/sqlite"
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/entry"
@@ -19,10 +20,10 @@ import (
 
 type entryTestHarness struct {
 	vaultPath string
-	init      *app.InitVault
-	unlock    *app.UnlockVault
-	add       *app.AddEntry
-	get       *app.GetEntry
+	store     *sqlite.Store
+	env       *crypto.Envelope
+	clock     *manualClock
+	nook      *app.Nook
 }
 
 func newEntryTestHarness(t *testing.T, now time.Time) entryTestHarness {
@@ -33,18 +34,16 @@ func newEntryTestHarness(t *testing.T, now time.Time) entryTestHarness {
 		Iterations:  1,
 		Parallelism: 1,
 	}))
-	clock := fixedClock{now: now}
-	openSession := func(ctx context.Context, path string, header vault.Header, vaultKey *secret.Bytes) (app.VaultSession, error) {
-		cipher, err := env.NewEntryCipher(header, vaultKey)
-		if err != nil {
-			return nil, err
-		}
-		return store.OpenSession(ctx, path, cipher)
-	}
+	clock := &manualClock{now: now}
+	nook := app.New(app.Config{
+		Store:         store,
+		Crypto:        env,
+		IdentityFiles: identityfile.NewWriter(),
+		Clock:         clock,
+	})
 
 	vaultPath := filepath.Join(t.TempDir(), "vault.nook")
-	initAct := app.NewInitVault(store, env, rand.Reader, clock)
-	if _, err := initAct.Execute(context.Background(), app.InitVaultInput{
+	if _, err := nook.InitVault(context.Background(), app.InitVaultInput{
 		Path:           vaultPath,
 		MasterPassword: secret.NewString("master-secret-123"),
 	}); err != nil {
@@ -53,11 +52,24 @@ func newEntryTestHarness(t *testing.T, now time.Time) entryTestHarness {
 
 	return entryTestHarness{
 		vaultPath: vaultPath,
-		init:      initAct,
-		unlock:    app.NewUnlockVault(app.NewVaultKeyAuthenticator(store, env), openSession),
-		add:       app.NewAddEntry(rand.Reader, clock, app.WithAddEntrySSHCodec(env)),
-		get:       app.NewGetEntry(),
+		store:     store,
+		env:       env,
+		clock:     clock,
+		nook:      nook,
 	}
+}
+
+func (h entryTestHarness) unlock(t *testing.T) *app.VaultSession {
+	t.Helper()
+	sess, err := h.nook.UnlockVault(context.Background(), app.UnlockVaultInput{
+		Path:       h.vaultPath,
+		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-secret-123")},
+	})
+	if err != nil {
+		t.Fatalf("UnlockVault failed: %v", err)
+	}
+	t.Cleanup(func() { _ = sess.Close() })
+	return sess
 }
 
 func TestUnlockAddAndGetEntry_RoundTripInlineGenerationAndWrongPasswordRejection(t *testing.T) {
@@ -66,25 +78,18 @@ func TestUnlockAddAndGetEntry_RoundTripInlineGenerationAndWrongPasswordRejection
 	h := newEntryTestHarness(t, now)
 
 	// Wrong Master Password must fail cleanly with ErrInvalidUnlockCredential.
-	if _, err := h.unlock.Execute(ctx, app.UnlockVaultInput{
+	if _, err := h.nook.UnlockVault(ctx, app.UnlockVaultInput{
 		Path:       h.vaultPath,
 		Credential: app.MasterPasswordCredential{Password: secret.NewString("wrong-password")},
 	}); !errors.Is(err, app.ErrInvalidUnlockCredential) {
 		t.Fatalf("expected ErrInvalidUnlockCredential, got %v", err)
 	}
 
-	sess, err := h.unlock.Execute(ctx, app.UnlockVaultInput{
-		Path:       h.vaultPath,
-		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-secret-123")},
-	})
-	if err != nil {
-		t.Fatalf("UnlockVault failed: %v", err)
-	}
-	defer func() { _ = sess.Close() }()
+	sess := h.unlock(t)
 
 	// 1. Add Entry with explicit password buffer (must zero input buffer).
 	rawPw := []byte("explicit-login-password")
-	added1, err := h.add.Execute(ctx, sess, app.AddEntryInput{
+	added1, err := sess.AddEntry(ctx, app.AddEntryInput{
 		Title:      "GitLab",
 		Username:   "andrew",
 		PrimaryURL: "https://gitlab.com",
@@ -105,7 +110,7 @@ func TestUnlockAddAndGetEntry_RoundTripInlineGenerationAndWrongPasswordRejection
 
 	// 2. Add Entry with inline PasswordPolicy generation and explicit KindLogin.
 	genPolicy := secret.DefaultPassphrasePolicy()
-	added2, err := h.add.Execute(ctx, sess, app.AddEntryInput{
+	added2, err := sess.AddEntry(ctx, app.AddEntryInput{
 		Title:    "AWS Production",
 		Username: "admin@corp.example",
 		Secret: &app.AddLoginInput{
@@ -117,25 +122,25 @@ func TestUnlockAddAndGetEntry_RoundTripInlineGenerationAndWrongPasswordRejection
 	}
 
 	// Retrieve Entry 1 by case-insensitive Title.
-	got1, err := h.get.Execute(ctx, sess, app.GetEntryInput{Selector: "gitlab"})
+	got1, err := sess.GetEntry(ctx, "gitlab")
 	if err != nil {
 		t.Fatalf("GetEntry by title failed: %v", err)
 	}
-	defer got1.Entry.Zero()
+	defer got1.Zero()
 
-	login1 := got1.Entry.Secret.(*secret.Login)
-	if got1.Entry.Metadata.ID != added1.Metadata.ID || login1.Password.UnsafeString() != "explicit-login-password" || login1.Notes != "personal token backup" {
-		t.Fatalf("unexpected Entry 1: meta=%+v notes=%q", got1.Entry.Metadata, login1.Notes)
+	login1 := got1.Secret.(*secret.Login)
+	if got1.Metadata.ID != added1.Metadata.ID || login1.Password.UnsafeString() != "explicit-login-password" || login1.Notes != "personal token backup" {
+		t.Fatalf("unexpected Entry 1: meta=%+v notes=%q", got1.Metadata, login1.Notes)
 	}
 
 	// Retrieve Entry 2 by ShortID prefix.
-	got2, err := h.get.Execute(ctx, sess, app.GetEntryInput{Selector: added2.Metadata.ShortID()})
+	got2, err := sess.GetEntry(ctx, added2.Metadata.ShortID())
 	if err != nil {
 		t.Fatalf("GetEntry by ShortID prefix failed: %v", err)
 	}
-	defer got2.Entry.Zero()
+	defer got2.Zero()
 
-	login2 := got2.Entry.Secret.(*secret.Login)
+	login2 := got2.Secret.(*secret.Login)
 	if login2.Password.Len() == 0 {
 		t.Fatal("expected generated passphrase secret to be non-empty")
 	}
@@ -145,17 +150,9 @@ func TestGetEntry_DuplicateTitleDisambiguatesWithoutDecryptingSecretsAndDetectsT
 	ctx := context.Background()
 	now := time.Date(2026, 12, 7, 21, 30, 0, 0, time.UTC)
 	h := newEntryTestHarness(t, now)
+	sess := h.unlock(t)
 
-	sess, err := h.unlock.Execute(ctx, app.UnlockVaultInput{
-		Path:       h.vaultPath,
-		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-secret-123")},
-	})
-	if err != nil {
-		t.Fatalf("UnlockVault: %v", err)
-	}
-	defer func() { _ = sess.Close() }()
-
-	e1, err := h.add.Execute(ctx, sess, app.AddEntryInput{
+	e1, err := sess.AddEntry(ctx, app.AddEntryInput{
 		Title:    "GitHub",
 		Username: "personal@example.com",
 		Secret:   &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw-personal")}},
@@ -163,7 +160,7 @@ func TestGetEntry_DuplicateTitleDisambiguatesWithoutDecryptingSecretsAndDetectsT
 	if err != nil {
 		t.Fatalf("add GitHub 1: %v", err)
 	}
-	e2, err := h.add.Execute(ctx, sess, app.AddEntryInput{
+	e2, err := sess.AddEntry(ctx, app.AddEntryInput{
 		Title:    "GitHub",
 		Username: "work@corp.com",
 		Secret:   &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw-work")}},
@@ -185,21 +182,21 @@ func TestGetEntry_DuplicateTitleDisambiguatesWithoutDecryptingSecretsAndDetectsT
 		t.Fatalf("corrupt e2 secret_ciphertext: %v", err)
 	}
 
-	_, err = h.get.Execute(ctx, sess, app.GetEntryInput{Selector: "GitHub"})
+	_, err = sess.GetEntry(ctx, "GitHub")
 	var ambErr *entry.AmbiguousSelectorError
 	if !errors.As(err, &ambErr) || len(ambErr.Matches) != 2 {
-		t.Fatalf("expected AmbiguousSelectorError with 2 matches without touching Secret blobs, got %v", err)
+		t.Fatalf("expected AmbiguousSelectorError with 2 matches without touching Secret ciphertexts, got %v", err)
 	}
 
 	// Explicit lookup of uncorrupted e1 by full ID succeeds.
-	got1, err := h.get.Execute(ctx, sess, app.GetEntryInput{Selector: e1.Metadata.ID.String()})
+	got1, err := sess.GetEntry(ctx, e1.Metadata.ID.String())
 	if err != nil {
 		t.Fatalf("GetEntry e1 by ID: %v", err)
 	}
-	got1.Entry.Zero()
+	got1.Zero()
 
 	// Explicit lookup of corrupted e2 by full ID fails AEAD authentication.
-	if _, err := h.get.Execute(ctx, sess, app.GetEntryInput{Selector: e2.Metadata.ID.String()}); !errors.Is(err, crypto.ErrAuthenticationFailed) {
+	if _, err := sess.GetEntry(ctx, e2.Metadata.ID.String()); !errors.Is(err, crypto.ErrAuthenticationFailed) {
 		t.Fatalf("expected ErrAuthenticationFailed for tampered e2 secret_ciphertext, got %v", err)
 	}
 
@@ -212,7 +209,7 @@ func TestGetEntry_DuplicateTitleDisambiguatesWithoutDecryptingSecretsAndDetectsT
 	if err != nil {
 		t.Fatalf("swap secret_ciphertext across rows: %v", err)
 	}
-	if _, err := h.get.Execute(ctx, sess, app.GetEntryInput{Selector: e2.Metadata.ID.String()}); !errors.Is(err, crypto.ErrAuthenticationFailed) {
+	if _, err := sess.GetEntry(ctx, e2.Metadata.ID.String()); !errors.Is(err, crypto.ErrAuthenticationFailed) {
 		t.Fatalf("expected ErrAuthenticationFailed when secret_ciphertext is swapped across Entry IDs, got %v", err)
 	}
 }
@@ -221,18 +218,10 @@ func TestAddEntry_RejectedEntryWipesSecretInputBuffers(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	h := newEntryTestHarness(t, now)
-
-	sess, err := h.unlock.Execute(ctx, app.UnlockVaultInput{
-		Path:       h.vaultPath,
-		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-secret-123")},
-	})
-	if err != nil {
-		t.Fatalf("UnlockVault: %v", err)
-	}
-	defer func() { _ = sess.Close() }()
+	sess := h.unlock(t)
 
 	raw := []byte("secret-1")
-	if _, err := h.add.Execute(ctx, sess, app.AddEntryInput{
+	if _, err := sess.AddEntry(ctx, app.AddEntryInput{
 		Title:  "   ",
 		Secret: &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.TakeBytes(raw)}},
 	}); !errors.Is(err, entry.ErrEmptyTitle) {
@@ -244,7 +233,7 @@ func TestAddEntry_RejectedEntryWipesSecretInputBuffers(t *testing.T) {
 		}
 	}
 
-	if _, err := h.add.Execute(ctx, sess, app.AddEntryInput{Title: "No Secret"}); !errors.Is(err, secret.ErrEmptyLoginPassword) {
+	if _, err := sess.AddEntry(ctx, app.AddEntryInput{Title: "No Secret"}); !errors.Is(err, secret.ErrEmptyLoginPassword) {
 		t.Fatalf("expected an input without a Secret to default to a Login and fail with ErrEmptyLoginPassword, got %v", err)
 	}
 }

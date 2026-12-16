@@ -18,9 +18,9 @@ type Clipboard interface {
 	Write(text string, sensitive bool) (clearIfUnchanged func() (bool, error), err error)
 }
 
-// Dependencies wires the Application Actions and I/O boundaries into the CLI driving adapter.
+// Dependencies wires the Nook application module and I/O seams into the CLI driving adapter.
 type Dependencies struct {
-	Actions   app.Actions
+	App       *app.Nook
 	Clipboard Clipboard
 	Prompter  SecretPrompter
 	Clock     app.Clock

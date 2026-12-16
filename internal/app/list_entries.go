@@ -2,47 +2,26 @@ package app
 
 import (
 	"context"
-	"errors"
 
 	"github.com/andrewskigar/nook/internal/domain/entry"
 )
 
-// ListEntries is the Usecase Action that lists and filters Entry Metadata without decrypting any Secret ciphertexts.
-type ListEntries struct{}
-
-// ListEntriesInput holds the domain Filter applied to unlocked Entry Metadata.
-type ListEntriesInput struct {
-	Filter entry.Filter
-}
-
-// ListEntriesOutput holds the matching Entry Metadata summaries.
-type ListEntriesOutput struct {
-	Entries []entry.Metadata
-}
-
-// NewListEntries constructs a ListEntries Action.
-func NewListEntries() *ListEntries {
-	return &ListEntries{}
-}
-
-// Execute loads Entry Metadata from session and returns all summaries matching in.Filter.
-func (a *ListEntries) Execute(ctx context.Context, session VaultSession, in ListEntriesInput) (ListEntriesOutput, error) {
+// ListEntries loads Entry Metadata without decrypting any Secret ciphertexts and returns summaries matching filter.
+func (s *VaultSession) ListEntries(ctx context.Context, filter entry.Filter) ([]entry.Metadata, error) {
 	if err := ctx.Err(); err != nil {
-		return ListEntriesOutput{}, err
+		return nil, err
 	}
-	if session == nil {
-		return ListEntriesOutput{}, errors.New("unlocked vault session is required")
+	if s == nil || s.store == nil {
+		return nil, errNilSession
 	}
-	if err := in.Filter.Validate(); err != nil {
-		return ListEntriesOutput{}, err
+	if err := filter.Validate(); err != nil {
+		return nil, err
 	}
 
-	metas, err := session.ListMetadata(ctx)
+	metas, err := s.store.ListMetadata(ctx)
 	if err != nil {
-		return ListEntriesOutput{}, err
+		return nil, err
 	}
 
-	return ListEntriesOutput{
-		Entries: entry.FilterMetadata(metas, in.Filter),
-	}, nil
+	return entry.FilterMetadata(metas, filter), nil
 }

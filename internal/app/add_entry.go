@@ -2,30 +2,12 @@ package app
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 )
-
-// AddEntry is the Usecase Action that creates and persists a new Active Entry inside an unlocked VaultSession.
-type AddEntry struct {
-	entropy  EntropySource
-	clock    Clock
-	sshCodec SSHKeyCodec
-}
-
-// AddEntryOption configures optional ports on AddEntry.
-type AddEntryOption func(*AddEntry)
-
-// WithAddEntrySSHCodec wires an SSHKeyCodec into AddEntry for generating and validating SSH Key Entries.
-func WithAddEntrySSHCodec(codec SSHKeyCodec) AddEntryOption {
-	return func(a *AddEntry) {
-		a.sshCodec = codec
-	}
-}
 
 // AddSecretInput is the typed Secret of a new Entry: exactly one of *AddLoginInput, *AddSecureNoteInput,
 // *AddAPITokenInput, or *AddSSHKeyInput. Its type decides the Entry's Kind.
@@ -158,47 +140,30 @@ type AddEntryOutput struct {
 	Metadata entry.Metadata
 }
 
-// NewAddEntry constructs an AddEntry Action bound to an EntropySource, Clock, and optional ports.
-func NewAddEntry(entropy EntropySource, clock Clock, opts ...AddEntryOption) *AddEntry {
-	if clock == nil {
-		clock = SystemClock{}
-	}
-	a := &AddEntry{
-		entropy: entropy,
-		clock:   clock,
-	}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(a)
-		}
-	}
-	return a
-}
-
-// Execute constructs a validated Active Entry from the typed Secret input, encrypts and persists it via session,
+// AddEntry constructs a validated Active Entry from the typed Secret input, encrypts and persists it,
 // and zeroes raw Secret buffers.
-func (a *AddEntry) Execute(ctx context.Context, session VaultSession, in AddEntryInput) (AddEntryOutput, error) {
+func (s *VaultSession) AddEntry(ctx context.Context, in AddEntryInput) (AddEntryOutput, error) {
 	defer in.zeroSecrets()
 
 	if err := ctx.Err(); err != nil {
 		return AddEntryOutput{}, err
 	}
-	if session == nil {
-		return AddEntryOutput{}, errors.New("unlocked vault session is required")
+	if s == nil || s.store == nil {
+		return AddEntryOutput{}, errNilSession
 	}
 
 	src := in.Secret
 	if src == nil {
 		src = &AddLoginInput{}
 	}
-	sec, err := src.buildSecret(acquirers{entropy: a.entropy, sshCodec: a.sshCodec})
+	sec, err := src.buildSecret(acquirers{entropy: s.entropy, sshCodec: s.sshCodec})
 	if err != nil {
 		return AddEntryOutput{}, err
 	}
 	defer sec.Zero()
 
-	now := a.clock.Now().UTC()
-	eid, err := id.NewV7(now, a.entropy)
+	now := s.clock.Now().UTC()
+	eid, err := id.NewV7(now, s.entropy)
 	if err != nil {
 		return AddEntryOutput{}, err
 	}
@@ -217,7 +182,7 @@ func (a *AddEntry) Execute(ctx context.Context, session VaultSession, in AddEntr
 	}
 	defer e.Zero()
 
-	if err := session.SaveEntry(ctx, e); err != nil {
+	if err := s.store.SaveEntry(ctx, e); err != nil {
 		return AddEntryOutput{}, err
 	}
 

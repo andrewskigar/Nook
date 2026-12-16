@@ -1,7 +1,6 @@
 package app_test
 
 import (
-	"bytes"
 	"crypto/rand"
 	"errors"
 	"path/filepath"
@@ -18,12 +17,11 @@ import (
 // authFixture is a Vault enrolled with a Master Password Key Slot ("master-pw-1") and one Passkey Key Slot ("Windows Hello").
 type authFixture struct {
 	path     string
-	vaultID  string
 	store    *sqlite.Store
 	env      *crypto.Envelope
 	passkeys *fakePasskeyProvider
 	clk      *manualClock
-	auth     *app.VaultKeyAuthenticator
+	nook     *app.Nook
 }
 
 func newAuthFixture(t *testing.T) *authFixture {
@@ -39,80 +37,100 @@ func newAuthFixture(t *testing.T) *authFixture {
 		passkeys: newFakePasskeyProvider(),
 		clk:      &manualClock{now: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)},
 	}
-	initOut, err := app.NewInitVault(f.store, f.env, rand.Reader, f.clk, app.WithInitPasskey(f.env, f.passkeys)).
-		Execute(t.Context(), app.InitVaultInput{
-			Path:           f.path,
-			MasterPassword: secret.NewString("master-pw-1"),
-			EnrollPasskey:  true,
-			PasskeyLabel:   "Windows Hello",
-		})
-	if err != nil {
+	f.nook = app.New(app.Config{
+		Store:    f.store,
+		Crypto:   f.env,
+		Passkeys: f.passkeys,
+		Clock:    f.clk,
+	})
+	if _, err := f.nook.InitVault(t.Context(), app.InitVaultInput{
+		Path:           f.path,
+		MasterPassword: secret.NewString("master-pw-1"),
+		EnrollPasskey:  true,
+		PasskeyLabel:   "Windows Hello",
+	}); err != nil {
 		t.Fatalf("InitVault: %v", err)
 	}
-	f.vaultID = initOut.VaultID.String()
-	f.auth = app.NewVaultKeyAuthenticator(f.store, f.env, app.WithPasskeyAuthentication(f.env, f.passkeys))
 	return f
 }
 
-func TestVaultKeyAuthenticator_MasterPasswordOpensItsKeySlotAndRejectsWrongOrEmptyPasswords(t *testing.T) {
+func TestUnlockVault_MasterPasswordOpensVaultAndRejectsWrongOrEmptyPasswords(t *testing.T) {
 	f := newAuthFixture(t)
 
-	got, err := f.auth.Authenticate(t.Context(), f.path, app.MasterPasswordCredential{Password: secret.NewString("master-pw-1")})
+	sess, err := f.nook.UnlockVault(t.Context(), app.UnlockVaultInput{
+		Path:       f.path,
+		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-pw-1")},
+	})
 	if err != nil {
-		t.Fatalf("Authenticate with correct Master Password: %v", err)
+		t.Fatalf("UnlockVault with correct Master Password: %v", err)
 	}
-	defer got.Zero()
-	if got.Header.ID.String() != f.vaultID {
-		t.Fatalf("Header.ID = %s, want %s", got.Header.ID, f.vaultID)
+	defer func() { _ = sess.Close() }()
+
+	slots, err := sess.ListKeySlots(t.Context())
+	if err != nil {
+		t.Fatalf("ListKeySlots: %v", err)
 	}
-	if got.Matched.Kind != vault.SlotKindMasterPassword {
-		t.Fatalf("Matched.Kind = %q, want master password slot", got.Matched.Kind)
-	}
-	if len(got.Slots) != 2 {
-		t.Fatalf("len(Slots) = %d, want 2 (Master Password + Passkey)", len(got.Slots))
-	}
-	if got.VaultKey.Len() != vault.VaultKeyLength {
-		t.Fatalf("VaultKey length = %d, want %d", got.VaultKey.Len(), vault.VaultKeyLength)
+	if len(slots) != 2 {
+		t.Fatalf("len(slots) = %d, want 2 (Master Password + Passkey)", len(slots))
 	}
 
-	_, err = f.auth.Authenticate(t.Context(), f.path, app.MasterPasswordCredential{Password: secret.NewString("wrong-pw")})
+	_, err = f.nook.UnlockVault(t.Context(), app.UnlockVaultInput{
+		Path:       f.path,
+		Credential: app.MasterPasswordCredential{Password: secret.NewString("wrong-pw")},
+	})
 	if !errors.Is(err, app.ErrInvalidUnlockCredential) {
 		t.Fatalf("wrong Master Password: err = %v, want ErrInvalidUnlockCredential", err)
 	}
 
-	_, err = f.auth.Authenticate(t.Context(), f.path, app.MasterPasswordCredential{})
+	_, err = f.nook.UnlockVault(t.Context(), app.UnlockVaultInput{
+		Path:       f.path,
+		Credential: app.MasterPasswordCredential{},
+	})
 	if !errors.Is(err, vault.ErrEmptyMasterPassword) {
 		t.Fatalf("empty Master Password: err = %v, want ErrEmptyMasterPassword", err)
 	}
 }
 
-func TestVaultKeyAuthenticator_PasskeyRecoversTheSameVaultKeyAsTheMasterPassword(t *testing.T) {
+func TestUnlockVault_PasskeyRecoversSameVaultKeyAsMasterPassword(t *testing.T) {
 	f := newAuthFixture(t)
 
-	byPassword, err := f.auth.Authenticate(t.Context(), f.path, app.MasterPasswordCredential{Password: secret.NewString("master-pw-1")})
+	byPassword, err := f.nook.UnlockVault(t.Context(), app.UnlockVaultInput{
+		Path:       f.path,
+		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-pw-1")},
+	})
 	if err != nil {
-		t.Fatalf("Authenticate with Master Password: %v", err)
+		t.Fatalf("UnlockVault with Master Password: %v", err)
 	}
-	defer byPassword.Zero()
+	if _, err := byPassword.AddEntry(t.Context(), app.AddEntryInput{
+		Title:  "Shared",
+		Secret: &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("same-vault-key")}},
+	}); err != nil {
+		t.Fatalf("AddEntry: %v", err)
+	}
+	_ = byPassword.Close()
 
-	byPasskey, err := f.auth.Authenticate(t.Context(), f.path, app.PasskeyCredential{})
+	byPasskey, err := f.nook.UnlockVault(t.Context(), app.UnlockVaultInput{
+		Path:       f.path,
+		Credential: app.PasskeyCredential{},
+	})
 	if err != nil {
-		t.Fatalf("Authenticate with the only Passkey: %v", err)
+		t.Fatalf("UnlockVault with the only Passkey: %v", err)
 	}
-	defer byPasskey.Zero()
+	defer func() { _ = byPasskey.Close() }()
 
-	if byPasskey.Matched.Kind != vault.SlotKindPasskey || byPasskey.Matched.Label != "Windows Hello" {
-		t.Fatalf("Matched = %+v, want the Windows Hello Passkey Key Slot", byPasskey.Matched.Summary())
+	ent, err := byPasskey.GetEntry(t.Context(), "Shared")
+	if err != nil {
+		t.Fatalf("GetEntry via Passkey session: %v", err)
 	}
-	if !bytes.Equal(byPassword.VaultKey.CloneBytes(), byPasskey.VaultKey.CloneBytes()) {
+	defer ent.Zero()
+	if ent.Secret.(*secret.Login).Password.UnsafeString() != "same-vault-key" {
 		t.Fatal("Master Password and Passkey Key Slots must wrap the same Vault Key")
 	}
 }
 
-func TestVaultKeyAuthenticator_PasskeySelectionAndFailures(t *testing.T) {
+func TestUnlockVault_PasskeySelectionAndFailures(t *testing.T) {
 	f := newAuthFixture(t)
-	addPasskey := app.NewAddPasskeySlot(f.auth, f.store, f.env, f.passkeys, rand.Reader, f.clk)
-	if _, err := addPasskey.Execute(t.Context(), app.AddPasskeySlotInput{
+	if _, err := f.nook.AddPasskeySlot(t.Context(), app.AddPasskeySlotInput{
 		Path:       f.path,
 		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-pw-1")},
 		Label:      "YubiKey 5C",
@@ -121,32 +139,41 @@ func TestVaultKeyAuthenticator_PasskeySelectionAndFailures(t *testing.T) {
 	}
 
 	t.Run("several Passkeys and no selector is ambiguous", func(t *testing.T) {
-		_, err := f.auth.Authenticate(t.Context(), f.path, app.PasskeyCredential{})
+		_, err := f.nook.UnlockVault(t.Context(), app.UnlockVaultInput{
+			Path:       f.path,
+			Credential: app.PasskeyCredential{},
+		})
 		if _, ok := errors.AsType[*vault.AmbiguousKeySlotError](err); !ok {
 			t.Fatalf("err = %v, want *vault.AmbiguousKeySlotError", err)
 		}
 	})
 
 	t.Run("selector picks the named Passkey Key Slot", func(t *testing.T) {
-		got, err := f.auth.Authenticate(t.Context(), f.path, app.PasskeyCredential{Selector: "YubiKey 5C"})
+		sess, err := f.nook.UnlockVault(t.Context(), app.UnlockVaultInput{
+			Path:       f.path,
+			Credential: app.PasskeyCredential{Selector: "YubiKey 5C"},
+		})
 		if err != nil {
-			t.Fatalf("Authenticate: %v", err)
+			t.Fatalf("UnlockVault: %v", err)
 		}
-		defer got.Zero()
-		if got.Matched.Label != "YubiKey 5C" {
-			t.Fatalf("Matched.Label = %q, want YubiKey 5C", got.Matched.Label)
-		}
+		_ = sess.Close()
 	})
 
 	t.Run("unknown selector", func(t *testing.T) {
-		_, err := f.auth.Authenticate(t.Context(), f.path, app.PasskeyCredential{Selector: "Pixel"})
+		_, err := f.nook.UnlockVault(t.Context(), app.UnlockVaultInput{
+			Path:       f.path,
+			Credential: app.PasskeyCredential{Selector: "Pixel"},
+		})
 		if !errors.Is(err, vault.ErrKeySlotNotFound) {
 			t.Fatalf("err = %v, want ErrKeySlotNotFound", err)
 		}
 	})
 
 	t.Run("selector naming the Master Password Key Slot is not a Passkey", func(t *testing.T) {
-		_, err := f.auth.Authenticate(t.Context(), f.path, app.PasskeyCredential{Selector: vault.DefaultPasswordSlotLabel})
+		_, err := f.nook.UnlockVault(t.Context(), app.UnlockVaultInput{
+			Path:       f.path,
+			Credential: app.PasskeyCredential{Selector: vault.DefaultPasswordSlotLabel},
+		})
 		if !errors.Is(err, vault.ErrKeySlotNotFound) {
 			t.Fatalf("err = %v, want ErrKeySlotNotFound", err)
 		}
@@ -155,73 +182,71 @@ func TestVaultKeyAuthenticator_PasskeySelectionAndFailures(t *testing.T) {
 	t.Run("wrong PRF output", func(t *testing.T) {
 		f.passkeys.corruptPRF = true
 		defer func() { f.passkeys.corruptPRF = false }()
-		_, err := f.auth.Authenticate(t.Context(), f.path, app.PasskeyCredential{Selector: "Windows Hello"})
+		_, err := f.nook.UnlockVault(t.Context(), app.UnlockVaultInput{
+			Path:       f.path,
+			Credential: app.PasskeyCredential{Selector: "Windows Hello"},
+		})
 		if !errors.Is(err, app.ErrInvalidUnlockCredential) {
 			t.Fatalf("err = %v, want ErrInvalidUnlockCredential", err)
 		}
 	})
 
 	t.Run("Passkey support not configured", func(t *testing.T) {
-		passwordOnly := app.NewVaultKeyAuthenticator(f.store, f.env)
-		_, err := passwordOnly.Authenticate(t.Context(), f.path, app.PasskeyCredential{Selector: "Windows Hello"})
+		passwordOnly := app.New(app.Config{Store: f.store, Crypto: f.env})
+		_, err := passwordOnly.UnlockVault(t.Context(), app.UnlockVaultInput{
+			Path:       f.path,
+			Credential: app.PasskeyCredential{Selector: "Windows Hello"},
+		})
 		if err == nil || errors.Is(err, app.ErrInvalidUnlockCredential) {
 			t.Fatalf("err = %v, want a configuration error distinct from ErrInvalidUnlockCredential", err)
 		}
 	})
 }
 
-func TestVaultKeyAuthenticator_CredentialWithNoKeySlotOfItsKind(t *testing.T) {
+func TestUnlockVault_CredentialWithNoKeySlotOfItsKind(t *testing.T) {
 	f := newAuthFixture(t)
 
 	// Revoke the Master Password Key Slot, leaving only the Passkey.
-	opened, err := f.auth.Authenticate(t.Context(), f.path, app.PasskeyCredential{})
+	sess, err := f.nook.UnlockVault(t.Context(), app.UnlockVaultInput{
+		Path:       f.path,
+		Credential: app.PasskeyCredential{},
+	})
 	if err != nil {
-		t.Fatalf("Authenticate: %v", err)
+		t.Fatalf("UnlockVault: %v", err)
 	}
-	cipher, err := f.env.NewEntryCipher(opened.Header, opened.VaultKey)
-	opened.Zero()
-	if err != nil {
-		t.Fatalf("NewEntryCipher: %v", err)
-	}
-	sess, err := f.store.OpenSession(t.Context(), f.path, cipher)
-	if err != nil {
-		t.Fatalf("OpenSession: %v", err)
-	}
-	for _, s := range opened.Slots {
-		if s.Kind == vault.SlotKindMasterPassword {
-			if err := sess.RemoveKeySlot(t.Context(), s.ID); err != nil {
-				t.Fatalf("RemoveKeySlot: %v", err)
-			}
-		}
+	if _, err := sess.RemoveKeySlot(t.Context(), app.RemoveKeySlotInput{Selector: vault.DefaultPasswordSlotLabel}); err != nil {
+		t.Fatalf("RemoveKeySlot: %v", err)
 	}
 	_ = sess.Close()
 
-	_, err = f.auth.Authenticate(t.Context(), f.path, app.MasterPasswordCredential{Password: secret.NewString("master-pw-1")})
+	_, err = f.nook.UnlockVault(t.Context(), app.UnlockVaultInput{
+		Path:       f.path,
+		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-pw-1")},
+	})
 	if !errors.Is(err, app.ErrInvalidUnlockCredential) {
 		t.Fatalf("err = %v, want ErrInvalidUnlockCredential", err)
 	}
 }
 
-func TestVaultKeyAuthenticator_RejectsMissingCredentialAndPathBeforeReadingTheVault(t *testing.T) {
+func TestUnlockVault_RejectsMissingCredentialAndPathBeforeReadingTheVault(t *testing.T) {
 	f := newAuthFixture(t)
 
-	if _, err := f.auth.Authenticate(t.Context(), f.path, nil); !errors.Is(err, app.ErrMissingUnlockCredential) {
+	if _, err := f.nook.UnlockVault(t.Context(), app.UnlockVaultInput{Path: f.path}); !errors.Is(err, app.ErrMissingUnlockCredential) {
 		t.Fatalf("nil credential: err = %v, want ErrMissingUnlockCredential", err)
 	}
-	if _, err := f.auth.Authenticate(t.Context(), "  ", app.PasskeyCredential{}); err == nil {
+	if _, err := f.nook.UnlockVault(t.Context(), app.UnlockVaultInput{Path: "  ", Credential: app.PasskeyCredential{}}); err == nil {
 		t.Fatal("blank path: want error")
 	}
 	missing := filepath.Join(t.TempDir(), "absent.nook")
-	if _, err := f.auth.Authenticate(t.Context(), missing, app.PasskeyCredential{}); !errors.Is(err, sqlite.ErrVaultNotFound) {
+	if _, err := f.nook.UnlockVault(t.Context(), app.UnlockVaultInput{Path: missing, Credential: app.PasskeyCredential{}}); !errors.Is(err, sqlite.ErrVaultNotFound) {
 		t.Fatalf("absent vault: err = %v, want ErrVaultNotFound", err)
 	}
 }
 
 func TestChangeMasterPassword_ViaPasskeyKeepsTheReplacedMasterPasswordSlotLabel(t *testing.T) {
 	f := newAuthFixture(t)
-	changePw := app.NewChangeMasterPassword(f.auth, f.store, f.env, f.clk)
 
-	if _, err := changePw.Execute(t.Context(), app.ChangeMasterPasswordInput{
+	if _, err := f.nook.ChangeMasterPassword(t.Context(), app.ChangeMasterPasswordInput{
 		Path:              f.path,
 		Credential:        app.MasterPasswordCredential{Password: secret.NewString("master-pw-1")},
 		NewMasterPassword: secret.NewString("master-pw-2"),
@@ -230,7 +255,7 @@ func TestChangeMasterPassword_ViaPasskeyKeepsTheReplacedMasterPasswordSlotLabel(
 		t.Fatalf("rotate with Master Password and a label: %v", err)
 	}
 
-	out, err := changePw.Execute(t.Context(), app.ChangeMasterPasswordInput{
+	out, err := f.nook.ChangeMasterPassword(t.Context(), app.ChangeMasterPasswordInput{
 		Path:              f.path,
 		Credential:        app.PasskeyCredential{},
 		NewMasterPassword: secret.NewString("master-pw-3"),

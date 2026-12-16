@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/secret"
@@ -14,26 +15,23 @@ import (
 
 var ErrSessionClosed = errors.New("vault session is closed")
 
-// EntryBlockCipher is the narrow cryptographic port used by an unlocked SQLite Session.
-type EntryBlockCipher interface {
-	SealMetadata(meta entry.Metadata) ([]byte, error)
-	OpenMetadata(entryID id.UUID, blob []byte) (entry.Metadata, error)
-	SealSecret(entryID id.UUID, sec secret.Value) ([]byte, error)
-	OpenSecret(entryID id.UUID, blob []byte) (secret.Value, error)
-	Zero()
-}
+// Compile-time checks that Store and Session satisfy app.VaultStore and app.SessionStore.
+var (
+	_ app.VaultStore   = (*Store)(nil)
+	_ app.SessionStore = (*Session)(nil)
+)
 
-// Session represents an unlocked SQLite-backed Vault Session holding HKDF Entry subkeys in memory.
+// Session represents an unlocked SQLite-backed Vault persistence session holding HKDF Entry subkeys in memory.
 // It is safe for concurrent use, including concurrent Close() from an idle auto-lock timer.
 type Session struct {
 	mu     sync.RWMutex
 	db     *sql.DB
-	cipher EntryBlockCipher
+	cipher app.EntryCipher
 	closed bool
 }
 
 // OpenSession opens an unlocked Session on an existing Vault file bound to cipher.
-func (s *Store) OpenSession(ctx context.Context, path string, cipher EntryBlockCipher) (*Session, error) {
+func (s *Store) OpenSession(ctx context.Context, path string, cipher app.EntryCipher) (app.SessionStore, error) {
 	if cipher == nil {
 		return nil, errors.New("entry cipher is required")
 	}
@@ -157,6 +155,33 @@ func (s *Session) DeleteEntries(ctx context.Context, ids []id.UUID) error {
 	}
 	checkpointWAL(ctx, s.db)
 	return nil
+}
+
+// LoadMetadata reads and decrypts the Entry Metadata ciphertext for a single Entry ID without touching its Secret.
+func (s *Session) LoadMetadata(ctx context.Context, entryID id.UUID) (entry.Metadata, error) {
+	if s == nil {
+		return entry.Metadata{}, ErrSessionClosed
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
+		return entry.Metadata{}, ErrSessionClosed
+	}
+
+	var metaBlob []byte
+	err := s.db.QueryRowContext(
+		ctx,
+		`SELECT meta_ciphertext FROM entries WHERE id = ?`,
+		entryID.String(),
+	).Scan(&metaBlob)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return entry.Metadata{}, fmt.Errorf("%w: %s", entry.ErrEntryNotFound, entryID.String())
+		}
+		return entry.Metadata{}, fmt.Errorf("read entry metadata ciphertext: %w", err)
+	}
+
+	return s.cipher.OpenMetadata(entryID, metaBlob)
 }
 
 // ListMetadata decrypts Entry Metadata across all stored Entries without reading or decrypting Secret ciphertexts.

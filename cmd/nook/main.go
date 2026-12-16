@@ -16,8 +16,6 @@ import (
 	"github.com/andrewskigar/nook/internal/adapter/passkey"
 	"github.com/andrewskigar/nook/internal/adapter/sqlite"
 	"github.com/andrewskigar/nook/internal/app"
-	"github.com/andrewskigar/nook/internal/domain/secret"
-	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 // version is stamped at release time via -ldflags "-X main.version=...".
@@ -42,42 +40,18 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	store := sqlite.NewStore()
-	envelope := crypto.NewEnvelope(rand.Reader)
-	passkeys := passkey.NewOSProvider()
-	auth := app.NewVaultKeyAuthenticator(store, envelope, app.WithPasskeyAuthentication(envelope, passkeys))
 	clock := app.SystemClock{}
-
-	openSession := func(ctx context.Context, path string, header vault.Header, vaultKey *secret.Bytes) (app.VaultSession, error) {
-		cipher, err := envelope.NewEntryCipher(header, vaultKey)
-		if err != nil {
-			return nil, err
-		}
-		return store.OpenSession(ctx, path, cipher)
-	}
-
-	actions := app.Actions{
-		GeneratePassword:        app.NewGeneratePassword(rand.Reader),
-		InitVault:               app.NewInitVault(store, envelope, rand.Reader, clock, app.WithInitPasskey(envelope, passkeys)),
-		UnlockVault:             app.NewUnlockVault(auth, openSession),
-		AddEntry:                app.NewAddEntry(rand.Reader, clock, app.WithAddEntrySSHCodec(envelope)),
-		GetEntry:                app.NewGetEntry(),
-		ListEntries:             app.NewListEntries(),
-		UpdateEntry:             app.NewUpdateEntry(rand.Reader, clock, app.WithUpdateEntrySSHCodec(envelope)),
-		ArchiveEntry:            app.NewArchiveEntry(clock),
-		DeleteEntry:             app.NewDeleteEntry(clock),
-		RestoreEntry:            app.NewRestoreEntry(clock),
-		PurgeEntries:            app.NewPurgeEntries(),
-		ListKeySlots:            app.NewListKeySlots(),
-		AddPasskeySlot:          app.NewAddPasskeySlot(auth, store, envelope, passkeys, rand.Reader, clock),
-		ChangeMasterPassword:    app.NewChangeMasterPassword(auth, store, envelope, clock),
-		RemoveKeySlot:           app.NewRemoveKeySlot(),
-		ExportSSHKey:            app.NewExportSSHKey(identityfile.NewWriter()),
-		ResolveSecretReferences: app.NewResolveSecretReferences(clock),
-	}
+	nook := app.New(app.Config{
+		Store:         sqlite.NewStore(),
+		Crypto:        crypto.NewEnvelope(rand.Reader),
+		Passkeys:      passkey.NewOSProvider(),
+		IdentityFiles: identityfile.NewWriter(),
+		Entropy:       rand.Reader,
+		Clock:         clock,
+	})
 
 	err := cli.Execute(ctx, os.Args[1:], cli.Dependencies{
-		Actions:     actions,
+		App:         nook,
 		Clipboard:   clipboard.NewOS(),
 		Prompter:    cli.NewTerminalPrompter(os.Stdin, os.Stderr),
 		Clock:       clock,

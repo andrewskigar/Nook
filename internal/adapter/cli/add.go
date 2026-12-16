@@ -92,9 +92,6 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 		Short: "Add a new Active Entry to the Vault",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if deps.Actions.AddEntry == nil {
-				return errors.New("add entry action is not configured")
-			}
 
 			f := cmd.Flags()
 			kind, err := secret.ParseKind(flags.kind)
@@ -314,7 +311,7 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				defer retryPEM.Zero()
 			}
 
-			out, err := deps.Actions.AddEntry.Execute(cmd.Context(), sess, in)
+			out, err := sess.AddEntry(cmd.Context(), in)
 			if err != nil && retryPEM != nil && errors.Is(err, secret.ErrSSHPassphraseRequired) {
 				promptedPass, pErr := deps.Prompter.PromptSecret("Enter SSH Key Passphrase: ")
 				if pErr != nil {
@@ -325,7 +322,7 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 					Source: app.ImportSSHKey{PrivateKey: retryPEM, Passphrase: promptedPass},
 					Notes:  flags.notes,
 				}
-				out, err = deps.Actions.AddEntry.Execute(cmd.Context(), sess, in)
+				out, err = sess.AddEntry(cmd.Context(), in)
 			}
 			if err != nil {
 				return err

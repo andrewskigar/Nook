@@ -12,7 +12,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 )
@@ -37,9 +36,6 @@ func newListCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 		Short: "List and filter Active Entries without decrypting any Secret ciphertexts",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if deps.Actions.ListEntries == nil {
-				return errors.New("list entries action is not configured")
-			}
 			statusModes := 0
 			if flags.archived {
 				statusModes++
@@ -83,22 +79,20 @@ func newListCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				_ = sess.Close()
 			}()
 
-			out, err := deps.Actions.ListEntries.Execute(cmd.Context(), sess, app.ListEntriesInput{
-				Filter: filter,
-			})
+			entries, err := sess.ListEntries(cmd.Context(), filter)
 			if err != nil {
 				return err
 			}
 
 			if flags.asJSON {
-				rows := make([]entryMetadataJSON, 0, len(out.Entries))
-				for _, m := range out.Entries {
+				rows := make([]entryMetadataJSON, 0, len(entries))
+				for _, m := range entries {
 					rows = append(rows, toEntryMetadataJSON(m))
 				}
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(rows)
 			}
 
-			return writeEntriesTable(cmd.OutOrStdout(), out.Entries)
+			return writeEntriesTable(cmd.OutOrStdout(), entries)
 		},
 	}
 

@@ -40,9 +40,9 @@ func unlockVaultSession(
 	rootOpts *rootOptions,
 	stdinReader io.Reader,
 	masterFromStdin bool,
-) (app.VaultSession, error) {
-	if deps.Actions.UnlockVault == nil {
-		return nil, errors.New("unlock vault action is not configured")
+) (*app.VaultSession, error) {
+	if deps.App == nil {
+		return nil, errors.New("nook application is not configured")
 	}
 
 	vaultPath, err := resolveVaultPath(rootOpts.vaultPath, deps.Getenv)
@@ -55,7 +55,7 @@ func unlockVaultSession(
 		return nil, err
 	}
 
-	return deps.Actions.UnlockVault.Execute(ctx, app.UnlockVaultInput{
+	return deps.App.UnlockVault(ctx, app.UnlockVaultInput{
 		Path:       vaultPath,
 		Credential: cred,
 	})

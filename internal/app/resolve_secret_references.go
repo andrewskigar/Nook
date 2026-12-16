@@ -49,25 +49,10 @@ func (o *ResolveSecretReferencesOutput) Zero() {
 	}
 }
 
-// ResolveSecretReferences is the Usecase Action that resolves whole-value Secret References
-// against Active Entries only, deduplicating Secret decryptions across repeated Entry references.
-type ResolveSecretReferences struct {
-	clock Clock
-}
-
-// NewResolveSecretReferences constructs a ResolveSecretReferences Action bound to a Clock.
-func NewResolveSecretReferences(clock Clock) *ResolveSecretReferences {
-	if clock == nil {
-		clock = SystemClock{}
-	}
-	return &ResolveSecretReferences{clock: clock}
-}
-
-// Execute resolves every Secret Reference against Active Entries only (per ADR-0004), loading each
+// ResolveSecretReferences resolves every Secret Reference against Active Entries only (per ADR-0004), loading each
 // unique referenced Entry at most once and zeroing all intermediate Entry buffers before returning.
-func (a *ResolveSecretReferences) Execute(
+func (s *VaultSession) ResolveSecretReferences(
 	ctx context.Context,
-	session VaultSession,
 	in ResolveSecretReferencesInput,
 ) (ResolveSecretReferencesOutput, error) {
 	if err := ctx.Err(); err != nil {
@@ -76,11 +61,11 @@ func (a *ResolveSecretReferences) Execute(
 	if len(in.Bindings) == 0 {
 		return ResolveSecretReferencesOutput{}, nil
 	}
-	if session == nil {
-		return ResolveSecretReferencesOutput{}, errors.New("unlocked vault session is required")
+	if s == nil || s.store == nil {
+		return ResolveSecretReferencesOutput{}, errNilSession
 	}
 
-	allMetas, err := session.ListMetadata(ctx)
+	allMetas, err := s.store.ListMetadata(ctx)
 	if err != nil {
 		return ResolveSecretReferencesOutput{}, err
 	}
@@ -120,14 +105,14 @@ func (a *ResolveSecretReferences) Execute(
 		if _, ok := loaded[meta.ID]; ok {
 			continue
 		}
-		e, err := loadEntry(ctx, session, meta)
+		e, err := s.loadEntry(ctx, meta)
 		if err != nil {
 			return ResolveSecretReferencesOutput{}, err
 		}
 		loaded[meta.ID] = e
 	}
 
-	now := a.clock.Now().UTC()
+	now := s.clock.Now().UTC()
 	out := ResolveSecretReferencesOutput{
 		Bindings: make([]ResolvedSecretBinding, 0, len(in.Bindings)),
 	}

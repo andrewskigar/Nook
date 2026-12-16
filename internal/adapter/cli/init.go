@@ -38,8 +38,8 @@ func newInitCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 		Short: "Initialize a new encrypted Nook Vault protected by a Master Password (and optional Passkey)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if deps.Actions.InitVault == nil {
-				return errors.New("init vault action is not configured")
+			if deps.App == nil {
+				return errors.New("nook application is not configured")
 			}
 
 			vaultPath, err := resolveVaultPath(rootOpts.vaultPath, deps.Getenv)
@@ -54,7 +54,7 @@ func newInitCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			defer masterPw.Zero()
 			shortMasterPw := vault.IsShortMasterPassword(masterPw)
 
-			out, err := deps.Actions.InitVault.Execute(cmd.Context(), app.InitVaultInput{
+			out, err := deps.App.InitVault(cmd.Context(), app.InitVaultInput{
 				Path:           vaultPath,
 				MasterPassword: masterPw,
 				SlotLabel:      flags.slotLabel,

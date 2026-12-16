@@ -7,28 +7,12 @@ import (
 	"time"
 
 	"github.com/andrewskigar/nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 // ErrNoUpdateFields reports that an UpdateEntry request did not specify any field to modify.
 var ErrNoUpdateFields = errors.New("at least one field must be specified to update an entry")
-
-// UpdateEntry is the Usecase Action that partially modifies an Active Entry's Metadata and/or typed Secret.
-type UpdateEntry struct {
-	entropy  EntropySource
-	clock    Clock
-	sshCodec SSHKeyCodec
-}
-
-// UpdateEntryOption configures optional ports on UpdateEntry.
-type UpdateEntryOption func(*UpdateEntry)
-
-// WithUpdateEntrySSHCodec wires an SSHKeyCodec into UpdateEntry for generating and validating replacement SSH keys.
-func WithUpdateEntrySSHCodec(codec SSHKeyCodec) UpdateEntryOption {
-	return func(u *UpdateEntry) {
-		u.sshCodec = codec
-	}
-}
 
 // UpdateSecretInput is a partial modification of an Entry's typed Secret: exactly one of *UpdateLoginInput,
 // *UpdateSecureNoteInput, *UpdateAPITokenInput, or *UpdateSSHKeyInput. One that sets nothing counts as absent.
@@ -155,8 +139,10 @@ func (in *UpdateSSHKeyInput) zeroSecrets() {
 	in.NewKey.zero()
 }
 
-// UpdateEntryInput specifies the selector and optional partial updates for an Active Entry.
+// UpdateEntryInput specifies the target Entry (by Selector, or by pre-resolved EntryID from ResolveActiveEntry)
+// and optional partial updates for an Active Entry.
 type UpdateEntryInput struct {
+	EntryID    id.UUID
 	Selector   string
 	Title      *string
 	Username   *string
@@ -189,51 +175,46 @@ type UpdateEntryOutput struct {
 	Metadata entry.Metadata
 }
 
-// NewUpdateEntry constructs an UpdateEntry Action bound to an EntropySource, Clock, and optional ports.
-func NewUpdateEntry(entropy EntropySource, clock Clock, opts ...UpdateEntryOption) *UpdateEntry {
-	if clock == nil {
-		clock = SystemClock{}
-	}
-	u := &UpdateEntry{
-		entropy: entropy,
-		clock:   clock,
-	}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(u)
-		}
-	}
-	return u
-}
-
-// Execute resolves the target Active Entry, rejects a Secret change of the wrong Kind before decrypting anything,
-// applies the partial update (the Entry and its Secret enforce their own rules), and persists the Entry.
-func (a *UpdateEntry) Execute(ctx context.Context, session VaultSession, in UpdateEntryInput) (UpdateEntryOutput, error) {
+// UpdateEntry resolves the target Active Entry (using an O(1) LoadMetadata read when EntryID is set),
+// rejects a Secret change of the wrong Kind before decrypting anything, applies the partial update,
+// and persists the Entry.
+func (s *VaultSession) UpdateEntry(ctx context.Context, in UpdateEntryInput) (UpdateEntryOutput, error) {
 	defer in.zeroSecrets()
 
 	if err := ctx.Err(); err != nil {
 		return UpdateEntryOutput{}, err
 	}
-	if session == nil {
-		return UpdateEntryOutput{}, errors.New("unlocked vault session is required")
+	if s == nil || s.store == nil {
+		return UpdateEntryOutput{}, errNilSession
 	}
 	if !in.hasChanges() {
 		return UpdateEntryOutput{}, ErrNoUpdateFields
 	}
 
-	metas, err := session.ListMetadata(ctx)
-	if err != nil {
-		return UpdateEntryOutput{}, err
-	}
-	matchedMeta, err := entry.ResolveMetadataSelector(metas, in.Selector)
-	if err != nil {
-		return UpdateEntryOutput{}, err
+	var (
+		matchedMeta entry.Metadata
+		err         error
+	)
+	if !in.EntryID.IsZero() {
+		matchedMeta, err = s.store.LoadMetadata(ctx, in.EntryID)
+		if err != nil {
+			return UpdateEntryOutput{}, err
+		}
+	} else {
+		metas, err := s.store.ListMetadata(ctx)
+		if err != nil {
+			return UpdateEntryOutput{}, err
+		}
+		matchedMeta, err = entry.ResolveMetadataSelector(metas, in.Selector)
+		if err != nil {
+			return UpdateEntryOutput{}, err
+		}
 	}
 	if matchedMeta.Status != entry.StatusActive {
 		return UpdateEntryOutput{}, fmt.Errorf("%w: current status is %q", entry.ErrEntryNotActive, matchedMeta.Status)
 	}
 
-	now := a.clock.Now().UTC()
+	now := s.clock.Now().UTC()
 	secretIn := in.secretChange()
 	if secretIn == nil {
 		if err := matchedMeta.Update(entry.MetadataUpdateParams{
@@ -245,7 +226,7 @@ func (a *UpdateEntry) Execute(ctx context.Context, session VaultSession, in Upda
 		}); err != nil {
 			return UpdateEntryOutput{}, err
 		}
-		if err := session.SaveMetadata(ctx, matchedMeta); err != nil {
+		if err := s.store.SaveMetadata(ctx, matchedMeta); err != nil {
 			return UpdateEntryOutput{}, err
 		}
 		return UpdateEntryOutput{
@@ -256,7 +237,7 @@ func (a *UpdateEntry) Execute(ctx context.Context, session VaultSession, in Upda
 	if secretIn.kind() != matchedMeta.Kind {
 		return UpdateEntryOutput{}, fmt.Errorf("%w: %s update cannot apply to a %s entry", entry.ErrKindMismatch, secretIn.kind(), matchedMeta.Kind)
 	}
-	change, err := secretIn.buildChange(acquirers{entropy: a.entropy, sshCodec: a.sshCodec})
+	change, err := secretIn.buildChange(acquirers{entropy: s.entropy, sshCodec: s.sshCodec})
 	if err != nil {
 		return UpdateEntryOutput{}, err
 	}
@@ -270,7 +251,7 @@ func (a *UpdateEntry) Execute(ctx context.Context, session VaultSession, in Upda
 		Now:        now,
 	}
 
-	sec, err := session.LoadSecret(ctx, matchedMeta.ID)
+	sec, err := s.store.LoadSecret(ctx, matchedMeta.ID)
 	if err != nil {
 		params.Zero()
 		return UpdateEntryOutput{}, err
@@ -286,7 +267,7 @@ func (a *UpdateEntry) Execute(ctx context.Context, session VaultSession, in Upda
 	if err := rehydrated.Update(params); err != nil {
 		return UpdateEntryOutput{}, err
 	}
-	if err := session.SaveEntry(ctx, rehydrated); err != nil {
+	if err := s.store.SaveEntry(ctx, rehydrated); err != nil {
 		return UpdateEntryOutput{}, err
 	}
 

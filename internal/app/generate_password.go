@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 
 	"github.com/andrewskigar/nook/internal/domain/secret"
 )
@@ -9,11 +10,6 @@ import (
 // EntropySource is the narrow consumer-defined port providing cryptographic randomness.
 type EntropySource interface {
 	Read(p []byte) (n int, err error)
-}
-
-// GeneratePassword is the Usecase Action for standalone and inline secret generation.
-type GeneratePassword struct {
-	entropy EntropySource
 }
 
 // GeneratePasswordInput carries the requested PasswordPolicy (defaulting to DefaultCharacterPolicy when unset).
@@ -28,15 +24,13 @@ type GeneratePasswordOutput struct {
 	EntropyBits float64
 }
 
-// NewGeneratePassword constructs a GeneratePassword Action bound to an EntropySource.
-func NewGeneratePassword(entropy EntropySource) *GeneratePassword {
-	return &GeneratePassword{entropy: entropy}
-}
-
-// Execute validates the PasswordPolicy and generates a secret using the configured EntropySource.
-func (a *GeneratePassword) Execute(ctx context.Context, in GeneratePasswordInput) (GeneratePasswordOutput, error) {
+// GeneratePassword validates the PasswordPolicy and generates a secret using the configured EntropySource.
+func (n *Nook) GeneratePassword(ctx context.Context, in GeneratePasswordInput) (GeneratePasswordOutput, error) {
 	if err := ctx.Err(); err != nil {
 		return GeneratePasswordOutput{}, err
+	}
+	if n == nil {
+		return GeneratePasswordOutput{}, errors.New("nook application is not configured")
 	}
 
 	policy := in.Policy
@@ -44,7 +38,7 @@ func (a *GeneratePassword) Execute(ctx context.Context, in GeneratePasswordInput
 		policy = secret.DefaultCharacterPolicy()
 	}
 
-	generated, err := policy.Generate(a.entropy)
+	generated, err := policy.Generate(n.entropy)
 	if err != nil {
 		return GeneratePasswordOutput{}, err
 	}

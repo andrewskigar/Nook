@@ -30,7 +30,14 @@ func (w racingPublicWriter) WritePublic(path string, content []byte) error {
 func TestExportSSHKey_FailedPublicWriteRemovesJustCreatedPrivateKey(t *testing.T) {
 	ctx := t.Context()
 	h := newEntryTestHarness(t, time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC))
-	sess, err := h.unlock.Execute(ctx, app.UnlockVaultInput{
+
+	racingNook := app.New(app.Config{
+		Store:         h.store,
+		Crypto:        h.env,
+		IdentityFiles: racingPublicWriter{identityfile.NewWriter()},
+		Clock:         h.clock,
+	})
+	sess, err := racingNook.UnlockVault(ctx, app.UnlockVaultInput{
 		Path:       h.vaultPath,
 		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-secret-123")},
 	})
@@ -39,7 +46,7 @@ func TestExportSSHKey_FailedPublicWriteRemovesJustCreatedPrivateKey(t *testing.T
 	}
 	defer func() { _ = sess.Close() }()
 
-	if _, err := h.add.Execute(ctx, sess, app.AddEntryInput{
+	if _, err := sess.AddEntry(ctx, app.AddEntryInput{
 		Title:  "Deploy",
 		Secret: &app.AddSSHKeyInput{Source: app.GenerateSSHKey{}},
 	}); err != nil {
@@ -47,8 +54,7 @@ func TestExportSSHKey_FailedPublicWriteRemovesJustCreatedPrivateKey(t *testing.T
 	}
 
 	keyPath := filepath.Join(t.TempDir(), "id_deploy")
-	export := app.NewExportSSHKey(racingPublicWriter{identityfile.NewWriter()})
-	_, err = export.Execute(ctx, sess, app.ExportSSHKeyInput{
+	_, err = sess.ExportSSHKey(ctx, app.ExportSSHKeyInput{
 		Selector:      "Deploy",
 		Path:          keyPath,
 		IncludePublic: true,
