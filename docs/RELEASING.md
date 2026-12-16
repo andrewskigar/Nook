@@ -19,17 +19,19 @@ newest build. The landing page's download button and install commands depend on 
 
 ## Cutting a release
 
-1. Make sure `main` is green in CI and your working tree is clean:
+1. Make sure `main` is pushed, green in CI, and your working tree is clean:
 
    ```bash
    git switch main
    git pull
+   git push origin main
    git status
    ```
 
 2. Pick the version using [SemVer](https://semver.org). While nook is in preview, stay on `v0.x.y`
-   (`v0.2.0` for new features, `v0.1.1` for fixes). GoReleaser marks `v0.*` and `-rc`/`-beta`
-   tags as pre-releases automatically.
+   (`v0.2.0` for new features, `v0.1.1` for fixes). Clean `v0.x.y` tags publish as the **Latest**
+   GitHub Release (required for `/releases/latest/download/<asset>` links on the website); GoReleaser
+   marks `-rc`, `-beta`, and `-alpha` tags as pre-releases automatically.
 
 3. Create an annotated tag and push it:
 

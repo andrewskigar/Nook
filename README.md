@@ -221,6 +221,8 @@ CGO_ENABLED=0 go build -o ./bin/nook ./cmd/nook
    - **Linux**: `$XDG_DATA_HOME/nook/vault.nook` (or `~/.local/share/nook/vault.nook`)
    - **macOS**: `~/Library/Application Support/nook/vault.nook`
 
+> **Backups**: Your entire Vault lives in `vault.nook`. While Nook is in `v0.x` preview, keep regular backups by copying `vault.nook` when no `nook` command is running.
+
 ---
 
 ## Quick Start

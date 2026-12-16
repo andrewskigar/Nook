@@ -41,13 +41,14 @@ changelog:
   sort: asc
   filters:
     exclude:
-      - "^docs:"
-      - "^test:"
-      - "^ci:"
-      - "^chore:"
+      - "^docs(\\(.+\\))?:"
+      - "^test(\\(.+\\))?:"
+      - "^ci(\\(.+\\))?:"
+      - "^chore(\\(.+\\))?:"
 
 release:
-  # v0.x and -rc/-beta tags are marked as pre-releases automatically.
+  # Tags with a pre-release suffix (-rc, -beta, -alpha) are marked as pre-releases automatically;
+  # clean v0.x.y tags publish as the Latest release so /releases/latest/download/<asset> resolves.
   prerelease: auto
   footer: |
     ### Verify your download
@@ -56,4 +57,4 @@ release:
     sha256sum --check --ignore-missing checksums.txt
     ```
 
-    macOS binaries are not notarized. After extracting, run `xattr -d com.apple.quarantine ./nook`.
+    macOS binaries are not notarized. If Gatekeeper blocks execution, run `xattr -dr com.apple.quarantine ./nook 2>/dev/null || true`.

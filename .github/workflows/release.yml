@@ -29,6 +29,9 @@ jobs:
       - name: Run tests before publishing
         run: go test -count=1 ./...
 
+      - name: Check for known vulnerabilities (govulncheck)
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6
         with:

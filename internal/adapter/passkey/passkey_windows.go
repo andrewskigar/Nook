@@ -346,6 +346,11 @@ func enrollOS(ctx context.Context, req app.PasskeyRegistration) (app.PasskeyEnro
 		uintptr(unsafe.Pointer(&opts)),
 		uintptr(unsafe.Pointer(&attestation)),
 	)
+	runtime.KeepAlive(rpInfo)
+	runtime.KeepAlive(userInfo)
+	runtime.KeepAlive(coseParams)
+	runtime.KeepAlive(clientData)
+	runtime.KeepAlive(opts)
 	runtime.KeepAlive(req)
 	runtime.KeepAlive(clientJSON)
 	runtime.KeepAlive(coseParamsSlice)
@@ -469,6 +474,8 @@ func assertPRFOS(_ context.Context, req app.PasskeyAssertion) (*secret.Bytes, er
 		uintptr(unsafe.Pointer(&opts)),
 		uintptr(unsafe.Pointer(&assertion)),
 	)
+	runtime.KeepAlive(clientData)
+	runtime.KeepAlive(opts)
 	runtime.KeepAlive(req)
 	runtime.KeepAlive(clientJSON)
 	runtime.KeepAlive(credEx)

@@ -61,6 +61,9 @@ jobs:
       - name: Verify formatting (golangci-lint fmt --diff)
         run: golangci-lint fmt --diff
 
+      - name: Check for known vulnerabilities (govulncheck)
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
   lint-windows:
     name: Lint (Windows)
     runs-on: windows-latest
