@@ -318,8 +318,7 @@ func (p *secretInputPlan) acquireUpdateSecret(kind secret.Kind, stdinBuf *bufio.
 	case secret.KindLogin:
 		loginIn := &app.UpdateLoginInput{}
 		if p.hasNotesChange {
-			v := p.flags.notes
-			loginIn.Notes = &v
+			loginIn.Notes = new(p.flags.notes)
 		}
 		if p.hasSecretValueSource {
 			pwSource, pwCleanup, err := p.acquireLoginPassword(stdinBuf, prompter, "Enter New Login Password: ")
@@ -347,11 +346,9 @@ func (p *secretInputPlan) acquireUpdateSecret(kind secret.Kind, stdinBuf *bufio.
 	case secret.KindAPIToken:
 		tokIn := &app.UpdateAPITokenInput{}
 		if p.f.Changed("scope") {
-			cp := append([]string(nil), p.flags.scopes...)
-			tokIn.Scopes = &cp
+			tokIn.Scopes = new(append([]string(nil), p.flags.scopes...))
 		} else if p.flags.clearScopes {
-			empty := []string{}
-			tokIn.Scopes = &empty
+			tokIn.Scopes = new([]string{})
 		}
 		if p.parsedExpiresAt != nil {
 			tokIn.ExpiresAt = p.parsedExpiresAt
@@ -359,8 +356,7 @@ func (p *secretInputPlan) acquireUpdateSecret(kind secret.Kind, stdinBuf *bufio.
 			tokIn.ClearExpiresAt = true
 		}
 		if p.hasNotesChange {
-			v := p.flags.notes
-			tokIn.Notes = &v
+			tokIn.Notes = new(p.flags.notes)
 		}
 		if p.hasSecretValueSource {
 			tok, err := p.acquireSingleLineValue(
@@ -380,8 +376,7 @@ func (p *secretInputPlan) acquireUpdateSecret(kind secret.Kind, stdinBuf *bufio.
 	case secret.KindSSHKey:
 		sshIn := &app.UpdateSSHKeyInput{}
 		if p.hasNotesChange {
-			v := p.flags.notes
-			sshIn.Notes = &v
+			sshIn.Notes = new(p.flags.notes)
 		}
 		if p.hasSecretValueSource {
 			src, srcCleanup, err := p.acquireSSHKeySource(stdinBuf, prompter)

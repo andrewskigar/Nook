@@ -1,12 +1,14 @@
 // Package entrycodec encodes an Entry's Metadata and Secret to the versioned plaintext the Vault encrypts, and back.
 //
 // The format is a JSON envelope {"v":<format version>,"kind":<Secret kind>,"data":{...}} with one explicit,
-// pinned data shape per Secret kind (see testdata/). Sensitive values move between JSON and *secret.Bytes
-// without passing through Go strings. Encoded output holds plaintext: callers must clear it once encrypted.
+// pinned data shape per Secret kind (see testdata/). Sensitive values stream between JSON and *secret.Bytes
+// via encoding/json/v2 and jsontext without passing through Go strings. Encoded output holds plaintext: callers
+// must clear it once encrypted.
 package entrycodec
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"time"
@@ -23,6 +25,13 @@ var (
 	ErrInvalidEntryID = errors.New("invalid stored entry ID")
 )
 
+// v1CompatMarshalOpts preserves byte-for-byte compatibility with the pinned v1 Entry plaintext format.
+var v1CompatMarshalOpts = jsonv2.JoinOptions(
+	jsontext.EscapeForHTML(true),
+	jsontext.EscapeForJS(true),
+	jsontext.AllowInvalidUTF8(true),
+)
+
 type envelopeOut struct {
 	Version uint32      `json:"v"`
 	Kind    secret.Kind `json:"kind"`
@@ -30,9 +39,9 @@ type envelopeOut struct {
 }
 
 type envelopeIn struct {
-	Version uint32          `json:"v"`
-	Kind    secret.Kind     `json:"kind"`
-	Data    json.RawMessage `json:"data"`
+	Version uint32         `json:"v"`
+	Kind    secret.Kind    `json:"kind"`
+	Data    jsontext.Value `json:"data"`
 }
 
 type metadataJSON struct {
@@ -51,7 +60,7 @@ func EncodeMetadata(version uint32, meta entry.Metadata) ([]byte, error) {
 	if err := meta.Validate(); err != nil {
 		return nil, err
 	}
-	out, err := json.Marshal(envelopeOut{
+	out, err := jsonv2.Marshal(envelopeOut{
 		Version: version,
 		Kind:    meta.Kind,
 		Data: metadataJSON{
@@ -64,7 +73,7 @@ func EncodeMetadata(version uint32, meta entry.Metadata) ([]byte, error) {
 			CreatedAt:  meta.CreatedAt.UTC(),
 			UpdatedAt:  meta.UpdatedAt.UTC(),
 		},
-	})
+	}, v1CompatMarshalOpts)
 	if err != nil {
 		return nil, fmt.Errorf("encode metadata: %w", err)
 	}
@@ -80,7 +89,7 @@ func DecodeMetadata(version uint32, b []byte) (entry.Metadata, error) {
 	defer clear(env.Data)
 
 	var payload metadataJSON
-	if err := json.Unmarshal(env.Data, &payload); err != nil {
+	if err := jsonv2.Unmarshal(env.Data, &payload); err != nil {
 		return entry.Metadata{}, fmt.Errorf("decode metadata payload: %w", err)
 	}
 	entryID, err := id.Parse(payload.ID)
@@ -112,14 +121,12 @@ func EncodeSecret(version uint32, sec secret.Value) ([]byte, error) {
 	if err := sec.Validate(); err != nil {
 		return nil, err
 	}
-	var quoted scratch
-	defer quoted.wipe()
 
-	data, err := secretShape(sec, &quoted)
+	data, err := secretShape(sec)
 	if err != nil {
 		return nil, err
 	}
-	out, err := json.Marshal(envelopeOut{Version: version, Kind: sec.Kind(), Data: data})
+	out, err := jsonv2.Marshal(envelopeOut{Version: version, Kind: sec.Kind(), Data: data}, v1CompatMarshalOpts)
 	if err != nil {
 		return nil, fmt.Errorf("encode secret: %w", err)
 	}
@@ -139,7 +146,7 @@ func DecodeSecret(version uint32, b []byte) (secret.Value, error) {
 
 func openEnvelope(version uint32, b []byte, what string) (envelopeIn, error) {
 	var env envelopeIn
-	if err := json.Unmarshal(b, &env); err != nil {
+	if err := jsonv2.Unmarshal(b, &env); err != nil {
 		clear(env.Data)
 		return envelopeIn{}, fmt.Errorf("decode %s envelope: %w", what, err)
 	}
