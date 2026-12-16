@@ -79,38 +79,69 @@ if ('CommandEvent' in window) {
   });
 }
 
-// ---- Install tabs (WAI-ARIA tabs, selection follows focus) -------------
+// ---- Tabs (WAI-ARIA tabs, selection follows focus, find-in-page sync) ---
 
-const tablist = document.querySelector('[role="tablist"]');
-const tabs = [...tablist.querySelectorAll('[role="tab"]')];
-
-function select(tab, { focus = false } = {}) {
-  for (const t of tabs) {
-    const selected = t === tab;
-    t.setAttribute('aria-selected', String(selected));
-    t.tabIndex = selected ? 0 : -1;
-    document.getElementById(t.id.replace('tab-', 'panel-')).hidden = !selected;
+function revealTabInScroller(tablist, tab) {
+  const pad = 16;
+  const tabLeft = tab.offsetLeft;
+  const tabRight = tabLeft + tab.offsetWidth;
+  if (tabLeft - pad < tablist.scrollLeft) {
+    tablist.scrollLeft = Math.max(0, tabLeft - pad);
+  } else if (tabRight + pad > tablist.scrollLeft + tablist.clientWidth) {
+    tablist.scrollLeft = tabRight + pad - tablist.clientWidth;
   }
-  if (focus) tab.focus();
 }
 
-tablist.addEventListener('click', (event) => {
-  const tab = event.target.closest('[role="tab"]');
-  if (tab) select(tab);
-});
+function initTabs(container) {
+  const tablist = container.querySelector('[role="tablist"]');
+  if (!tablist) return null;
+  const tabs = [...tablist.querySelectorAll('[role="tab"]')];
 
-tablist.addEventListener('keydown', (event) => {
-  const i = tabs.indexOf(document.activeElement);
-  if (i < 0) return;
-  const next = {
-    ArrowRight: tabs[(i + 1) % tabs.length],
-    ArrowLeft: tabs[(i - 1 + tabs.length) % tabs.length],
-    Home: tabs[0],
-    End: tabs[tabs.length - 1],
-  }[event.key];
-  if (!next) return;
-  event.preventDefault();
-  select(next, { focus: true });
-});
+  function select(tab, { focus = false, scrollTab = false } = {}) {
+    if (!tab || !tabs.includes(tab)) return;
+    for (const t of tabs) {
+      const selected = t === tab;
+      t.setAttribute('aria-selected', String(selected));
+      t.tabIndex = selected ? 0 : -1;
+      const panel = document.getElementById(t.id.replace('tab-', 'panel-'));
+      if (panel) panel.hidden = selected ? false : 'until-found';
+    }
+    if (scrollTab) revealTabInScroller(tablist, tab);
+    if (focus) tab.focus();
+  }
 
-if (platform) select(document.getElementById(`tab-${platform}`));
+  tablist.addEventListener('click', (event) => {
+    const tab = event.target.closest('[role="tab"]');
+    if (tab) select(tab, { scrollTab: true });
+  });
+
+  tablist.addEventListener('keydown', (event) => {
+    const i = tabs.indexOf(document.activeElement);
+    if (i < 0) return;
+    const next = {
+      ArrowRight: tabs[(i + 1) % tabs.length],
+      ArrowLeft: tabs[(i - 1 + tabs.length) % tabs.length],
+      Home: tabs[0],
+      End: tabs[tabs.length - 1],
+    }[event.key];
+    if (!next) return;
+    event.preventDefault();
+    select(next, { focus: true, scrollTab: true });
+  });
+
+  container.addEventListener('beforematch', (event) => {
+    const panel = event.target.closest('[role="tabpanel"]');
+    const tab = panel && document.getElementById(panel.getAttribute('aria-labelledby'));
+    if (tab) select(tab, { scrollTab: true });
+  });
+
+  return { select };
+}
+
+for (const container of document.querySelectorAll('.tabs')) {
+  const controller = initTabs(container);
+  if (platform && controller) {
+    const osTab = container.querySelector(`#tab-${platform}`);
+    if (osTab) controller.select(osTab);
+  }
+}
