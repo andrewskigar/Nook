@@ -1,8 +1,7 @@
 // Package identityfile is the filesystem driven adapter that writes OpenSSH identity files for SSH Key Export.
 //
-// Private identity files and private directories are created owner-only from their first byte: Unix mode
-// 0600/0700, or on Windows a protected DACL (inheritance disabled) granting only the current user, SYSTEM, and
-// Administrators, supplied in the create call itself. The platform-specific creation lives in owner_only_*.go.
+// Private identity files and private directories are created owner-only from their first byte via ownerfs:
+// Unix mode 0600/0700, or on Windows a protected DACL granting only the current user, SYSTEM, and Administrators.
 package identityfile
 
 import (
@@ -11,13 +10,12 @@ import (
 	"io/fs"
 	"os"
 
+	"github.com/andrewskigar/nook/internal/adapter/ownerfs"
 	"github.com/andrewskigar/nook/internal/app"
 )
 
 // publicFileMode matches the mode ssh-keygen gives public key files.
 const publicFileMode fs.FileMode = 0o644
-
-var errNotDirectory = errors.New("exists and is not a directory")
 
 // Writer implements app.IdentityFileWriter on the local filesystem.
 type Writer struct {
@@ -56,7 +54,7 @@ func (w *Writer) WriteKeypair(req app.IdentityKeypairWrite) (string, error) {
 
 	var createdDir string
 	if req.EnsureDir != "" {
-		created, err := ensurePrivateDir(req.EnsureDir)
+		created, err := ownerfs.EnsureDir(req.EnsureDir)
 		if err != nil {
 			return "", fmt.Errorf("prepare SSH directory %s: %w", req.EnsureDir, err)
 		}
@@ -88,7 +86,7 @@ func (w *Writer) WriteKeypair(req app.IdentityKeypairWrite) (string, error) {
 // createKeypair exclusively creates the private key file, then the public key file (when publicPath is set),
 // removing the just-created private key file again if the public write fails.
 func (w *Writer) createKeypair(privatePath string, privateContent []byte, publicPath string, publicContent []byte) error {
-	if err := writeExclusive(privatePath, privateContent, createOwnerOnlyFile); err != nil {
+	if err := writeExclusive(privatePath, privateContent, ownerfs.CreateFile); err != nil {
 		return identityWriteError("private key", privatePath, err)
 	}
 	if publicPath == "" {
@@ -115,7 +113,7 @@ func (w *Writer) createKeypair(privatePath string, privateContent []byte, public
 // behind. Only a failure of the final public key rename can leave the new private key next to the old public key,
 // and that case is reported explicitly via app.ErrIdentityKeypairMismatch.
 func replaceKeypair(privatePath string, privateContent []byte, publicPath string, publicContent []byte) error {
-	stagedPrivate, err := stage(privatePath, privateContent, createOwnerOnlyFile)
+	stagedPrivate, err := stage(privatePath, privateContent, ownerfs.CreateFile)
 	if err != nil {
 		return fmt.Errorf("stage private key replacement for %s: %w", privatePath, err)
 	}
@@ -160,30 +158,6 @@ func pathExists(path string) (bool, error) {
 		return false, nil
 	}
 	return false, err
-}
-
-// ensurePrivateDir leaves an existing directory (or symlink to one) untouched and reports created=false; when path
-// is missing it creates it owner-only (never creating its parent). Anything else at path is an error.
-func ensurePrivateDir(path string) (bool, error) {
-	if info, err := os.Stat(path); err == nil {
-		if !info.IsDir() {
-			return false, &fs.PathError{Op: "mkdir", Path: path, Err: errNotDirectory}
-		}
-		return false, nil
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return false, err
-	}
-
-	if err := createOwnerOnlyDir(path); err != nil {
-		// A racing process may have created it in the meantime; accept it only if it is a directory.
-		if errors.Is(err, fs.ErrExist) {
-			if info, statErr := os.Stat(path); statErr == nil && info.IsDir() {
-				return false, nil
-			}
-		}
-		return false, err
-	}
-	return true, nil
 }
 
 // writeExclusive creates path through create, which must fail with an error matching fs.ErrExist when path
