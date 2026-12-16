@@ -59,7 +59,7 @@ func (s *Store) ReplaceMasterPasswordSlot(ctx context.Context, path string, newS
 	}
 	defer func() { _ = db.Close() }()
 
-	return execImmediateTx(ctx, db, func(conn *sql.Conn) error {
+	err = execImmediateTx(ctx, db, func(conn *sql.Conn) error {
 		vaultID, err := readHeaderVaultID(ctx, conn)
 		if err != nil {
 			return err
@@ -73,6 +73,11 @@ func (s *Store) ReplaceMasterPasswordSlot(ctx context.Context, path string, newS
 		}
 		return insertKeySlotTx(ctx, conn, newSlot)
 	})
+	if err != nil {
+		return err
+	}
+	checkpointWAL(ctx, db)
+	return nil
 }
 
 // ListKeySlots loads all enrolled Key Slots on the unlocked Session's Vault ordered by creation time.
@@ -99,7 +104,7 @@ func (s *Session) RemoveKeySlot(ctx context.Context, slotID id.UUID) error {
 		return ErrSessionClosed
 	}
 
-	return execImmediateTx(ctx, s.db, func(conn *sql.Conn) error {
+	err := execImmediateTx(ctx, s.db, func(conn *sql.Conn) error {
 		slots, err := queryKeySlots(ctx, conn)
 		if err != nil {
 			return err
@@ -112,6 +117,20 @@ func (s *Session) RemoveKeySlot(ctx context.Context, slotID id.UUID) error {
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	checkpointWAL(ctx, s.db)
+	return nil
+}
+
+// checkpointWAL performs a best-effort WAL truncate checkpoint after sensitive deletions so
+// removed key slots and purged entries do not linger in the -wal file.
+func checkpointWAL(ctx context.Context, db *sql.DB) {
+	if db == nil {
+		return
+	}
+	_, _ = db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE);")
 }
 
 // execImmediateTx runs fn inside a SQLite BEGIN IMMEDIATE transaction so write locks honor busy_timeout

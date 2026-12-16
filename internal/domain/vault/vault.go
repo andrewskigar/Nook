@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/secret"
@@ -18,16 +19,17 @@ const (
 	// CurrentFormatVersion identifies the v1 cryptographic Vault envelope format.
 	CurrentFormatVersion uint32 = 1
 
-	DefaultArgon2MemoryKiB   uint32 = 64 * 1024
-	MinArgon2MemoryKiB       uint32 = 8 * 1024
-	MaxArgon2MemoryKiB       uint32 = 2 * 1024 * 1024
-	DefaultArgon2Iterations  uint32 = 3
-	MaxArgon2Iterations      uint32 = 64
-	DefaultArgon2Parallelism uint8  = 4
-	MaxArgon2Parallelism     uint8  = 64
-	DefaultSaltLength               = 16
-	MaxArgon2SaltLength             = 1024
-	DefaultPasswordSlotLabel        = "Master Password"
+	DefaultArgon2MemoryKiB             uint32 = 64 * 1024
+	MinArgon2MemoryKiB                 uint32 = 8 * 1024
+	MaxArgon2MemoryKiB                 uint32 = 2 * 1024 * 1024
+	DefaultArgon2Iterations            uint32 = 3
+	MaxArgon2Iterations                uint32 = 64
+	DefaultArgon2Parallelism           uint8  = 4
+	MaxArgon2Parallelism               uint8  = 64
+	DefaultSaltLength                         = 16
+	MaxArgon2SaltLength                       = 1024
+	DefaultPasswordSlotLabel                  = "Master Password"
+	RecommendedMinMasterPasswordLength        = 12
 
 	PasskeySaltLength            = 32
 	MaxPasskeyRPIDLength         = 255
@@ -93,6 +95,16 @@ func ValidateMasterPassword(pw *secret.Bytes) error {
 		return ErrEmptyMasterPassword
 	}
 	return nil
+}
+
+// IsShortMasterPassword reports whether pw has fewer than RecommendedMinMasterPasswordLength Unicode characters.
+func IsShortMasterPassword(pw *secret.Bytes) bool {
+	if pw == nil || pw.Len() == 0 {
+		return true
+	}
+	raw := pw.CloneBytes()
+	defer clear(raw)
+	return utf8.RuneCount(raw) < RecommendedMinMasterPasswordLength
 }
 
 // Argon2Params holds per-slot Argon2id KDF parameters and salt.

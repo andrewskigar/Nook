@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -90,19 +89,8 @@ func (s *Store) CreateVault(ctx context.Context, path string, header vault.Heade
 		return fmt.Errorf("check vault path: %w", err)
 	}
 
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("create vault directory: %w", err)
-	}
-
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("%w: %s", vault.ErrVaultAlreadyExists, path)
-		}
-		return fmt.Errorf("create vault file: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("close newly created vault file: %w", err)
+	if err := createVaultFile(path); err != nil {
+		return err
 	}
 
 	succeeded := false
@@ -240,6 +228,7 @@ func openDB(ctx context.Context, path string) (*sql.DB, error) {
 		"PRAGMA journal_mode = WAL;",
 		"PRAGMA synchronous = NORMAL;",
 		"PRAGMA foreign_keys = ON;",
+		"PRAGMA secure_delete = ON;",
 	}
 	for _, p := range pragmas {
 		if _, err := db.ExecContext(ctx, p); err != nil {

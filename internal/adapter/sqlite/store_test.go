@@ -275,4 +275,16 @@ func TestStore_PersistsPasskeySlotAndPreservesItDuringPasswordRotation(t *testin
 	if !bytes.Equal(unwrapped.CloneBytes(), vaultKey.CloneBytes()) {
 		t.Fatal("expected persisted Passkey KeySlot to unwrap exact 256-bit Vault Key")
 	}
+
+	// Replaced Master Password slot bytes must be scrubbed from both the Vault file and WAL.
+	rawDB, err := os.ReadFile(vaultPath)
+	if err != nil {
+		t.Fatalf("read raw vault file: %v", err)
+	}
+	if bytes.Contains(rawDB, pwSlot.WrappedKey) {
+		t.Fatal("expected replaced Master Password wrapped_key to be zeroed by PRAGMA secure_delete")
+	}
+	if rawWAL, err := os.ReadFile(vaultPath + "-wal"); err == nil && bytes.Contains(rawWAL, pwSlot.WrappedKey) {
+		t.Fatal("expected replaced Master Password wrapped_key to be checkpointed out of WAL")
+	}
 }

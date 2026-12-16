@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	multiLineNotePrompt   = "Enter Secure Note (finish with EOF: Ctrl+Z then Enter on Windows, Ctrl+D on Unix):\n"
-	multiLineSSHKeyPrompt = "Paste OpenSSH/PEM Private Key (finish with EOF: Ctrl+Z then Enter on Windows, Ctrl+D on Unix):\n"
+	multiLineNotePrompt   = "Enter Secure Note (input hidden; finish with EOF: Ctrl+Z then Enter on Windows, Ctrl+D on Unix):\n"
+	multiLineSSHKeyPrompt = "Paste OpenSSH/PEM Private Key (input hidden; finish with EOF: Ctrl+Z then Enter on Windows, Ctrl+D on Unix):\n"
 )
 
 type addFlags struct {
@@ -355,7 +355,7 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	f.StringSliceVar(&flags.scopes, "scope", nil, "API Token permission scope (repeatable, case-preserving)")
 	f.StringVar(&flags.expiresAt, "expires-at", "", "API Token expiration (RFC3339, YYYY-MM-DD, or positive duration like 24h / 30d)")
 	f.StringVar(&flags.comment, "comment", "", "Optional OpenSSH key comment when generating an SSH Key (--generate)")
-	f.StringVar(&flags.notes, "notes", "", "Encrypted notes stored inside the Entry Secret")
+	f.StringVar(&flags.notes, "notes", "", "Encrypted notes stored inside the Entry Secret (note: CLI flags appear in shell history; use a Secure Note for sensitive text)")
 	f.StringVar(&flags.fromFile, "from-file", "", "Read multi-line Secret content from a local file")
 	f.BoolVarP(&flags.generate, "generate", "g", false, "Generate the Entry Secret inline")
 	f.BoolVar(&flags.promptPassphrase, "prompt-passphrase", false, "Prompt interactively for an SSH Key passphrase")

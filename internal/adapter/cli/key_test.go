@@ -73,11 +73,15 @@ func TestKeyCommands_ListChangePasswordRemoveAndLockoutGuard(t *testing.T) {
 
 	// 4. Interactive change-password rotates Master Password; old password fails and new password unlocks existing Entry!
 	out.Reset()
+	errOut.Reset()
 	err = cli.Execute(ctx, []string{"key", "change-password"}, h.deps("", &out, &errOut, &queuedPrompter{
 		answers: []string{"old-master", "new-master", "new-master"},
 	}, nil))
 	if err != nil {
 		t.Fatalf("nook key change-password failed: %v", err)
+	}
+	if !strings.Contains(errOut.String(), "shorter than 12 characters") {
+		t.Fatalf("expected short-password warning on stderr for 10-char password, got %q", errOut.String())
 	}
 
 	if err := cli.Execute(ctx, []string{"list", "--password-stdin"}, h.deps("old-master\n", &out, &errOut, nil, nil)); !errors.Is(err, app.ErrInvalidUnlockCredential) {

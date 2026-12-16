@@ -97,6 +97,9 @@ func TestInitCommand_InteractivePromptAndEnvPathOverride(t *testing.T) {
 	if resp.Path != vaultPath || resp.VaultID == "" || resp.KeySlotID == "" {
 		t.Fatalf("unexpected init json response: %+v", resp)
 	}
+	if strings.Contains(errOut.String(), "shorter than") {
+		t.Fatalf("did not expect short-password warning for strong password, got stderr %q", errOut.String())
+	}
 
 	header, slots, err := store.ReadVaultMetadata(context.Background(), vaultPath)
 	if err != nil {

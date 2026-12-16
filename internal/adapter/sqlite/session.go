@@ -155,6 +155,7 @@ func (s *Session) DeleteEntries(ctx context.Context, ids []id.UUID) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit purge transaction: %w", err)
 	}
+	checkpointWAL(ctx, s.db)
 	return nil
 }
 
