@@ -43,6 +43,12 @@ linters:
         linters:
           - gosec
         text: "G204"
+      # G302 assumes os.Chmod targets a file (<= 0600), whereas createOwnerOnlyDir pins 0700 on a directory.
+      - path: internal/adapter/ownerfs/ownerfs_other\.go
+        linters:
+          - gosec
+        text: "G302"
+        source: "privateDirMode"
       - path: internal/adapter/cli/root\.go
         linters:
           - contextcheck
