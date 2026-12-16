@@ -58,7 +58,8 @@ func (p *TerminalPrompter) PromptSecret(prompt string) (*secret.Bytes, error) {
 	return secret.TakeBytes(raw), nil
 }
 
-// PromptMultiLineSecret prints prompt to stderr and reads multi-line input from the interactive terminal until EOF.
+// PromptMultiLineSecret prints prompt to stderr and reads multi-line input from the interactive terminal
+// with echo disabled until EOF so pasted Secure Notes and SSH private keys stay out of terminal scrollback.
 func (p *TerminalPrompter) PromptMultiLineSecret(prompt string) (*secret.Bytes, error) {
 	tty, closeTTY, err := p.resolveTerminalFile()
 	if err != nil {
@@ -71,7 +72,16 @@ func (p *TerminalPrompter) PromptMultiLineSecret(prompt string) (*secret.Bytes, 
 			return nil, err
 		}
 	}
+	restoreEcho, err := disableTerminalEcho(tty.Fd())
+	if err != nil {
+		return nil, fmt.Errorf("disable terminal echo: %w", err)
+	}
+	defer restoreEcho()
+
 	raw, err := io.ReadAll(tty)
+	if p.errOut != nil {
+		_, _ = fmt.Fprintln(p.errOut)
+	}
 	if err != nil {
 		clear(raw)
 		return nil, fmt.Errorf("read multi-line terminal input: %w", err)

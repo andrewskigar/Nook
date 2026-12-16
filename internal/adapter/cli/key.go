@@ -202,6 +202,8 @@ func newKeyChangePasswordCommand(deps Dependencies, rootOpts *rootOptions) *cobr
 				return err
 			}
 
+			shortNewPw := vault.IsShortMasterPassword(newPw)
+
 			out, err := deps.Actions.ChangeMasterPassword.Execute(cmd.Context(), app.ChangeMasterPasswordInput{
 				Path:              vaultPath,
 				Credential:        cred,
@@ -210,6 +212,13 @@ func newKeyChangePasswordCommand(deps Dependencies, rootOpts *rootOptions) *cobr
 			})
 			if err != nil {
 				return err
+			}
+			if shortNewPw {
+				_, _ = fmt.Fprintf(
+					cmd.ErrOrStderr(),
+					"Warning: Master Password is shorter than %d characters; consider using a longer password or passphrase.\n",
+					vault.RecommendedMinMasterPasswordLength,
+				)
 			}
 
 			if flags.asJSON {

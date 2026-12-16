@@ -43,6 +43,14 @@ func TestNewVaultKeyAndHeaderAndMasterPasswordValidation(t *testing.T) {
 	if err := vault.ValidateMasterPassword(valid); err != nil {
 		t.Fatalf("expected valid master password, got %v", err)
 	}
+	if vault.IsShortMasterPassword(valid) {
+		t.Fatal("expected 28-char master password not to be flagged as short")
+	}
+	short := secret.NewString("short-pw")
+	defer short.Zero()
+	if !vault.IsShortMasterPassword(short) {
+		t.Fatal("expected 8-char master password to be flagged as short")
+	}
 }
 
 func TestDefaultArgon2ParamsAndKeySlotValidation(t *testing.T) {

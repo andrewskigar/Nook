@@ -398,7 +398,7 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	f.StringVar(&flags.expiresAt, "expires-at", "", "Set API Token expiration (RFC3339, YYYY-MM-DD, or positive duration like 24h / 30d)")
 	f.BoolVar(&flags.clearExpires, "clear-expires", false, "Clear API Token expiration timestamp")
 	f.StringVar(&flags.comment, "comment", "", "Optional OpenSSH key comment when generating a replacement SSH Key (--generate)")
-	f.StringVar(&flags.notes, "notes", "", "New encrypted notes stored inside the Entry Secret")
+	f.StringVar(&flags.notes, "notes", "", "New encrypted notes stored inside the Entry Secret (note: CLI flags appear in shell history; use a Secure Note for sensitive text)")
 	f.StringVar(&flags.fromFile, "from-file", "", "Read replacement multi-line Secret content from a local file")
 	f.BoolVarP(&flags.promptPassword, "prompt-password", "P", false, "Prompt interactively for a new Entry Secret")
 	f.BoolVar(&flags.promptSecret, "prompt-secret", false, "Prompt interactively for a new Entry Secret")

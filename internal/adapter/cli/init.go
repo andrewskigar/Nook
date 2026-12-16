@@ -52,6 +52,7 @@ func newInitCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				return err
 			}
 			defer masterPw.Zero()
+			shortMasterPw := vault.IsShortMasterPassword(masterPw)
 
 			out, err := deps.Actions.InitVault.Execute(cmd.Context(), app.InitVaultInput{
 				Path:           vaultPath,
@@ -62,6 +63,13 @@ func newInitCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			})
 			if err != nil {
 				return err
+			}
+			if shortMasterPw {
+				_, _ = fmt.Fprintf(
+					cmd.ErrOrStderr(),
+					"Warning: Master Password is shorter than %d characters; consider using a longer password or passphrase.\n",
+					vault.RecommendedMinMasterPasswordLength,
+				)
 			}
 
 			var pkIDStr string
