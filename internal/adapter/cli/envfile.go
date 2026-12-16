@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -138,7 +139,7 @@ func parseEnvFile(r io.Reader) ([]envPair, error) {
 
 func validateEnvKey(key string) error {
 	if key == "" {
-		return fmt.Errorf("empty variable name")
+		return errors.New("empty variable name")
 	}
 	if strings.ContainsAny(key, " \t\r\n=") {
 		return fmt.Errorf("variable name %q contains invalid whitespace or '='", key)
@@ -156,12 +157,12 @@ func parseDotenvValue(raw string) (string, error) {
 	case '\'':
 		end := strings.IndexByte(s[1:], '\'')
 		if end < 0 {
-			return "", fmt.Errorf("unterminated single-quoted value")
+			return "", errors.New("unterminated single-quoted value")
 		}
 		val := s[1 : 1+end]
 		rest := strings.TrimSpace(s[2+end:])
 		if rest != "" && !strings.HasPrefix(rest, "#") {
-			return "", fmt.Errorf("unexpected trailing characters after closing single quote")
+			return "", errors.New("unexpected trailing characters after closing single quote")
 		}
 		return val, nil
 
@@ -201,11 +202,11 @@ func parseDotenvValue(raw string) (string, error) {
 			b.WriteByte(c)
 		}
 		if closed < 0 {
-			return "", fmt.Errorf("unterminated double-quoted value")
+			return "", errors.New("unterminated double-quoted value")
 		}
 		rest := strings.TrimSpace(s[closed+1:])
 		if rest != "" && !strings.HasPrefix(rest, "#") {
-			return "", fmt.Errorf("unexpected trailing characters after closing double quote")
+			return "", errors.New("unexpected trailing characters after closing double quote")
 		}
 		return b.String(), nil
 

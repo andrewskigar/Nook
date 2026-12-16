@@ -174,8 +174,7 @@ func newRunCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			}
 
 			if runErr != nil {
-				var exitErr *exec.ExitError
-				if errors.As(runErr, &exitErr) {
+				if exitErr, ok := errors.AsType[*exec.ExitError](runErr); ok {
 					return &ExitCodeError{Code: exitErr.ExitCode()}
 				}
 				return runErr

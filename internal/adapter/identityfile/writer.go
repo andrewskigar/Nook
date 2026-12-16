@@ -210,7 +210,7 @@ func openExclusive(path string, mode fs.FileMode) (*os.File, error) {
 // CRLF line endings become LF, trailing line breaks are stripped, and exactly one trailing LF is appended.
 func normalizeOpenSSHBytes(raw []byte) []byte {
 	out := make([]byte, 0, len(raw)+1)
-	for i := range len(raw) {
+	for i := range raw {
 		if raw[i] == '\r' && i+1 < len(raw) && raw[i+1] == '\n' {
 			continue
 		}

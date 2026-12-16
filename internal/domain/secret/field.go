@@ -49,6 +49,8 @@ func (f Field) IsEmpty() bool {
 		return len(f.List) == 0
 	case FieldTime:
 		return f.Time == nil
+	case FieldText:
+		return f.Text == ""
 	default:
 		return f.Text == ""
 	}
@@ -67,6 +69,8 @@ func (f Field) Reveal() string {
 		return strings.Join(f.List, ",")
 	case FieldTime:
 		return f.Time.UTC().Format(time.RFC3339)
+	case FieldText:
+		return f.Text
 	default:
 		return f.Text
 	}

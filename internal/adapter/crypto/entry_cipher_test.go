@@ -223,9 +223,7 @@ func TestEntryCipher_ConcurrentAccessAndZero(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 20 {
 				_, openErr := cipher.OpenMetadata(eid, metaBlob)
 				if openErr != nil && !errors.Is(openErr, crypto.ErrCipherClosed) {
@@ -233,7 +231,7 @@ func TestEntryCipher_ConcurrentAccessAndZero(t *testing.T) {
 					return
 				}
 			}
-		}()
+		})
 	}
 	cipher.Zero()
 	wg.Wait()

@@ -90,7 +90,7 @@ func (u UUID) String() string {
 func NormalizeHexPrefix(s string, minHexLen int) (string, bool) {
 	var b strings.Builder
 	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		c := s[i]
 		switch {
 		case c == '-':
