@@ -118,12 +118,12 @@ func TestUnlockVault_PasskeyRecoversSameVaultKeyAsMasterPassword(t *testing.T) {
 	}
 	defer func() { _ = byPasskey.Close() }()
 
-	ent, err := byPasskey.GetEntry(t.Context(), "Shared")
+	ent, err := byPasskey.GetEntry(t.Context(), app.GetEntryInput{Selector: "Shared"})
 	if err != nil {
 		t.Fatalf("GetEntry via Passkey session: %v", err)
 	}
 	defer ent.Zero()
-	if ent.Secret.(*secret.Login).Password.UnsafeString() != "same-vault-key" {
+	if reveal(t, ent, "password") != "same-vault-key" {
 		t.Fatal("Master Password and Passkey Key Slots must wrap the same Vault Key")
 	}
 }

@@ -122,11 +122,11 @@ func TestPasskeyActions_InitWithPasskeyMultiPasskeySelectionRevocationLockoutAnd
 	if err != nil {
 		t.Fatalf("UnlockVault via single Passkey failed: %v", err)
 	}
-	got, err := pkSess.GetEntry(ctx, "GitHub")
+	got, err := pkSess.GetEntry(ctx, app.GetEntryInput{Selector: "GitHub"})
 	if err != nil {
 		t.Fatalf("GetEntry via Passkey session failed: %v", err)
 	}
-	if got.Secret.(*secret.Login).Password.UnsafeString() != "shared-vault-secret-99" {
+	if reveal(t, got, "password") != "shared-vault-secret-99" {
 		t.Fatal("expected Passkey unlock to decrypt identical Entry Secret")
 	}
 	got.Zero()

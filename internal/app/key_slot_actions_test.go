@@ -148,11 +148,11 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 	}
 	defer func() { _ = sess2.Close() }()
 
-	got, err := sess2.GetEntry(ctx, "ProductionDB")
+	got, err := sess2.GetEntry(ctx, app.GetEntryInput{Selector: "ProductionDB"})
 	if err != nil {
 		t.Fatalf("GetEntry after password rotation failed: %v", err)
 	}
-	if got.Secret.(*secret.Login).Password.UnsafeString() != "db-super-secret" {
+	if reveal(t, got, "password") != "db-super-secret" {
 		t.Fatal("unexpected decrypted Entry password after Master Password rotation")
 	}
 	got.Zero()

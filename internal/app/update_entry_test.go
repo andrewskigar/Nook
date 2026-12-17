@@ -60,13 +60,12 @@ func TestUpdateEntry_PartialUpdatesFivePasswordHistoryCapAndActiveOnlyGuard(t *t
 		t.Fatalf("unexpected updated metadata: %+v", updOut)
 	}
 
-	got, err := sess.GetEntry(ctx, added.ID.String())
+	got, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: added.ID.String(), IncludeHistory: true})
 	if err != nil {
 		t.Fatalf("GetEntry after metadata update: %v", err)
 	}
-	login := got.Secret.(*secret.Login)
-	if login.Password.UnsafeString() != "pw-0" || login.Notes != "updated note" || len(login.History) != 0 {
-		t.Fatalf("expected password 'pw-0' with 0 history items, got pw=%q notes=%q hist=%d", login.Password.UnsafeString(), login.Notes, len(login.History))
+	if pw, notes := reveal(t, got, "password"), reveal(t, got, "notes"); pw != "pw-0" || notes != "updated note" || len(got.Fields.History) != 0 {
+		t.Fatalf("expected password 'pw-0' with 0 history items, got pw=%q notes=%q hist=%d", pw, notes, len(got.Fields.History))
 	}
 	got.Zero()
 
@@ -106,19 +105,19 @@ func TestUpdateEntry_PartialUpdatesFivePasswordHistoryCapAndActiveOnlyGuard(t *t
 		t.Fatalf("inline generated rotation failed: %v", err)
 	}
 
-	gotAfter, err := sess.GetEntry(ctx, "GitHub")
+	gotAfter, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: "GitHub", IncludeHistory: true})
 	if err != nil {
 		t.Fatalf("GetEntry after 6 rotations: %v", err)
 	}
 	defer gotAfter.Zero()
 
-	finalLogin := gotAfter.Secret.(*secret.Login)
-	if len(finalLogin.History) != secret.MaxRotationHistory {
-		t.Fatalf("expected persisted History capped at %d, got %d", secret.MaxRotationHistory, len(finalLogin.History))
+	history := gotAfter.Fields.History
+	if len(history) != secret.MaxRotationHistory {
+		t.Fatalf("expected persisted History capped at %d, got %d", secret.MaxRotationHistory, len(history))
 	}
 	wantPersistedHist := []string{"pw-5", "pw-4", "pw-3", "pw-2", "pw-1"}
 	for i, want := range wantPersistedHist {
-		if gotPw := finalLogin.History[i].Value.UnsafeString(); gotPw != want {
+		if gotPw := history[i].Value.UnsafeString(); gotPw != want {
 			t.Fatalf("persisted History[%d] = %q, want %q", i, gotPw, want)
 		}
 	}

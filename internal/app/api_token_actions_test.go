@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"reflect"
 	"testing"
 	"time"
 
@@ -62,16 +61,15 @@ func TestAPITokenActions_AddGetRotateExpiryClearingFiveHistoryCapAndSQLiteOpacit
 	}
 
 	// Advisory past ExpiresAt never blocks GetEntry.
-	got1, err := sess.GetEntry(ctx, "GitHub CI PAT")
+	got1, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: "GitHub CI PAT"})
 	if err != nil {
 		t.Fatalf("GetEntry expired APIToken failed: %v", err)
 	}
-	tok1 := got1.Secret.(*secret.APIToken)
-	if tok1.Token.UnsafeString() != "ghp_secret_token_0" || !tok1.IsExpired(t0) {
-		t.Fatalf("expected expired token ghp_secret_token_0, got tok=%q expired=%v", tok1.Token.UnsafeString(), tok1.IsExpired(t0))
+	if _, expired := got1.Fields.ExpiredAt(); reveal(t, got1, "token") != "ghp_secret_token_0" || !expired {
+		t.Fatalf("expected expired token ghp_secret_token_0, got tok=%q expired=%v", reveal(t, got1, "token"), expired)
 	}
-	if !reflect.DeepEqual(tok1.Scopes, []string{"repo", "User.Read"}) {
-		t.Fatalf("unexpected persisted scopes: %v", tok1.Scopes)
+	if scopes := reveal(t, got1, "scopes"); scopes != "repo,User.Read" {
+		t.Fatalf("unexpected persisted scopes: %v", scopes)
 	}
 	got1.Zero()
 
@@ -97,16 +95,15 @@ func TestAPITokenActions_AddGetRotateExpiryClearingFiveHistoryCapAndSQLiteOpacit
 		t.Fatalf("rotation 1 failed: %v", err)
 	}
 
-	got2, err := sess.GetEntry(ctx, "GitHub CI PAT")
+	got2, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: "GitHub CI PAT"})
 	if err != nil {
 		t.Fatalf("GetEntry after rotation 1: %v", err)
 	}
-	tok2 := got2.Secret.(*secret.APIToken)
-	if tok2.ExpiresAt != nil {
-		t.Fatalf("expected stale ExpiresAt cleared on rotation 1, got %v", tok2.ExpiresAt)
+	if expiresAt := reveal(t, got2, "expires_at"); expiresAt != "" {
+		t.Fatalf("expected stale ExpiresAt cleared on rotation 1, got %v", expiresAt)
 	}
-	if !reflect.DeepEqual(tok2.Scopes, []string{"repo", "User.Read"}) || tok2.Notes != "used by release pipeline" {
-		t.Fatalf("expected Scopes & Notes preserved, got scopes=%v notes=%q", tok2.Scopes, tok2.Notes)
+	if scopes, notes := reveal(t, got2, "scopes"), reveal(t, got2, "notes"); scopes != "repo,User.Read" || notes != "used by release pipeline" {
+		t.Fatalf("expected Scopes & Notes preserved, got scopes=%v notes=%q", scopes, notes)
 	}
 	got2.Zero()
 
@@ -128,22 +125,23 @@ func TestAPITokenActions_AddGetRotateExpiryClearingFiveHistoryCapAndSQLiteOpacit
 		}
 	}
 
-	gotFinal, err := sess.GetEntry(ctx, "GitHub CI PAT")
+	gotFinal, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: "GitHub CI PAT", IncludeHistory: true})
 	if err != nil {
 		t.Fatalf("GetEntry final: %v", err)
 	}
 	defer gotFinal.Zero()
 
-	finalTok := gotFinal.Secret.(*secret.APIToken)
-	if finalTok.ExpiresAt == nil || !finalTok.ExpiresAt.Equal(futureExp) || finalTok.IsExpired(h.clock.now) {
-		t.Fatalf("expected future non-expired ExpiresAt %v, got %v", futureExp, finalTok.ExpiresAt)
+	_, expired := gotFinal.Fields.ExpiredAt()
+	if expiresAt := reveal(t, gotFinal, "expires_at"); expiresAt != futureExp.UTC().Format(time.RFC3339) || expired {
+		t.Fatalf("expected future non-expired ExpiresAt %v, got %v (expired=%v)", futureExp, expiresAt, expired)
 	}
-	if len(finalTok.History) != secret.MaxRotationHistory {
-		t.Fatalf("expected persisted History capped at %d, got %d", secret.MaxRotationHistory, len(finalTok.History))
+	history := gotFinal.Fields.History
+	if len(history) != secret.MaxRotationHistory {
+		t.Fatalf("expected persisted History capped at %d, got %d", secret.MaxRotationHistory, len(history))
 	}
 	wantHist := []string{"ghp_secret_token_5", "ghp_secret_token_4", "ghp_secret_token_3", "ghp_secret_token_2", "ghp_secret_token_1"}
 	for i, want := range wantHist {
-		if got := finalTok.History[i].Value.UnsafeString(); got != want {
+		if got := history[i].Value.UnsafeString(); got != want {
 			t.Fatalf("History[%d] = %q, want %q", i, got, want)
 		}
 	}

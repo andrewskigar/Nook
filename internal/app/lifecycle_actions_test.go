@@ -28,7 +28,7 @@ func TestLifecycleActions_FullMatrixAcrossGetListUpdateAndPurge(t *testing.T) {
 		t.Fatalf("ArchiveEntry Alpha failed: meta=%+v err=%v", archMeta, err)
 	}
 
-	gotAlpha, err := sess.GetEntry(ctx, "Alpha")
+	gotAlpha, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: "Alpha"})
 	if err != nil {
 		t.Fatalf("expected Archived Alpha to remain readable via GetEntry: %v", err)
 	}
@@ -55,7 +55,7 @@ func TestLifecycleActions_FullMatrixAcrossGetListUpdateAndPurge(t *testing.T) {
 	}
 
 	// Trashed Beta rejects GetEntry, UpdateEntry, and ArchiveEntry!
-	if _, err := sess.GetEntry(ctx, "Beta"); !errors.Is(err, entry.ErrEntryTrashed) {
+	if _, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: "Beta"}); !errors.Is(err, entry.ErrEntryTrashed) {
 		t.Fatalf("expected ErrEntryTrashed on GetEntry for Trashed Beta, got %v", err)
 	}
 	if _, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{Selector: "Beta", Username: &newUser}); !errors.Is(err, entry.ErrEntryNotActive) {
@@ -91,7 +91,7 @@ func TestLifecycleActions_FullMatrixAcrossGetListUpdateAndPurge(t *testing.T) {
 	if _, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{Selector: "Beta", Username: &restoredUser}); err != nil {
 		t.Fatalf("expected UpdateEntry to succeed after Restore, got %v", err)
 	}
-	gotBeta, err := sess.GetEntry(ctx, e2.ID.String())
+	gotBeta, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: e2.ID.String()})
 	if err != nil {
 		t.Fatalf("expected GetEntry to succeed after Restore: %v", err)
 	}

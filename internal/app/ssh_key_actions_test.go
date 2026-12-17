@@ -40,21 +40,20 @@ func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteO
 		t.Fatalf("AddEntry generated unencrypted SSHKey failed: %v", err)
 	}
 
-	gotUnenc, err := sess.GetEntry(ctx, genUnenc.ID.String())
+	gotUnenc, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: genUnenc.ID.String()})
 	if err != nil {
 		t.Fatalf("GetEntry generated SSHKey: %v", err)
 	}
-	ssh1 := gotUnenc.Secret.(*secret.SSHKey)
-	if ssh1.Passphrase != nil {
-		t.Fatalf("expected nil Passphrase on unencrypted generated key, got %v", ssh1.Passphrase)
+	if reveal(t, gotUnenc, "passphrase") != "" {
+		t.Fatal("expected no Passphrase on unencrypted generated key")
 	}
-	if !strings.HasPrefix(ssh1.PublicKey, "ssh-ed25519 ") || len(strings.Fields(ssh1.PublicKey)) != 2 {
-		t.Fatalf("expected 2-field ssh-ed25519 public key without leaked comment, got %q", ssh1.PublicKey)
+	if pub := reveal(t, gotUnenc, "public_key"); !strings.HasPrefix(pub, "ssh-ed25519 ") || len(strings.Fields(pub)) != 2 {
+		t.Fatalf("expected 2-field ssh-ed25519 public key without leaked comment, got %q", pub)
 	}
-	if !strings.HasPrefix(ssh1.Fingerprint, "SHA256:") {
-		t.Fatalf("expected SHA256 fingerprint, got %q", ssh1.Fingerprint)
+	firstFP := reveal(t, gotUnenc, "fingerprint")
+	if !strings.HasPrefix(firstFP, "SHA256:") {
+		t.Fatalf("expected SHA256 fingerprint, got %q", firstFP)
 	}
-	firstFP := ssh1.Fingerprint
 	gotUnenc.Zero()
 
 	// 2. Inline Ed25519 generation WITH passphrase + explicit comment encrypts the OpenSSH PEM block!
@@ -77,19 +76,18 @@ func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteO
 		}
 	}
 
-	gotEnc, err := sess.GetEntry(ctx, genEnc.ID.String())
+	gotEnc, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: genEnc.ID.String()})
 	if err != nil {
 		t.Fatalf("GetEntry encrypted SSHKey: %v", err)
 	}
-	sshEnc := gotEnc.Secret.(*secret.SSHKey)
-	if sshEnc.Passphrase == nil || sshEnc.Passphrase.UnsafeString() != "ed25519-pem-pass-99" {
-		t.Fatalf("expected persisted Passphrase, got %v", sshEnc.Passphrase)
+	if pass := reveal(t, gotEnc, "passphrase"); pass != "ed25519-pem-pass-99" {
+		t.Fatalf("expected persisted Passphrase, got %q", pass)
 	}
-	if !strings.HasSuffix(sshEnc.PublicKey, " ops@prod") {
-		t.Fatalf("expected public key comment 'ops@prod', got %q", sshEnc.PublicKey)
+	if pub := reveal(t, gotEnc, "public_key"); !strings.HasSuffix(pub, " ops@prod") {
+		t.Fatalf("expected public key comment 'ops@prod', got %q", pub)
 	}
 	// Verify generated PEM is genuinely encrypted (unencrypted parse must return PassphraseMissingError).
-	if _, err := ssh.ParseRawPrivateKey([]byte(sshEnc.PrivateKey.UnsafeString())); err == nil {
+	if _, err := ssh.ParseRawPrivateKey([]byte(reveal(t, gotEnc, "private_key"))); err == nil {
 		t.Fatal("expected generated PEM to be passphrase-encrypted, got nil error")
 	} else if _, ok := errors.AsType[*ssh.PassphraseMissingError](err); !ok {
 		t.Fatalf("expected generated PEM to be passphrase-encrypted, got err=%v", err)
@@ -243,11 +241,11 @@ func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteO
 			t.Fatalf("expected rejected replacement passphrase byte %d wiped, got %d", i, b)
 		}
 	}
-	gotKept, err := sess.GetEntry(ctx, "GitHub Deploy Key")
+	gotKept, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: "GitHub Deploy Key"})
 	if err != nil {
 		t.Fatalf("GetEntry after rejected replacement: %v", err)
 	}
-	if fp := gotKept.Secret.(*secret.SSHKey).Fingerprint; fp != firstFP {
+	if fp := reveal(t, gotKept, "fingerprint"); fp != firstFP {
 		t.Fatalf("expected stored key kept after rejected replacement, fingerprint %q became %q", firstFP, fp)
 	}
 	gotKept.Zero()
@@ -269,14 +267,14 @@ func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteO
 		t.Fatalf("Regenerate SSHKey update failed: %v", err)
 	}
 
-	gotReplaced, err := sess.GetEntry(ctx, "GitHub Deploy Key")
+	gotReplaced, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: "GitHub Deploy Key"})
 	if err != nil {
 		t.Fatalf("GetEntry replaced SSHKey: %v", err)
 	}
 	defer gotReplaced.Zero()
-	sshReplaced := gotReplaced.Secret.(*secret.SSHKey)
-	if sshReplaced.Fingerprint == firstFP || !strings.HasSuffix(sshReplaced.PublicKey, " deploy-v2") || sshReplaced.Notes != "rotated to new cluster" {
-		t.Fatalf("unexpected replaced SSHKey: fp=%q (old=%q) pub=%q notes=%q", sshReplaced.Fingerprint, firstFP, sshReplaced.PublicKey, sshReplaced.Notes)
+	fp, pub, notes := reveal(t, gotReplaced, "fingerprint"), reveal(t, gotReplaced, "public_key"), reveal(t, gotReplaced, "notes")
+	if fp == firstFP || !strings.HasSuffix(pub, " deploy-v2") || notes != "rotated to new cluster" {
+		t.Fatalf("unexpected replaced SSHKey: fp=%q (old=%q) pub=%q notes=%q", fp, firstFP, pub, notes)
 	}
 
 	// Cross-kind guard: applying SSHKey update to a Login fails with ErrKindMismatch.

@@ -177,3 +177,23 @@ func TestFieldSet_SensitiveValuesStayRedactedInFormatting(t *testing.T) {
 		t.Fatalf("formatted Secret Fields leaked the password: %s", s)
 	}
 }
+
+func TestFieldCloneBytes_ReturnsIndependentCopyOfEveryKindOfValue(t *testing.T) {
+	exp := time.Date(2026, 12, 10, 12, 30, 0, 0, time.UTC)
+	tok, err := secret.NewAPIToken(secret.NewString("tok-1"), []string{"read", "write"}, &exp, "a note")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := tok.Fields(exp)
+	for _, name := range []string{"token", "scopes", "expires_at", "notes"} {
+		f, _ := got.Lookup(name)
+		raw := f.CloneBytes()
+		if string(raw) != f.Reveal() {
+			t.Errorf("%s: CloneBytes = %q, want %q", name, raw, f.Reveal())
+		}
+		clear(raw)
+		if f.IsEmpty() || f.Reveal() == string(raw) {
+			t.Errorf("%s: wiping the copy must not touch the Secret", name)
+		}
+	}
+}

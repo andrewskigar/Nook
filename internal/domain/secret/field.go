@@ -76,6 +76,15 @@ func (f Field) Reveal() string {
 	}
 }
 
+// CloneBytes returns the field's value, as Reveal renders it, in a buffer the caller owns and must wipe.
+// A sensitive value is copied without passing through a Go string.
+func (f Field) CloneBytes() []byte {
+	if f.Kind == FieldSensitive {
+		return f.Sensitive.CloneBytes()
+	}
+	return []byte(f.Reveal())
+}
+
 // FieldSet lists a Secret's Secret Fields in display order, as of one moment.
 type FieldSet struct {
 	Fields []Field

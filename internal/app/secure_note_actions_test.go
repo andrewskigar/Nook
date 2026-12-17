@@ -82,16 +82,15 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 	}
 
 	// GetEntry returns full multi-line Content verbatim.
-	got1, err := sess.GetEntry(ctx, "vault recovery codes")
+	got1, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: "vault recovery codes"})
 	if err != nil {
 		t.Fatalf("GetEntry SecureNote failed: %v", err)
 	}
-	note1, ok := got1.Secret.(*secret.SecureNote)
-	if !ok {
-		t.Fatalf("expected *secret.SecureNote, got %T", got1.Secret)
+	if got1.Metadata.Kind != secret.KindSecureNote {
+		t.Fatalf("expected a Secure Note, got %q", got1.Metadata.Kind)
 	}
-	if note1.Content.UnsafeString() != "recovery-alpha-111\nrecovery-beta-222\n  indented-gamma-333" {
-		t.Fatalf("unexpected SecureNote content: %q", note1.Content.UnsafeString())
+	if content := reveal(t, got1, "content"); content != "recovery-alpha-111\nrecovery-beta-222\n  indented-gamma-333" {
+		t.Fatalf("unexpected SecureNote content: %q", content)
 	}
 	got1.Zero()
 
@@ -132,12 +131,12 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 		}
 	}
 
-	got2, err := sess.GetEntry(ctx, "Updated Recovery Codes")
+	got2, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: "Updated Recovery Codes"})
 	if err != nil {
 		t.Fatalf("GetEntry after update failed: %v", err)
 	}
-	if got2.Secret.(*secret.SecureNote).Content.UnsafeString() != "fresh-line-1\nfresh-line-2" {
-		t.Fatalf("unexpected content after update: %q", got2.Secret.(*secret.SecureNote).Content.UnsafeString())
+	if content := reveal(t, got2, "content"); content != "fresh-line-1\nfresh-line-2" {
+		t.Fatalf("unexpected content after update: %q", content)
 	}
 	got2.Zero()
 
@@ -145,7 +144,7 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 	if _, err := sess.ArchiveEntry(ctx, app.TransitionEntryInput{Selector: "Updated Recovery Codes"}); err != nil {
 		t.Fatalf("ArchiveEntry failed: %v", err)
 	}
-	if gotArch, err := sess.GetEntry(ctx, "Updated Recovery Codes"); err != nil {
+	if gotArch, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: "Updated Recovery Codes"}); err != nil {
 		t.Fatalf("expected Archived SecureNote readable: %v", err)
 	} else {
 		gotArch.Zero()
@@ -153,7 +152,7 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 	if _, err := sess.TrashEntry(ctx, app.TransitionEntryInput{Selector: "Updated Recovery Codes"}); err != nil {
 		t.Fatalf("TrashEntry failed: %v", err)
 	}
-	if _, err := sess.GetEntry(ctx, "Updated Recovery Codes"); !errors.Is(err, entry.ErrEntryTrashed) {
+	if _, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: "Updated Recovery Codes"}); !errors.Is(err, entry.ErrEntryTrashed) {
 		t.Fatalf("expected ErrEntryTrashed on GetEntry while Trashed, got %v", err)
 	}
 	if _, err := sess.RestoreEntry(ctx, app.TransitionEntryInput{Selector: "Updated Recovery Codes"}); err != nil {

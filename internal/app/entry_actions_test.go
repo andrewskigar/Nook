@@ -72,6 +72,16 @@ func (h entryTestHarness) unlock(t *testing.T) *app.VaultSession {
 	return sess
 }
 
+// reveal returns the plaintext of one Entry field by the name `nook get --field` accepts.
+func reveal(t *testing.T, got app.GetEntryOutput, name string) string {
+	t.Helper()
+	f, err := got.Metadata.SelectField(got.Fields, name)
+	if err != nil {
+		t.Fatalf("SelectField(%q): %v", name, err)
+	}
+	return f.Reveal()
+}
+
 func TestUnlockAddAndGetEntry_RoundTripInlineGenerationAndWrongPasswordRejection(t *testing.T) {
 	ctx := t.Context()
 	now := time.Date(2026, 12, 7, 21, 0, 0, 0, time.UTC)
@@ -122,26 +132,24 @@ func TestUnlockAddAndGetEntry_RoundTripInlineGenerationAndWrongPasswordRejection
 	}
 
 	// Retrieve Entry 1 by case-insensitive Title.
-	got1, err := sess.GetEntry(ctx, "gitlab")
+	got1, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: "gitlab"})
 	if err != nil {
 		t.Fatalf("GetEntry by title failed: %v", err)
 	}
 	defer got1.Zero()
 
-	login1 := got1.Secret.(*secret.Login)
-	if got1.Metadata.ID != added1.ID || login1.Password.UnsafeString() != "explicit-login-password" || login1.Notes != "personal token backup" {
-		t.Fatalf("unexpected Entry 1: meta=%+v notes=%q", got1.Metadata, login1.Notes)
+	if got1.Metadata.ID != added1.ID || reveal(t, got1, "password") != "explicit-login-password" || reveal(t, got1, "notes") != "personal token backup" {
+		t.Fatalf("unexpected Entry 1: meta=%+v notes=%q", got1.Metadata, reveal(t, got1, "notes"))
 	}
 
 	// Retrieve Entry 2 by ShortID prefix.
-	got2, err := sess.GetEntry(ctx, added2.ShortID())
+	got2, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: added2.ShortID()})
 	if err != nil {
 		t.Fatalf("GetEntry by ShortID prefix failed: %v", err)
 	}
 	defer got2.Zero()
 
-	login2 := got2.Secret.(*secret.Login)
-	if login2.Password.Len() == 0 {
+	if reveal(t, got2, "password") == "" {
 		t.Fatal("expected generated passphrase secret to be non-empty")
 	}
 }
@@ -182,20 +190,20 @@ func TestGetEntry_DuplicateTitleDisambiguatesWithoutDecryptingSecretsAndDetectsT
 		t.Fatalf("corrupt e2 secret_ciphertext: %v", err)
 	}
 
-	_, err = sess.GetEntry(ctx, "GitHub")
+	_, err = sess.GetEntry(ctx, app.GetEntryInput{Selector: "GitHub"})
 	if ambErr, ok := errors.AsType[*entry.AmbiguousSelectorError](err); !ok || len(ambErr.Matches) != 2 {
 		t.Fatalf("expected AmbiguousSelectorError with 2 matches without touching Secret ciphertexts, got %v", err)
 	}
 
 	// Explicit lookup of uncorrupted e1 by full ID succeeds.
-	got1, err := sess.GetEntry(ctx, e1.ID.String())
+	got1, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: e1.ID.String()})
 	if err != nil {
 		t.Fatalf("GetEntry e1 by ID: %v", err)
 	}
 	got1.Zero()
 
 	// Explicit lookup of corrupted e2 by full ID fails AEAD authentication.
-	if _, err := sess.GetEntry(ctx, e2.ID.String()); !errors.Is(err, crypto.ErrAuthenticationFailed) {
+	if _, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: e2.ID.String()}); !errors.Is(err, crypto.ErrAuthenticationFailed) {
 		t.Fatalf("expected ErrAuthenticationFailed for tampered e2 secret_ciphertext, got %v", err)
 	}
 
@@ -208,7 +216,7 @@ func TestGetEntry_DuplicateTitleDisambiguatesWithoutDecryptingSecretsAndDetectsT
 	if err != nil {
 		t.Fatalf("swap secret_ciphertext across rows: %v", err)
 	}
-	if _, err := sess.GetEntry(ctx, e2.ID.String()); !errors.Is(err, crypto.ErrAuthenticationFailed) {
+	if _, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: e2.ID.String()}); !errors.Is(err, crypto.ErrAuthenticationFailed) {
 		t.Fatalf("expected ErrAuthenticationFailed when secret_ciphertext is swapped across Entry IDs, got %v", err)
 	}
 }
