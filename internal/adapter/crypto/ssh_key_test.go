@@ -18,6 +18,7 @@ import (
 	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/vault/vaulttest"
 )
 
 func TestSSHKeyCodec_GenerationParsingAndErrors(t *testing.T) {
@@ -221,17 +222,17 @@ func TestEnvelope_WrapAndUnwrapValidationGuards(t *testing.T) {
 	defer prf.Zero()
 
 	// WrapMasterPasswordSlot guards.
-	if _, err := crypto.NewEnvelope(nil).WrapMasterPasswordSlot(header, vk, secret.NewString("pw"), "L", now); err == nil {
+	if _, err := crypto.NewEnvelope(nil).WrapMasterPasswordSlot(header, vk, vaulttest.MasterPassword("pw"), "L", now); err == nil {
 		t.Fatal("expected error with nil entropy")
 	}
-	if _, err := env.WrapMasterPasswordSlot(header, vk, secret.NewString(""), "L", now); !errors.Is(err, vault.ErrEmptyMasterPassword) {
+	if _, err := env.WrapMasterPasswordSlot(header, vk, vault.MasterPassword{}, "L", now); !errors.Is(err, vault.ErrEmptyMasterPassword) {
 		t.Fatalf("empty password: err = %v, want ErrEmptyMasterPassword", err)
 	}
-	if _, err := env.WrapMasterPasswordSlot(header, secret.NewString("short"), secret.NewString("pw"), "L", now); !errors.Is(err, vault.ErrInvalidVaultKey) {
+	if _, err := env.WrapMasterPasswordSlot(header, secret.NewString("short"), vaulttest.MasterPassword("pw"), "L", now); !errors.Is(err, vault.ErrInvalidVaultKey) {
 		t.Fatalf("short vault key: err = %v, want ErrInvalidVaultKey", err)
 	}
 
-	pwSlot, err := env.WrapMasterPasswordSlot(header, vk, secret.NewString("pw"), "L", now)
+	pwSlot, err := env.WrapMasterPasswordSlot(header, vk, vaulttest.MasterPassword("pw"), "L", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,8 +252,18 @@ func TestEnvelope_WrapAndUnwrapValidationGuards(t *testing.T) {
 		t.Fatal("expected error with short PRF secret")
 	}
 
+	// A wiped Master Password neither creates nor opens a Key Slot.
+	wiped := vaulttest.MasterPassword("pw")
+	wiped.Zero()
+	if _, err := env.WrapMasterPasswordSlot(header, vk, wiped, "L", now); !errors.Is(err, vault.ErrEmptyMasterPassword) {
+		t.Fatalf("wrap with wiped password: err = %v, want ErrEmptyMasterPassword", err)
+	}
+	if _, err := env.UnwrapMasterPasswordSlot(header, pwSlot, wiped); !errors.Is(err, vault.ErrEmptyMasterPassword) {
+		t.Fatalf("unwrap with wiped password: err = %v, want ErrEmptyMasterPassword", err)
+	}
+
 	// UnwrapMasterPasswordSlot & UnwrapPasskeySlot wrong-kind & wrong-header AAD guards.
-	if _, err := env.UnwrapMasterPasswordSlot(header, pkSlot, secret.NewString("pw")); !errors.Is(err, vault.ErrInvalidKeySlot) {
+	if _, err := env.UnwrapMasterPasswordSlot(header, pkSlot, vaulttest.MasterPassword("pw")); !errors.Is(err, vault.ErrInvalidKeySlot) {
 		t.Fatalf("UnwrapMasterPasswordSlot on passkey slot: err = %v, want ErrInvalidKeySlot", err)
 	}
 	if _, err := env.UnwrapPasskeySlot(header, pwSlot, prf); !errors.Is(err, vault.ErrInvalidKeySlot) {
@@ -262,7 +273,7 @@ func TestEnvelope_WrapAndUnwrapValidationGuards(t *testing.T) {
 		t.Fatal("expected error unwrapping passkey slot with short PRF")
 	}
 	otherHeader, _ := vault.NewHeader(now.Add(time.Minute), rand.Reader)
-	if _, err := env.UnwrapMasterPasswordSlot(otherHeader, pwSlot, secret.NewString("pw")); !errors.Is(err, crypto.ErrAuthenticationFailed) {
+	if _, err := env.UnwrapMasterPasswordSlot(otherHeader, pwSlot, vaulttest.MasterPassword("pw")); !errors.Is(err, crypto.ErrAuthenticationFailed) {
 		t.Fatalf("wrong header AAD password unwrap: err = %v, want ErrAuthenticationFailed", err)
 	}
 	if _, err := env.UnwrapPasskeySlot(otherHeader, pkSlot, prf); !errors.Is(err, crypto.ErrAuthenticationFailed) {

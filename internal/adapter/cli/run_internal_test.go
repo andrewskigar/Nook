@@ -8,6 +8,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/andrewskigar/nook/internal/app"
+	"github.com/andrewskigar/nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/vault/vaulttest"
 )
 
 func TestRunUnlock_StdinMasterPasswordIsKeptOnlyWhenTheVaultIsNeeded(t *testing.T) {
@@ -26,17 +28,19 @@ func TestRunUnlock_StdinMasterPasswordIsKeptOnlyWhenTheVaultIsNeeded(t *testing.
 			}
 
 			in, err := unlock(t.Context())
+			if !needsVault {
+				if !errors.Is(err, vault.ErrEmptyMasterPassword) {
+					t.Fatalf("err = %v: an unneeded password must already be wiped before the child starts", err)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatalf("unlock: %v", err)
 			}
-			password := in.Credential.(app.MasterPasswordCredential).Password
-			if password.IsZeroed() == needsVault {
-				t.Fatalf("password wiped = %v before the child starts, want %v", password.IsZeroed(), !needsVault)
+			if password := in.Credential.(app.MasterPasswordCredential).Password; !password.Equal(vaulttest.MasterPassword("master-pass")) {
+				t.Fatal("unlock must supply the password read from stdin")
 			}
 			wipe()
-			if !password.IsZeroed() {
-				t.Fatal("wipe must clear the password")
-			}
 		})
 	}
 }

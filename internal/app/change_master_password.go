@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
@@ -15,26 +14,30 @@ import (
 type ChangeMasterPasswordInput struct {
 	Path              string
 	Credential        UnlockCredential
-	NewMasterPassword *secret.Bytes
+	NewMasterPassword vault.MasterPassword
 	Label             string
+}
+
+// ChangeMasterPasswordOutput reports the replaced Master Password Key Slot.
+type ChangeMasterPasswordOutput struct {
+	KeySlot vault.KeySlotSummary
+	// ShortMasterPassword advises that the new Master Password is shorter than recommended.
+	ShortMasterPassword bool
 }
 
 // ChangeMasterPassword authenticates the Unlock Credential, re-wraps the existing 256-bit Vault Key
 // with a fresh salt, and replaces the Master Password Key Slot atomically in O(1).
-func (n *Nook) ChangeMasterPassword(ctx context.Context, in ChangeMasterPasswordInput) (vault.KeySlotSummary, error) {
+func (n *Nook) ChangeMasterPassword(ctx context.Context, in ChangeMasterPasswordInput) (ChangeMasterPasswordOutput, error) {
 	defer zeroCredential(in.Credential)
 	defer in.NewMasterPassword.Zero()
 
 	if err := n.checkConfigured(ctx); err != nil {
-		return vault.KeySlotSummary{}, err
-	}
-	if err := vault.ValidateMasterPassword(in.NewMasterPassword); err != nil {
-		return vault.KeySlotSummary{}, err
+		return ChangeMasterPasswordOutput{}, err
 	}
 
 	unlocked, err := n.authenticate(ctx, in.Path, in.Credential)
 	if err != nil {
-		return vault.KeySlotSummary{}, err
+		return ChangeMasterPasswordOutput{}, err
 	}
 	defer unlocked.zero()
 
@@ -42,14 +45,17 @@ func (n *Nook) ChangeMasterPassword(ctx context.Context, in ChangeMasterPassword
 
 	newSlot, err := n.crypto.WrapMasterPasswordSlot(unlocked.header, unlocked.vaultKey, in.NewMasterPassword, label, n.clock.Now().UTC())
 	if err != nil {
-		return vault.KeySlotSummary{}, err
+		return ChangeMasterPasswordOutput{}, err
 	}
 
 	if err := n.store.ReplaceMasterPasswordSlot(ctx, unlocked.path, newSlot); err != nil {
-		return vault.KeySlotSummary{}, err
+		return ChangeMasterPasswordOutput{}, err
 	}
 
-	return newSlot.Summary(), nil
+	return ChangeMasterPasswordOutput{
+		KeySlot:             newSlot.Summary(),
+		ShortMasterPassword: in.NewMasterPassword.IsShort(),
+	}, nil
 }
 
 // replacedPasswordSlotLabel is the label of the Master Password Key Slot a rotation replaces, whichever Key Slot authenticated it.

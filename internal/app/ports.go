@@ -94,11 +94,11 @@ type VaultCrypto interface {
 	WrapMasterPasswordSlot(
 		header vault.Header,
 		vaultKey *secret.Bytes,
-		masterPassword *secret.Bytes,
+		masterPassword vault.MasterPassword,
 		label string,
 		now time.Time,
 	) (vault.KeySlot, error)
-	UnwrapMasterPasswordSlot(header vault.Header, slot vault.KeySlot, masterPassword *secret.Bytes) (*secret.Bytes, error)
+	UnwrapMasterPasswordSlot(header vault.Header, slot vault.KeySlot, masterPassword vault.MasterPassword) (*secret.Bytes, error)
 	WrapPasskeySlot(
 		header vault.Header,
 		vaultKey *secret.Bytes,

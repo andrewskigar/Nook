@@ -11,7 +11,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/andrewskigar/nook/internal/app"
-	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
@@ -214,13 +213,13 @@ func newKeyChangePasswordCommand(deps Dependencies, rootOpts *rootOptions) *cobr
 
 			var (
 				cred  app.UnlockCredential
-				newPw *secret.Bytes
+				newPw vault.MasterPassword
 			)
 			if usePasskey {
 				cred = app.PasskeyCredential{Selector: passkeySelector}
 				newPw, err = acquireNewMasterPassword(cmd.Context(), deps, cmd.InOrStdin(), flags.passwordStdin)
 			} else {
-				var currentPw *secret.Bytes
+				var currentPw vault.MasterPassword
 				currentPw, newPw, err = acquireRotatedMasterPasswords(cmd.Context(), deps, cmd.InOrStdin(), flags.passwordStdin)
 				cred = app.MasterPasswordCredential{Password: currentPw}
 			}
@@ -228,9 +227,7 @@ func newKeyChangePasswordCommand(deps Dependencies, rootOpts *rootOptions) *cobr
 				return err
 			}
 
-			shortNewPw := vault.IsShortMasterPassword(newPw)
-
-			slot, err := deps.App.ChangeMasterPassword(cmd.Context(), app.ChangeMasterPasswordInput{
+			out, err := deps.App.ChangeMasterPassword(cmd.Context(), app.ChangeMasterPasswordInput{
 				Path:              vaultPath,
 				Credential:        cred,
 				NewMasterPassword: newPw,
@@ -239,19 +236,19 @@ func newKeyChangePasswordCommand(deps Dependencies, rootOpts *rootOptions) *cobr
 			if err != nil {
 				return err
 			}
-			if shortNewPw {
+			if out.ShortMasterPassword {
 				warnShortMasterPassword(cmd.ErrOrStderr())
 			}
 
 			if flags.asJSON {
-				return writeJSON(cmd.OutOrStdout(), toKeySlotSummaryJSON(slot))
+				return writeJSON(cmd.OutOrStdout(), toKeySlotSummaryJSON(out.KeySlot))
 			}
 
 			_, err = fmt.Fprintf(
 				cmd.OutOrStdout(),
 				"Rotated Master Password Key Slot %q (ID: %s)\n",
-				slot.Label,
-				slot.ShortID(),
+				out.KeySlot.Label,
+				out.KeySlot.ShortID(),
 			)
 			return err
 		},
@@ -331,48 +328,28 @@ func newKeyRemoveCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Comman
 	return cmd
 }
 
-func acquireRotatedMasterPasswords(ctx context.Context, deps Dependencies, stdin io.Reader, fromStdin bool) (*secret.Bytes, *secret.Bytes, error) {
+// acquireRotatedMasterPasswords reads the current Master Password, then the new one.
+func acquireRotatedMasterPasswords(ctx context.Context, deps Dependencies, stdin io.Reader, fromStdin bool) (current, next vault.MasterPassword, err error) {
 	if fromStdin {
-		cur, err := readSecretLine(stdin)
-		if err != nil {
-			return nil, nil, err
-		}
-		if err := vault.ValidateMasterPassword(cur); err != nil {
-			cur.Zero()
-			return nil, nil, err
-		}
-		next, err := readSecretLine(stdin)
-		if err != nil {
-			cur.Zero()
-			return nil, nil, err
-		}
-		if err := vault.ValidateMasterPassword(next); err != nil {
-			cur.Zero()
-			next.Zero()
-			return nil, nil, err
-		}
-		return cur, next, nil
+		current, err = readMasterPassword(stdin)
+	} else {
+		current, err = promptMasterPassword(ctx, deps.Prompter, "Enter Current Master Password: ",
+			"interactive secret prompter is not configured; use --password-stdin")
 	}
-
-	if deps.Prompter == nil {
-		return nil, nil, errors.New("interactive secret prompter is not configured; use --password-stdin")
-	}
-
-	cur, err := deps.Prompter.PromptSecret(ctx, "Enter Current Master Password: ")
 	if err != nil {
-		return nil, nil, err
-	}
-	if err := vault.ValidateMasterPassword(cur); err != nil {
-		cur.Zero()
-		return nil, nil, err
+		return vault.MasterPassword{}, vault.MasterPassword{}, err
 	}
 
-	next, err := promptConfirmedMasterPassword(ctx, deps.Prompter, "Enter New Master Password: ", "Confirm New Master Password: ")
-	if err != nil {
-		cur.Zero()
-		return nil, nil, err
+	if fromStdin {
+		next, err = readMasterPassword(stdin)
+	} else {
+		next, err = promptConfirmedMasterPassword(ctx, deps.Prompter, "Enter New Master Password: ", "Confirm New Master Password: ")
 	}
-	return cur, next, nil
+	if err != nil {
+		current.Zero()
+		return vault.MasterPassword{}, vault.MasterPassword{}, err
+	}
+	return current, next, nil
 }
 
 func writeKeySlotsTable(w io.Writer, slots []vault.KeySlotSummary) error {

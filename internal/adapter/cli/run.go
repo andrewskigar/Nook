@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/andrewskigar/nook/internal/app"
+	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 // ExitCodeError signals that a subprocess launched by `nook run` exited with a non-zero status code.
@@ -141,15 +142,20 @@ func runUnlock(
 	if _, _, err := resolveUnlockPreference(rootOpts, deps.Getenv, true); err != nil {
 		return nil, nil, err
 	}
-	masterPw, err := readSecretLine(cmd.InOrStdin())
+	line, err := readSecretLine(cmd.InOrStdin())
 	if err != nil {
 		return nil, nil, err
 	}
 	if !needsVault {
-		masterPw.Zero()
+		line.Zero()
 	}
 	return func(context.Context) (app.UnlockVaultInput, error) {
 		vaultPath, err := resolveVaultPath(deps, rootOpts.vaultPath)
+		if err != nil {
+			return app.UnlockVaultInput{}, err
+		}
+		// Checked only now, because an empty line does not matter to a command that needs no Vault.
+		masterPw, err := vault.NewMasterPassword(line)
 		return app.UnlockVaultInput{Path: vaultPath, Credential: app.MasterPasswordCredential{Password: masterPw}}, err
-	}, masterPw.Zero, nil
+	}, line.Zero, nil
 }

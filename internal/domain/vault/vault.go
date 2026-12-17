@@ -7,7 +7,6 @@ import (
 	"io"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/secret"
@@ -100,24 +99,6 @@ func NewVaultKey(entropy io.Reader) (*secret.Bytes, error) {
 		return nil, fmt.Errorf("read vault key entropy: %w", err)
 	}
 	return secret.TakeBytes(raw), nil
-}
-
-// ValidateMasterPassword ensures a Master Password is present and non-empty.
-func ValidateMasterPassword(pw *secret.Bytes) error {
-	if pw == nil || pw.Len() == 0 {
-		return ErrEmptyMasterPassword
-	}
-	return nil
-}
-
-// IsShortMasterPassword reports whether pw has fewer than RecommendedMinMasterPasswordLength Unicode characters.
-func IsShortMasterPassword(pw *secret.Bytes) bool {
-	if pw == nil || pw.Len() == 0 {
-		return true
-	}
-	raw := pw.CloneBytes()
-	defer clear(raw)
-	return utf8.RuneCount(raw) < RecommendedMinMasterPasswordLength
 }
 
 // Argon2Params holds per-slot Argon2id KDF parameters and salt.

@@ -19,6 +19,7 @@ import (
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/vault/vaulttest"
 )
 
 type queuedPrompter struct {
@@ -108,7 +109,7 @@ func TestInitCommand_InteractivePromptAndEnvPathOverride(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadVaultMetadata failed: %v", err)
 	}
-	pw := secret.NewString("correct-horse-battery-staple")
+	pw := vaulttest.MasterPassword("correct-horse-battery-staple")
 	defer pw.Zero()
 	vk, err := env.UnwrapMasterPasswordSlot(header, slots[0], pw)
 	if err != nil {
@@ -138,7 +139,7 @@ func TestInitCommand_PasswordStdinFlagOverrideAndRefusesOverwrite(t *testing.T) 
 	if err != nil {
 		t.Fatalf("ReadVaultMetadata failed: %v", err)
 	}
-	pw := secret.NewString("piped-master-secret")
+	pw := vaulttest.MasterPassword("piped-master-secret")
 	defer pw.Zero()
 	vk, err := env.UnwrapMasterPasswordSlot(header, slots[0], pw)
 	if err != nil {

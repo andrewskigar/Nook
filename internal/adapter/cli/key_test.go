@@ -11,8 +11,8 @@ import (
 
 	"github.com/andrewskigar/nook/internal/adapter/cli"
 	"github.com/andrewskigar/nook/internal/app"
-	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/vault/vaulttest"
 )
 
 func TestKeyCommands_ListChangePasswordRemoveAndLockoutGuard(t *testing.T) {
@@ -98,8 +98,8 @@ func TestKeyCommands_ListChangePasswordRemoveAndLockoutGuard(t *testing.T) {
 
 	// 5. Seed a second slot, decline interactive removal ('n'), then confirm removal ('y').
 	header, curSlots, _ := h.store.ReadVaultMetadata(ctx, h.vaultPath)
-	vk, _ := h.env.UnwrapMasterPasswordSlot(header, curSlots[0], secret.NewString("new-master"))
-	secondSlot, _ := h.env.WrapMasterPasswordSlot(header, vk, secret.NewString("backup-pw"), "Backup Key", time.Now().UTC())
+	vk, _ := h.env.UnwrapMasterPasswordSlot(header, curSlots[0], vaulttest.MasterPassword("new-master"))
+	secondSlot, _ := h.env.WrapMasterPasswordSlot(header, vk, vaulttest.MasterPassword("backup-pw"), "Backup Key", time.Now().UTC())
 	vk.Zero()
 	if err := h.store.AddKeySlot(ctx, h.vaultPath, secondSlot); err != nil {
 		t.Fatalf("seed second slot: %v", err)

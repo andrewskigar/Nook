@@ -3,10 +3,12 @@ package cli_test
 import (
 	"bytes"
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/andrewskigar/nook/internal/adapter/cli"
 	"github.com/andrewskigar/nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 func TestCLI_StrictFlagValidationAndFailFastPreUnlock(t *testing.T) {
@@ -116,6 +118,31 @@ func TestUpdateCommand_ReportsProblemsBeforePromptingForSecret(t *testing.T) {
 			}
 			if prompted {
 				t.Fatal("prompted for a Secret before reporting the problem")
+			}
+		})
+	}
+}
+
+func TestMasterPasswordPrompts_StopAtTheFirstEmptyAnswer(t *testing.T) {
+	h := newCLIVaultHarness(t, "master-pass")
+	newVault := filepath.Join(t.TempDir(), "new.nook")
+	for name, tc := range map[string]struct {
+		args    []string
+		answers []string
+		want    error
+	}{
+		"init: empty password":           {[]string{"--vault", newVault, "init"}, []string{""}, vault.ErrEmptyMasterPassword},
+		"init: empty confirmation":       {[]string{"--vault", newVault, "init"}, []string{"pw", ""}, vault.ErrPasswordMismatch},
+		"change: empty current password": {[]string{"key", "change-password"}, []string{""}, vault.ErrEmptyMasterPassword},
+		"change: empty new password":     {[]string{"key", "change-password"}, []string{"master-pass", ""}, vault.ErrEmptyMasterPassword},
+		"unlock: empty password":         {[]string{"list"}, []string{""}, vault.ErrEmptyMasterPassword},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out, errOut bytes.Buffer
+			prompter := &queuedPrompter{answers: tc.answers}
+			err := cli.Execute(t.Context(), tc.args, h.deps("", &out, &errOut, prompter, nil))
+			if !errors.Is(err, tc.want) || len(prompter.prompts) != len(tc.answers) {
+				t.Fatalf("err = %v after %d prompts, want %v after %d", err, len(prompter.prompts), tc.want, len(tc.answers))
 			}
 		})
 	}

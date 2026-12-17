@@ -16,16 +16,13 @@ import (
 // UnlockCredential is what a user presents to open a Key Slot: a MasterPasswordCredential or a PasskeyCredential.
 type UnlockCredential interface {
 	openKeySlot(ctx context.Context, n *Nook, header vault.Header, slots []vault.KeySlot) (*secret.Bytes, vault.KeySlot, error)
-	validate() error
 	zero()
 }
 
 // MasterPasswordCredential opens a Master Password Key Slot. The operation receiving it owns and zeroes Password.
 type MasterPasswordCredential struct {
-	Password *secret.Bytes
+	Password vault.MasterPassword
 }
-
-func (c MasterPasswordCredential) validate() error { return vault.ValidateMasterPassword(c.Password) }
 
 func (c MasterPasswordCredential) zero() { c.Password.Zero() }
 
@@ -37,8 +34,6 @@ func (c MasterPasswordCredential) openKeySlot(ctx context.Context, n *Nook, head
 type PasskeyCredential struct {
 	Selector string
 }
-
-func (PasskeyCredential) validate() error { return nil }
 
 func (PasskeyCredential) zero() {}
 
@@ -76,9 +71,6 @@ func (n *Nook) authenticate(ctx context.Context, path string, cred UnlockCredent
 	if cred == nil {
 		return authenticatedVault{}, ErrMissingUnlockCredential
 	}
-	if err := cred.validate(); err != nil {
-		return authenticatedVault{}, err
-	}
 
 	header, slots, err := n.store.ReadVaultMetadata(ctx, path)
 	if err != nil {
@@ -101,7 +93,7 @@ func (n *Nook) unwrapWithMasterPassword(
 	ctx context.Context,
 	header vault.Header,
 	slots []vault.KeySlot,
-	masterPassword *secret.Bytes,
+	masterPassword vault.MasterPassword,
 ) (*secret.Bytes, vault.KeySlot, error) {
 	var matched bool
 	for _, slot := range slots {
@@ -115,6 +107,9 @@ func (n *Nook) unwrapWithMasterPassword(
 		vaultKey, unwrapErr := n.crypto.UnwrapMasterPasswordSlot(header, slot, masterPassword)
 		if unwrapErr == nil {
 			return vaultKey, slot, nil
+		}
+		if errors.Is(unwrapErr, vault.ErrEmptyMasterPassword) {
+			return nil, vault.KeySlot{}, unwrapErr // a caller's mistake, not a wrong password
 		}
 	}
 	if !matched {

@@ -23,6 +23,7 @@ import (
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/vault/vaulttest"
 )
 
 type cliFakePasskeyProvider struct {
@@ -81,7 +82,7 @@ func newCLIVaultHarness(t *testing.T, masterPassword string) cliVaultHarness {
 	nook := app.New(app.Config{Store: store, Crypto: env})
 	if _, err := nook.InitVault(context.Background(), app.InitVaultInput{
 		Path:           vaultPath,
-		MasterPassword: secret.NewString(masterPassword),
+		MasterPassword: vaulttest.MasterPassword(masterPassword),
 	}); err != nil {
 		t.Fatalf("seed InitVault: %v", err)
 	}

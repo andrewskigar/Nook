@@ -59,7 +59,7 @@ func NewEnvelope(entropy io.Reader, opts ...Option) *Envelope {
 func (e *Envelope) WrapMasterPasswordSlot(
 	header vault.Header,
 	vaultKey *secret.Bytes,
-	masterPassword *secret.Bytes,
+	masterPassword vault.MasterPassword,
 	label string,
 	now time.Time,
 ) (vault.KeySlot, error) {
@@ -67,9 +67,6 @@ func (e *Envelope) WrapMasterPasswordSlot(
 		return vault.KeySlot{}, errors.New("entropy source is required")
 	}
 	if err := header.Validate(); err != nil {
-		return vault.KeySlot{}, err
-	}
-	if err := vault.ValidateMasterPassword(masterPassword); err != nil {
 		return vault.KeySlot{}, err
 	}
 	if vaultKey == nil || vaultKey.Len() != vault.VaultKeyLength {
@@ -115,12 +112,9 @@ func (e *Envelope) WrapMasterPasswordSlot(
 func (e *Envelope) UnwrapMasterPasswordSlot(
 	header vault.Header,
 	slot vault.KeySlot,
-	masterPassword *secret.Bytes,
+	masterPassword vault.MasterPassword,
 ) (*secret.Bytes, error) {
 	if err := header.Validate(); err != nil {
-		return nil, err
-	}
-	if err := vault.ValidateMasterPassword(masterPassword); err != nil {
 		return nil, err
 	}
 	if err := slot.Validate(); err != nil {
@@ -258,8 +252,11 @@ func encodePasskeySlotAAD(version uint32, vaultID, slotID id.UUID, params vault.
 	return base
 }
 
-func derivePasswordKEK(masterPassword *secret.Bytes, params vault.Argon2Params) ([]byte, error) {
-	pwBytes := masterPassword.CloneBytes()
+func derivePasswordKEK(masterPassword vault.MasterPassword, params vault.Argon2Params) ([]byte, error) {
+	pwBytes, err := masterPassword.CloneBytes()
+	if err != nil {
+		return nil, err
+	}
 	defer clear(pwBytes)
 
 	rawKDF := argon2.IDKey(

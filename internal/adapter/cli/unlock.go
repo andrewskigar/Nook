@@ -12,7 +12,6 @@ import (
 
 	"github.com/andrewskigar/nook/internal/adapter/vaultpath"
 	"github.com/andrewskigar/nook/internal/app"
-	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
@@ -129,14 +128,12 @@ func resolveUnlockCredential(ctx context.Context, deps Dependencies, rootOpts *r
 		return app.PasskeyCredential{Selector: passkeySelector}, nil
 	}
 
-	var masterPw *secret.Bytes
-	switch {
-	case masterFromStdin:
-		masterPw, err = readSecretLine(stdin)
-	case deps.Prompter == nil:
-		return nil, errors.New("interactive secret prompter is not configured; use --password-stdin/--master-password-stdin or --passkey")
-	default:
-		masterPw, err = deps.Prompter.PromptSecret(ctx, "Enter Master Password: ")
+	var masterPw vault.MasterPassword
+	if masterFromStdin {
+		masterPw, err = readMasterPassword(stdin)
+	} else {
+		masterPw, err = promptMasterPassword(ctx, deps.Prompter, "Enter Master Password: ",
+			"interactive secret prompter is not configured; use --password-stdin/--master-password-stdin or --passkey")
 	}
 	if err != nil {
 		return nil, err
@@ -144,31 +141,42 @@ func resolveUnlockCredential(ctx context.Context, deps Dependencies, rootOpts *r
 	return app.MasterPasswordCredential{Password: masterPw}, nil
 }
 
-// promptConfirmedMasterPassword prompts twice (hidden), validates non-empty, and confirms equality in constant time.
-func promptConfirmedMasterPassword(ctx context.Context, prompter SecretPrompter, enterPrompt, confirmPrompt string) (*secret.Bytes, error) {
-	if prompter == nil {
-		return nil, errors.New("interactive secret prompter is not configured; use --password-stdin")
-	}
-
-	first, err := prompter.PromptSecret(ctx, enterPrompt)
+func readMasterPassword(stdin io.Reader) (vault.MasterPassword, error) {
+	raw, err := readSecretLine(stdin)
 	if err != nil {
-		return nil, err
+		return vault.MasterPassword{}, err
 	}
-	if err := vault.ValidateMasterPassword(first); err != nil {
-		first.Zero()
-		return nil, err
-	}
+	return vault.NewMasterPassword(raw)
+}
 
+func promptMasterPassword(ctx context.Context, prompter SecretPrompter, prompt, missingPrompterMsg string) (vault.MasterPassword, error) {
+	if prompter == nil {
+		return vault.MasterPassword{}, errors.New(missingPrompterMsg)
+	}
+	raw, err := prompter.PromptSecret(ctx, prompt)
+	if err != nil {
+		return vault.MasterPassword{}, err
+	}
+	return vault.NewMasterPassword(raw)
+}
+
+// promptConfirmedMasterPassword prompts twice (hidden) and requires both answers to match.
+func promptConfirmedMasterPassword(ctx context.Context, prompter SecretPrompter, enterPrompt, confirmPrompt string) (vault.MasterPassword, error) {
+	first, err := promptMasterPassword(ctx, prompter, enterPrompt, "interactive secret prompter is not configured; use --password-stdin")
+	if err != nil {
+		return vault.MasterPassword{}, err
+	}
 	confirm, err := prompter.PromptSecret(ctx, confirmPrompt)
 	if err != nil {
 		first.Zero()
-		return nil, err
+		return vault.MasterPassword{}, err
 	}
-	defer confirm.Zero()
-
-	if !first.Equal(confirm) {
+	// An empty confirmation is a mismatch, not an empty Master Password.
+	confirmed, err := vault.NewMasterPassword(confirm)
+	defer confirmed.Zero()
+	if err != nil || !first.Equal(confirmed) {
 		first.Zero()
-		return nil, vault.ErrPasswordMismatch
+		return vault.MasterPassword{}, vault.ErrPasswordMismatch
 	}
 	return first, nil
 }

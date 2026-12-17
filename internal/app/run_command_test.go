@@ -13,6 +13,7 @@ import (
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/vault/vaulttest"
 )
 
 // vaultWatch counts how many sessions hold an open store and live Entry subkeys.
@@ -101,7 +102,7 @@ type runHarness struct {
 	watch    *vaultWatch
 	events   []string
 	unlocks  int
-	password *secret.Bytes
+	password vault.MasterPassword
 	path     string
 }
 
@@ -124,7 +125,7 @@ func newRunHarness(t *testing.T) *runHarness {
 		t.Fatalf("ArchiveEntry: %v", err)
 	}
 
-	r := &runHarness{watch: &vaultWatch{}, path: h.vaultPath, password: secret.NewString("master-secret-123")}
+	r := &runHarness{watch: &vaultWatch{}, path: h.vaultPath, password: vaulttest.MasterPassword("master-secret-123")}
 	r.launcher = &recordingLauncher{watch: r.watch, events: &r.events}
 	r.nook = app.New(app.Config{
 		Store:     watchedStore{VaultStore: h.store, watch: r.watch},
@@ -257,7 +258,7 @@ func TestRunCommand_LaunchesNothingWhenResolutionFails(t *testing.T) {
 		"missing Entry":       {ref: "nook://Nope", want: entry.ErrEntryNotFound, unlocks: 1},
 		"Archived Entry":      {ref: "nook://Retired", want: entry.ErrInactiveSecretReference, unlocks: 1},
 		"wrong password": {ref: "nook://Prod DB", want: app.ErrInvalidUnlockCredential, unlocks: 1, change: func(r *runHarness, _ *app.RunCommandInput) {
-			r.password = secret.NewString("wrong")
+			r.password = vaulttest.MasterPassword("wrong")
 		}},
 		"cancelled prompt": {ref: "nook://Prod DB", want: cancelled, change: func(_ *runHarness, in *app.RunCommandInput) {
 			in.Unlock = func(context.Context) (app.UnlockVaultInput, error) { return app.UnlockVaultInput{}, cancelled }
