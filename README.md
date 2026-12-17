@@ -42,10 +42,10 @@ flowchart TB
     end
 
     subgraph App["internal/app (Application Module)"]
-        Nook["app.Nook (GeneratePassword, InitVault, UnlockVault, AddPasskeySlot, ChangeMasterPassword, ResolveVaultPath)"]
+        Nook["app.Nook (GeneratePassword, InitVault, UnlockVault, AddPasskeySlot, ChangeMasterPassword, RunCommand, ResolveVaultPath)"]
         Session["*app.VaultSession (AddEntry, GetEntry, ListEntries, UpdateEntry, ArchiveEntry, TrashEntry, RestoreEntry, PurgeEntries, ListKeySlots, RemoveKeySlot, ExportSSHKey, ResolveSecretReferences, Close)"]
         Sources["Credential sources (ExplicitPassword / GeneratedPassword, GenerateSSHKey / ImportSSHKey; sealed per-kind Add & Update Secret inputs + SecretChange)"]
-        Ports["Consumer-Defined Ports (VaultStore, SessionStore, VaultCrypto, EntryCipher, SSHKeyCodec, PasskeyProvider, IdentityFileWriter, Clock)"]
+        Ports["Consumer-Defined Ports (VaultStore, SessionStore, VaultCrypto, EntryCipher, SSHKeyCodec, PasskeyProvider, IdentityFileWriter, ProcessLauncher, Clock)"]
     end
 
     subgraph Domain["internal/domain (Pure Go Stdlib DDD Core)"]
@@ -62,6 +62,7 @@ flowchart TB
         APasskey["internal/adapter/passkey (Windows webauthn.dll PRF)"]
         AClip["internal/adapter/clipboard (Win32 / POSIX Clipboard)"]
         AIdent["internal/adapter/identityfile (OpenSSH identity files: transactional keypair writes)"]
+        AProc["internal/adapter/childprocess (child processes for nook run: interrupts, exit codes, output masking)"]
         AOwnerFS["internal/adapter/ownerfs (Unix 0600/0700 & Windows protected DACL)"]
     end
 
@@ -72,6 +73,7 @@ flowchart TB
     Main --> APasskey
     Main --> AClip
     Main --> AIdent
+    Main --> AProc
 
     CLI --> Nook
     CLI --> AClip
@@ -96,6 +98,7 @@ flowchart TB
     ACrypto --> ACodec
     APasskey -.->|implements| Ports
     AIdent -.->|implements| Ports
+    AProc -.->|implements| Ports
     AIdent --> AOwnerFS
 ```
 
@@ -174,7 +177,8 @@ nook/
     │   └── vault/                    # Header, KeySlot (Argon2 & Passkey params), last-slot lockout guard
     ├── app/                          # Deep Nook & VaultSession application modules, canonical Vault path resolution, and consumer-defined ports
     └── adapter/
-        ├── cli/                      # Driving Cobra CLI adapter, echo-off TTY prompter, formatters, streaming output masker
+        ├── cli/                      # Driving Cobra CLI adapter, echo-off TTY prompter, formatters
+        ├── childprocess/             # Child process launcher for nook run: interrupt forwarding, exit codes, streaming output masker
         ├── clipboard/                # Zero-cgo Win32 (concealed history/cloud) & POSIX conditional-clear clipboard adapter
         ├── crypto/                   # Argon2id, HKDF-SHA256, XChaCha20-Poly1305 EntryCipher & OpenSSH SSHKeyCodec
         ├── entrycodec/               # Versioned plaintext Entry format (pinned per-kind shapes, string-free secrets)

@@ -15,6 +15,7 @@ type Config struct {
 	SSHKeys       SSHKeyCodec
 	Passkeys      PasskeyProvider
 	IdentityFiles IdentityFileWriter
+	Processes     ProcessLauncher
 	Entropy       io.Reader
 	Clock         Clock
 }
@@ -27,6 +28,7 @@ type Nook struct {
 	sshCodec      SSHKeyCodec
 	passkeys      PasskeyProvider
 	identityFiles IdentityFileWriter
+	launcher      ProcessLauncher
 	entropy       io.Reader
 	clock         Clock
 }
@@ -47,6 +49,7 @@ func New(cfg Config) *Nook {
 		sshCodec:      cfg.SSHKeys,
 		passkeys:      cfg.Passkeys,
 		identityFiles: cfg.IdentityFiles,
+		launcher:      cfg.Processes,
 		entropy:       entropy,
 		clock:         clock,
 	}

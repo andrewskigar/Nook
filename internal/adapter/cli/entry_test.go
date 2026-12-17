@@ -107,13 +107,13 @@ func (h cliVaultHarness) deps(in string, out, errOut *bytes.Buffer, prompter cli
 		SSHKeys:       crypto.NewSSHKeyCodec(rand.Reader),
 		Passkeys:      h.passkeys,
 		IdentityFiles: identityfile.NewWriter(),
+		Processes:     childprocess.NewLauncher(),
 		Clock:         clk,
 	})
 	return cli.Dependencies{
 		App:       nook,
 		Clipboard: clip,
 		Prompter:  prompter,
-		Launcher:  childprocess.NewLauncher(),
 		Clock:     clk,
 		Getenv: func(k string) string {
 			if h.extraEnv != nil {

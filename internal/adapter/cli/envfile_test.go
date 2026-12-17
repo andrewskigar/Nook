@@ -111,15 +111,15 @@ func TestParseDotenvAndEnvFile_QuotesEscapesCommentsAndErrors(t *testing.T) {
 	unixEnv := newEnvMapWithCase([]string{"PATH=/usr/bin", "FOO=1"}, false)
 	unixEnv.set("path", "/custom")
 	unixEnv.set("FOO", "2")
-	if want := []string{"PATH=/usr/bin", "FOO=2", "path=/custom"}; !slices.Equal(unixEnv.slice(), want) {
-		t.Fatalf("case-sensitive envMap = %v, want %v", unixEnv.slice(), want)
+	if want := []app.EnvVar{{Name: "PATH", Value: "/usr/bin"}, {Name: "FOO", Value: "2"}, {Name: "path", Value: "/custom"}}; !slices.Equal(unixEnv.vars(), want) {
+		t.Fatalf("case-sensitive envMap = %v, want %v", unixEnv.vars(), want)
 	}
 
 	winEnv := newEnvMapWithCase([]string{"PATH=C:\\Windows", "FOO=1"}, true)
 	winEnv.set("Path", "C:\\Custom")
 	winEnv.set("foo", "2")
-	if want := []string{"Path=C:\\Custom", "foo=2"}; !slices.Equal(winEnv.slice(), want) {
-		t.Fatalf("case-insensitive envMap = %v, want %v", winEnv.slice(), want)
+	if want := []app.EnvVar{{Name: "Path", Value: `C:\Custom`}, {Name: "foo", Value: "2"}}; !slices.Equal(winEnv.vars(), want) {
+		t.Fatalf("case-insensitive envMap = %v, want %v", winEnv.vars(), want)
 	}
 }
 
