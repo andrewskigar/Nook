@@ -1,6 +1,6 @@
 # nook landing page
 
-Static, dependency-free landing page published to <https://andrewskigar.github.io/nook/> by
+Static, dependency-free landing page published to <https://andrewskigar.github.io/Nook/> by
 [`.github/workflows/pages.yml`](../.github/workflows/pages.yml) on every push to `main` that touches `site/`.
 
 Preview locally from the repository root:

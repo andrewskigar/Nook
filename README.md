@@ -3,7 +3,7 @@
 [![CI](https://github.com/andrewskigar/nook/actions/workflows/ci.yml/badge.svg)](https://github.com/andrewskigar/nook/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-**Website:** <https://andrewskigar.github.io/nook/>
+**Website:** <https://andrewskigar.github.io/Nook/>
 
 **Nook** is a local-first, zero-`cgo` password manager written in **Go 1.27**, built with Domain-Driven Design (DDD), Hexagonal Architecture (Ports & Adapters), and a deep `app.Nook` / `*app.VaultSession` application module wired through explicit Go struct composition.
 
@@ -198,7 +198,7 @@ nook/
 
 ### Download a prebuilt binary
 
-Grab the archive for your platform from [GitHub Releases](https://github.com/andrewskigar/nook/releases/latest) (Windows, macOS, Linux × amd64/arm64) and verify it against `checksums.txt`. See the [website](https://andrewskigar.github.io/nook/#install) for copy-paste install commands.
+Grab the archive for your platform from [GitHub Releases](https://github.com/andrewskigar/nook/releases/latest) (Windows, macOS, Linux × amd64/arm64) and verify it against `checksums.txt`. See the [website](https://andrewskigar.github.io/Nook/#install) for copy-paste install commands.
 
 Requires **Go 1.27+** to build from source. No C compiler (`cgo`) is required.
 
