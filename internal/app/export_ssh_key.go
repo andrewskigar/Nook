@@ -37,6 +37,16 @@ type ExportSSHKeyInput struct {
 	IncludePublic bool
 }
 
+// Validate reports whether the request says where to write, before any Vault access.
+func (in ExportSSHKeyInput) Validate() error {
+	if !in.hasPath() && strings.TrimSpace(in.HomeDir) == "" {
+		return errors.New("home directory is unknown: pass an explicit identity file path")
+	}
+	return nil
+}
+
+func (in ExportSSHKeyInput) hasPath() bool { return strings.TrimSpace(in.Path) != "" }
+
 // ExportSSHKeyOutput reports the exported Entry and the identity files actually written.
 // PublicKeyPath is empty when the public key was not exported; CreatedDir is set only when this export created
 // the default SSH directory.
@@ -51,33 +61,24 @@ type ExportSSHKeyOutput struct {
 // ExportSSHKey resolves the SSH Key Entry and its target paths and delegates transactional writing of the OpenSSH
 // identity files to the configured IdentityFileWriter.
 func (s *VaultSession) ExportSSHKey(ctx context.Context, in ExportSSHKeyInput) (ExportSSHKeyOutput, error) {
-	if err := s.rlockReady(ctx); err != nil {
+	if err := in.Validate(); err != nil {
 		return ExportSSHKeyOutput{}, err
 	}
-	if s.identityFiles == nil {
-		s.mu.RUnlock()
-		return ExportSSHKeyOutput{}, errors.New("identity file writer is not configured")
-	}
-	useDefaultPath := strings.TrimSpace(in.Path) == ""
-	if useDefaultPath && strings.TrimSpace(in.HomeDir) == "" {
-		s.mu.RUnlock()
-		return ExportSSHKeyOutput{}, errors.New("home directory is unknown: pass an explicit identity file path")
-	}
 
-	meta, err := s.resolveReadableMetadataLocked(ctx, in.Selector)
-	if err != nil {
-		s.mu.RUnlock()
-		return ExportSSHKeyOutput{}, err
-	}
-	if meta.Kind != secret.KindSSHKey {
-		s.mu.RUnlock()
-		return ExportSSHKeyOutput{}, fmt.Errorf("%w: only %q entries can be exported as identity files, entry kind is %q",
-			entry.ErrKindMismatch, secret.KindSSHKey, meta.Kind)
-	}
-
-	e, err := s.loadEntryLocked(ctx, meta)
-	identityFiles := s.identityFiles
-	s.mu.RUnlock()
+	e, err := s.read(ctx, func(r vaultReader) (*entry.Entry, error) {
+		if s.identityFiles == nil {
+			return nil, errors.New("identity file writer is not configured")
+		}
+		meta, err := resolveReadable(ctx, r, in.Selector)
+		if err != nil {
+			return nil, err
+		}
+		if meta.Kind != secret.KindSSHKey {
+			return nil, fmt.Errorf("%w: only %q entries can be exported as identity files, entry kind is %q",
+				entry.ErrKindMismatch, secret.KindSSHKey, meta.Kind)
+		}
+		return r.OpenEntry(ctx, meta)
+	})
 	if err != nil {
 		return ExportSSHKeyOutput{}, err
 	}
@@ -88,7 +89,7 @@ func (s *VaultSession) ExportSSHKey(ctx context.Context, in ExportSSHKeyInput) (
 	}
 
 	var sshDir, privatePath string
-	if useDefaultPath {
+	if !in.hasPath() {
 		name, err := key.DefaultIdentityFileName()
 		if err != nil {
 			return ExportSSHKeyOutput{}, err
@@ -109,7 +110,7 @@ func (s *VaultSession) ExportSSHKey(ctx context.Context, in ExportSSHKeyInput) (
 	privateKey := key.PrivateKey.CloneBytes()
 	defer clear(privateKey)
 
-	createdDir, err := identityFiles.WriteKeypair(IdentityKeypairWrite{
+	createdDir, err := s.identityFiles.WriteKeypair(IdentityKeypairWrite{
 		PrivatePath: privatePath,
 		PrivateKey:  privateKey,
 		PublicPath:  publicPath,
@@ -122,8 +123,8 @@ func (s *VaultSession) ExportSSHKey(ctx context.Context, in ExportSSHKeyInput) (
 	}
 
 	return ExportSSHKeyOutput{
-		EntryID:        meta.ID,
-		Title:          meta.Title,
+		EntryID:        e.Metadata.ID,
+		Title:          e.Metadata.Title,
 		PrivateKeyPath: privatePath,
 		PublicKeyPath:  publicPath,
 		CreatedDir:     createdDir,

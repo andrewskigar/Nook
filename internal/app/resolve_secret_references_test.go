@@ -26,7 +26,7 @@ func TestResolveSecretReferences_ActiveDedupExpiryAndInactiveRejection(t *testin
 	sess := h.unlock(t)
 
 	// Empty bindings succeeds immediately without touching storage.
-	emptyOut, err := sess.ResolveSecretReferences(ctx, nil)
+	emptyOut, err := sess.ResolveSecretReferences(ctx, app.ResolveSecretReferencesInput{})
 	if err != nil || len(emptyOut.Bindings) != 0 {
 		t.Fatalf("empty ResolveSecretReferences = %+v, %v", emptyOut, err)
 	}
@@ -65,11 +65,11 @@ func TestResolveSecretReferences_ActiveDedupExpiryAndInactiveRejection(t *testin
 	refUser, _ := entry.ParseSecretReference("nook://Prod DB/username")
 	refTok, _ := entry.ParseSecretReference("nook://CI Token")
 
-	out, err := sess.ResolveSecretReferences(ctx, []app.SecretReferenceBinding{
+	out, err := sess.ResolveSecretReferences(ctx, app.ResolveSecretReferencesInput{Bindings: []app.SecretReferenceBinding{
 		{Name: "DB_PASS", Reference: refPass},
 		{Name: "DB_USER", Reference: refUser},
 		{Name: "CI_TOKEN", Reference: refTok},
-	})
+	}})
 	if err != nil {
 		t.Fatalf("ResolveSecretReferences: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestResolveSecretReferences_ActiveDedupExpiryAndInactiveRejection(t *testin
 
 	// Archived Entry fails with ErrInactiveSecretReference.
 	refArchived, _ := entry.ParseSecretReference("nook://Retired")
-	if _, err := sess.ResolveSecretReferences(ctx, []app.SecretReferenceBinding{{Name: "OLD", Reference: refArchived}}); !errors.Is(err, entry.ErrInactiveSecretReference) {
+	if _, err := sess.ResolveSecretReferences(ctx, app.ResolveSecretReferencesInput{Bindings: []app.SecretReferenceBinding{{Name: "OLD", Reference: refArchived}}}); !errors.Is(err, entry.ErrInactiveSecretReference) {
 		t.Fatalf("archived reference: err = %v, want ErrInactiveSecretReference", err)
 	}
 
@@ -107,22 +107,22 @@ func TestResolveSecretReferences_ActiveDedupExpiryAndInactiveRejection(t *testin
 	if _, err := sess.TrashEntry(ctx, retired2.ID.String()); err != nil {
 		t.Fatalf("TrashEntry Retired 2: %v", err)
 	}
-	if _, err := sess.ResolveSecretReferences(ctx, []app.SecretReferenceBinding{{Name: "OLD_DUP", Reference: refArchived}}); !errors.Is(err, entry.ErrInactiveSecretReference) {
+	if _, err := sess.ResolveSecretReferences(ctx, app.ResolveSecretReferencesInput{Bindings: []app.SecretReferenceBinding{{Name: "OLD_DUP", Reference: refArchived}}}); !errors.Is(err, entry.ErrInactiveSecretReference) {
 		t.Fatalf("multiple non-Active references: err = %v, want ErrInactiveSecretReference", err)
 	}
 
 	// Unknown Entry fails with ErrEntryNotFound.
 	refMissing, _ := entry.ParseSecretReference("nook://DoesNotExist")
-	if _, err := sess.ResolveSecretReferences(ctx, []app.SecretReferenceBinding{{Name: "MISSING", Reference: refMissing}}); !errors.Is(err, entry.ErrEntryNotFound) {
+	if _, err := sess.ResolveSecretReferences(ctx, app.ResolveSecretReferencesInput{Bindings: []app.SecretReferenceBinding{{Name: "MISSING", Reference: refMissing}}}); !errors.Is(err, entry.ErrEntryNotFound) {
 		t.Fatalf("missing reference: err = %v, want ErrEntryNotFound", err)
 	}
 
 	// Unknown field fails cleanly and zeroes already-resolved bindings.
 	refBadField, _ := entry.ParseSecretReference("nook://Prod DB/nonexistent")
-	if _, err := sess.ResolveSecretReferences(ctx, []app.SecretReferenceBinding{
+	if _, err := sess.ResolveSecretReferences(ctx, app.ResolveSecretReferencesInput{Bindings: []app.SecretReferenceBinding{
 		{Name: "DB_PASS", Reference: refPass},
 		{Name: "BAD", Reference: refBadField},
-	}); err == nil {
+	}}); err == nil {
 		t.Fatal("expected error for unknown Entry field")
 	}
 }
@@ -258,7 +258,7 @@ func TestNookAndVaultSession_NilAndCancelledContextGuards(t *testing.T) {
 	if _, err := nilSess.RemoveKeySlot(t.Context(), app.RemoveKeySlotInput{Selector: "x"}); err == nil {
 		t.Fatal("expected error on nil session RemoveKeySlot")
 	}
-	if _, err := nilSess.ResolveSecretReferences(cancelled, nil); !errors.Is(err, context.Canceled) {
+	if _, err := nilSess.ResolveSecretReferences(cancelled, app.ResolveSecretReferencesInput{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled ResolveSecretReferences: err = %v, want context.Canceled", err)
 	}
 }

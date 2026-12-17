@@ -18,6 +18,11 @@ type SecretReferenceBinding struct {
 	Reference entry.SecretReference
 }
 
+// ResolveSecretReferencesInput lists the Secret References to resolve, in output order.
+type ResolveSecretReferencesInput struct {
+	Bindings []SecretReferenceBinding
+}
+
 // ResolvedSecretBinding holds one resolved Secret Reference value and its sensitivity / expiry state.
 type ResolvedSecretBinding struct {
 	Name       string
@@ -46,20 +51,22 @@ func (o *ResolveSecretReferencesOutput) Zero() {
 
 // ResolveSecretReferences resolves every Secret Reference against Active Entries only (per ADR-0004), loading each
 // unique referenced Entry at most once and zeroing all intermediate Entry buffers before returning.
-func (s *VaultSession) ResolveSecretReferences(
+func (s *VaultSession) ResolveSecretReferences(ctx context.Context, in ResolveSecretReferencesInput) (ResolveSecretReferencesOutput, error) {
+	return s.read(ctx, func(r vaultReader) (ResolveSecretReferencesOutput, error) {
+		if len(in.Bindings) == 0 {
+			return ResolveSecretReferencesOutput{}, nil
+		}
+		return resolveReferences(ctx, r, in.Bindings, s.clock.Now().UTC())
+	})
+}
+
+func resolveReferences(
 	ctx context.Context,
+	r vaultReader,
 	bindings []SecretReferenceBinding,
+	now time.Time,
 ) (ResolveSecretReferencesOutput, error) {
-	if err := s.rlockReady(ctx); err != nil {
-		return ResolveSecretReferencesOutput{}, err
-	}
-	defer s.mu.RUnlock()
-
-	if len(bindings) == 0 {
-		return ResolveSecretReferencesOutput{}, nil
-	}
-
-	allMetas, err := s.listMetadataLocked(ctx)
+	allMetas, err := r.ListMetadata(ctx)
 	if err != nil {
 		return ResolveSecretReferencesOutput{}, err
 	}
@@ -106,14 +113,13 @@ func (s *VaultSession) ResolveSecretReferences(
 		if _, ok := loaded[meta.ID]; ok {
 			continue
 		}
-		e, err := s.loadEntryLocked(ctx, meta)
+		e, err := r.OpenEntry(ctx, meta)
 		if err != nil {
 			return ResolveSecretReferencesOutput{}, err
 		}
 		loaded[meta.ID] = e
 	}
 
-	now := s.clock.Now().UTC()
 	out := ResolveSecretReferencesOutput{
 		Bindings: make([]ResolvedSecretBinding, 0, len(bindings)),
 	}
