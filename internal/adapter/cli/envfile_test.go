@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/andrewskigar/nook/internal/adapter/vaultpath"
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 )
@@ -170,7 +171,7 @@ func TestPromptHelpersAndExitCodeError(t *testing.T) {
 	}
 	fileSec.Zero()
 
-	// resolveVaultPath delegates to app.ResolveVaultPath using deps.Getenv and deps.UserHomeDir.
+	// resolveVaultPath delegates to vaultpath.Resolve using deps.Getenv and deps.UserHomeDir.
 	p, err := resolveVaultPath(Dependencies{
 		Getenv: func(string) string { return "/tmp/env.nook" },
 	}, "  /tmp/explicit.nook ")
@@ -179,7 +180,7 @@ func TestPromptHelpersAndExitCodeError(t *testing.T) {
 	}
 	p, err = resolveVaultPath(Dependencies{
 		Getenv: func(k string) string {
-			if k == app.VaultEnvVar {
+			if k == vaultpath.EnvVar {
 				return "/tmp/env.nook"
 			}
 			return ""

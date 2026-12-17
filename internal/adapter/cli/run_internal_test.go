@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -37,5 +38,18 @@ func TestRunUnlock_StdinMasterPasswordIsKeptOnlyWhenTheVaultIsNeeded(t *testing.
 				t.Fatal("wipe must clear the password")
 			}
 		})
+	}
+}
+
+func TestResolveVaultPath_NoDefaultLocationSaysHowToContinue(t *testing.T) {
+	for _, name := range []string{"AppData", "XDG_CONFIG_HOME", "HOME"} { // what os.UserConfigDir falls back to
+		t.Setenv(name, "")
+	}
+	_, err := resolveVaultPath(Dependencies{
+		Getenv:      func(string) string { return "" },
+		UserHomeDir: func() (string, error) { return "", errors.New("no home") },
+	}, "")
+	if want := "cannot determine default Vault path; specify --vault or NOOK_VAULT"; err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
 	}
 }

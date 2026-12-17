@@ -42,7 +42,7 @@ flowchart TB
     end
 
     subgraph App["internal/app (Application Module)"]
-        Nook["app.Nook (GeneratePassword, InitVault, UnlockVault, AddPasskeySlot, ChangeMasterPassword, RunCommand, ResolveVaultPath)"]
+        Nook["app.Nook (GeneratePassword, InitVault, UnlockVault, AddPasskeySlot, ChangeMasterPassword, RunCommand)"]
         Session["*app.VaultSession (AddEntry, GetEntry, ListEntries, UpdateEntry, ArchiveEntry, TrashEntry, RestoreEntry, PurgeEntries, ListKeySlots, RemoveKeySlot, ExportSSHKey, ResolveSecretReferences, Close)"]
         Sources["Credential sources (ExplicitPassword / GeneratedPassword, GenerateSSHKey / ImportSSHKey; sealed per-kind Add & Update Secret inputs + SecretChange)"]
         Ports["Consumer-Defined Ports (VaultStore, SessionStore, VaultCrypto, EntryCipher, SSHKeyCodec, PasskeyProvider, IdentityFileWriter, ProcessLauncher, Clock)"]
@@ -60,6 +60,7 @@ flowchart TB
         ACrypto["internal/adapter/crypto (Argon2id + HKDF + XChaCha20-Poly1305 AEAD/AAD, EntryCipher & OpenSSH SSHKeyCodec)"]
         ACodec["internal/adapter/entrycodec (versioned Entry format: Metadata & Secret ⇄ plaintext bytes)"]
         APasskey["internal/adapter/passkey (Windows webauthn.dll PRF)"]
+        APath["internal/adapter/vaultpath (Vault file location)"]
         AClip["internal/adapter/clipboard (Win32 / POSIX Clipboard)"]
         AIdent["internal/adapter/identityfile (OpenSSH identity files: transactional keypair writes)"]
         AProc["internal/adapter/childprocess (child processes for nook run: interrupts, exit codes, output masking)"]
@@ -77,6 +78,7 @@ flowchart TB
 
     CLI --> Nook
     CLI --> AClip
+    CLI --> APath
     Future -.-> Nook
 
     Nook -->|unlocks| Session
@@ -175,7 +177,7 @@ nook/
     │   ├── secret/                   # Zeroing Bytes, Login, SecureNote, APIToken, SSHKey, RotationHistory, per-kind Changes, Secret Fields, PasswordPolicy
     │   ├── entry/                    # Entry aggregate, Metadata, lifecycle transitions, selector resolution, SecretReference, Filter
     │   └── vault/                    # Header, KeySlot (Argon2 & Passkey params), last-slot lockout guard
-    ├── app/                          # Deep Nook & VaultSession application modules, canonical Vault path resolution, and consumer-defined ports
+    ├── app/                          # Deep Nook & VaultSession application modules and consumer-defined ports
     └── adapter/
         ├── cli/                      # Driving Cobra CLI adapter, echo-off TTY prompter, formatters
         ├── childprocess/             # Child process launcher for nook run: interrupt forwarding, exit codes, streaming output masker
@@ -185,7 +187,8 @@ nook/
         ├── identityfile/             # OpenSSH identity file writer for SSH Key Export (transactional keypair writes)
         ├── ownerfs/                  # Cross-platform owner-only file & directory creation (Unix 0600/0700, Windows protected DACL)
         ├── passkey/                  # Zero-cgo Windows webauthn.dll PRF adapter & non-Windows fallback
-        └── sqlite/                   # Pure-Go modernc.org/sqlite WAL Vault & Session adapter
+        ├── sqlite/                   # Pure-Go modernc.org/sqlite WAL Vault & Session adapter
+        └── vaultpath/                # Canonical Vault file location (explicit path, NOOK_VAULT, OS default) for any driving adapter
 ```
 
 ---
@@ -339,6 +342,9 @@ CGO_ENABLED=1 go test -race ./...
 
 # Verify pure-Go domain layer has zero external dependencies
 go list -f "{{.ImportPath}}: {{.Imports}}" ./internal/domain/...
+
+# Verify the application layer imports no adapters
+go list -f "{{.ImportPath}}: {{.Imports}}" ./internal/app/...
 ```
 
 Two test suites pin output byte-for-byte against checked-in files, so format drift fails CI:
@@ -350,7 +356,7 @@ Two test suites pin output byte-for-byte against checked-in files, so format dri
 
 ## Extending Nook
 
-- **Adding a Web Service or Desktop GUI**: Construct the same `*app.Nook` module wired in `cmd/nook/main.go`, reuse `app.ResolveVaultPath` for the canonical OS Vault location, and mount an HTTP/gRPC or GUI (e.g., Wails/Fyne) driving adapter under `internal/adapter/`. Long-lived processes can hold an unlocked `*app.VaultSession` in memory with an idle auto-lock timer calling `session.Close()` to wipe HKDF subkeys, even while an action waits on the user: actions ask through callbacks on their input (`UpdateEntryInput.RequestSecret`, `PurgeEntriesInput.Confirm`, `RemoveKeySlotInput.Confirm`, `ImportSSHKey.RequestPassphrase`) and never hold the session lock while asking.
+- **Adding a Web Service or Desktop GUI**: Construct the same `*app.Nook` module wired in `cmd/nook/main.go`, reuse `vaultpath.Resolve` (`internal/adapter/vaultpath`) for the canonical OS Vault location, and mount an HTTP/gRPC or GUI (e.g., Wails/Fyne) driving adapter under `internal/adapter/`. Long-lived processes can hold an unlocked `*app.VaultSession` in memory with an idle auto-lock timer calling `session.Close()` to wipe HKDF subkeys, even while an action waits on the user: actions ask through callbacks on their input (`UpdateEntryInput.RequestSecret`, `PurgeEntriesInput.Confirm`, `RemoveKeySlotInput.Confirm`, `ImportSSHKey.RequestPassphrase`) and never hold the session lock while asking.
 - **Adding Additional Secret Kinds**: No SQLite table migration or `Entry` aggregate restructuring is required. Each step lives with the kind:
   1. In `internal/domain/secret`, add the `Kind` constant (and accept it in `Kind.IsValid` and `Kind.DisplayName`) and a type implementing `secret.Value` (`Kind()`, `Validate()`, `Zero()`, and `Fields(at)` returning its `FieldSet` and Primary Field), plus a `secret.Change` type that owns its update rules.
   2. In `internal/adapter/entrycodec/secret_shapes.go`, add its explicit storage shape (encode and strict decode), then pin it: add an input to `formatFixtureSecrets` in `internal/adapter/crypto/entry_cipher_format_test.go` and record its fixture with `-record-entry-format`.
