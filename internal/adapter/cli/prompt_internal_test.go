@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -141,13 +142,7 @@ func TestRunCancelableTerminalRead_RestoresStateAndWipesOnCancel(t *testing.T) {
 		_, err := runCancelableTerminalRead(
 			ctx,
 			&bytes.Buffer{},
-			func() {
-				select {
-				case <-unblock:
-				default:
-					close(unblock)
-				}
-			},
+			sync.OnceFunc(func() { close(unblock) }), // cancellation may reach it from two goroutines at once
 			func() { restored = true },
 			func() { closed = true },
 			func() (*secret.Bytes, error) {
