@@ -66,35 +66,26 @@ func newGetCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			}
 
 			return withVaultSession(cmd.Context(), deps, rootOpts, cmd.InOrStdin(), flags.fromStdin(), func(sess *app.VaultSession) error {
-				ent, err := sess.GetEntry(cmd.Context(), args[0])
+				ent, err := sess.GetEntry(cmd.Context(), app.GetEntryInput{
+					Selector:       args[0],
+					IncludeHistory: flags.history,
+				})
 				if err != nil {
 					return err
 				}
 				defer ent.Zero()
 
-				fields := ent.Secret.Fields(deps.Clock.Now().UTC())
-				if flags.history && !fields.KeepsHistory {
-					return fmt.Errorf("%w: rotation history is not supported for %q entries", entry.ErrKindMismatch, ent.Metadata.Kind)
-				}
-
 				if flags.clip {
-					var (
-						label  string
-						target secret.Field
-					)
+					target, err := ent.Metadata.SelectField(ent.Fields, flags.field)
+					if err != nil {
+						return err
+					}
+					label := strings.ReplaceAll(target.Name, "_", "-")
 					if fieldSet {
 						label = strings.ToLower(strings.TrimSpace(flags.field))
-						f, ok := ent.Metadata.LookupField(fields, flags.field)
-						if !ok {
-							return fmt.Errorf("unknown Entry field %q for kind %q", flags.field, ent.Metadata.Kind)
-						}
-						target = f
-					} else {
-						target = fields.PrimaryField()
-						label = strings.ReplaceAll(target.Name, "_", "-")
 					}
 					return copyToClipboard(cmd.Context(), deps, cmd.ErrOrStderr(), clipboardCopyOptions{
-						Value:         fieldBytes(target),
+						Value:         target.CloneBytes(),
 						Sensitive:     target.IsSensitive(),
 						ErrSubject:    label,
 						StatusMessage: fmt.Sprintf("Copied %s for %q to clipboard.", label, ent.Metadata.Title),
@@ -107,14 +98,18 @@ func newGetCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				}
 
 				if fieldSet {
-					return writeSingleEntryField(cmd.OutOrStdout(), ent.Metadata, fields, flags.field, flags.noNewline)
+					target, err := ent.Metadata.SelectField(ent.Fields, flags.field)
+					if err != nil {
+						return err
+					}
+					return writeSingleEntryField(cmd.OutOrStdout(), target, flags.noNewline)
 				}
 
 				if flags.asJSON {
-					return writeEntryJSON(cmd.OutOrStdout(), ent.Metadata, fields, flags.history)
+					return writeEntryJSON(cmd.OutOrStdout(), ent.Metadata, ent.Fields, flags.history)
 				}
 
-				return writeHumanEntrySummary(cmd.OutOrStdout(), ent.Metadata, fields, flags.reveal, flags.history)
+				return writeHumanEntrySummary(cmd.OutOrStdout(), ent.Metadata, ent.Fields, flags.reveal, flags.history)
 			})
 		},
 	}
@@ -161,19 +156,8 @@ func validateGetModeFlags(flags getFlags, fieldSet bool) error {
 // entryMetadataLabelWidth fits "Username:" plus one space; every kind's human summary shares at least this label column.
 const entryMetadataLabelWidth = len("Username: ")
 
-func fieldBytes(f secret.Field) []byte {
-	if f.Kind == secret.FieldSensitive {
-		return f.Sensitive.CloneBytes()
-	}
-	return []byte(f.Reveal())
-}
-
-func writeSingleEntryField(w io.Writer, meta entry.Metadata, fields secret.FieldSet, field string, noNewline bool) error {
-	f, ok := meta.LookupField(fields, field)
-	if !ok {
-		return fmt.Errorf("unknown Entry field %q for kind %q", field, meta.Kind)
-	}
-	raw := fieldBytes(f)
+func writeSingleEntryField(w io.Writer, f secret.Field, noNewline bool) error {
+	raw := f.CloneBytes()
 	defer wipeBytes(raw)
 	if _, err := w.Write(raw); err != nil {
 		return err

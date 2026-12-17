@@ -60,7 +60,7 @@ func TestVaultSession_PurgeAbortsWhenEntryRestoredDuringConfirm(t *testing.T) {
 	if !errors.Is(err, entry.ErrEntryNotTrashed) {
 		t.Fatalf("single Purge after concurrent Restore: err = %v, want ErrEntryNotTrashed", err)
 	}
-	gotAlpha, err := sess2.GetEntry(ctx, added1.ID.String())
+	gotAlpha, err := sess2.GetEntry(ctx, app.GetEntryInput{Selector: added1.ID.String()})
 	if err != nil {
 		t.Fatalf("expected Restored Alpha to survive aborted Purge: %v", err)
 	}
@@ -90,7 +90,7 @@ func TestVaultSession_PurgeAbortsWhenEntryRestoredDuringConfirm(t *testing.T) {
 	if err != nil || len(all) != 2 {
 		t.Fatalf("expected both Entries preserved after aborted --all Purge, got len=%d err=%v", len(all), err)
 	}
-	if gotBeta, err := sess2.GetEntry(ctx, added2.ID.String()); err != nil {
+	if gotBeta, err := sess2.GetEntry(ctx, app.GetEntryInput{Selector: added2.ID.String()}); err != nil {
 		t.Fatalf("expected Restored Beta to survive: %v", err)
 	} else {
 		gotBeta.Zero()
@@ -268,15 +268,15 @@ func TestVaultSession_ConcurrentPasswordRotationsPreserveHistory(t *testing.T) {
 		t.Fatalf("concurrent UpdateEntry failed: %v", rotErr)
 	}
 
-	got, err := sess1.GetEntry(ctx, added.ID.String())
+	got, err := sess1.GetEntry(ctx, app.GetEntryInput{Selector: added.ID.String(), IncludeHistory: true})
 	if err != nil {
 		t.Fatalf("GetEntry: %v", err)
 	}
 	defer got.Zero()
 
-	login := got.Secret.(*secret.Login)
-	if len(login.History) != secret.MaxRotationHistory {
-		t.Fatalf("expected %d retained Rotation History entries after 8 rotations, got %d", secret.MaxRotationHistory, len(login.History))
+	history := got.Fields.History
+	if len(history) != secret.MaxRotationHistory {
+		t.Fatalf("expected %d retained Rotation History entries after 8 rotations, got %d", secret.MaxRotationHistory, len(history))
 	}
 }
 

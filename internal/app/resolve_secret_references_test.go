@@ -240,7 +240,7 @@ func TestNookAndVaultSession_NilAndCancelledContextGuards(t *testing.T) {
 	if _, err := nilSess.ResolveActiveEntry(t.Context(), "x"); err == nil {
 		t.Fatal("expected error on nil session ResolveActiveEntry")
 	}
-	if _, err := nilSess.GetEntry(t.Context(), "x"); err == nil {
+	if _, err := nilSess.GetEntry(t.Context(), app.GetEntryInput{Selector: "x"}); err == nil {
 		t.Fatal("expected error on nil session GetEntry")
 	}
 	if _, err := nilSess.ListEntries(t.Context(), entry.Filter{}); err == nil {

@@ -12,7 +12,7 @@ import (
 	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
-func TestMetadata_LookupFieldAndAmbiguousSelectorError(t *testing.T) {
+func TestMetadata_SelectFieldAndAmbiguousSelectorError(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	eid, _ := id.NewV7(now, rand.Reader)
 	login, err := secret.NewLogin(secret.NewString("pw-123"), "login notes")
@@ -50,15 +50,23 @@ func TestMetadata_LookupFieldAndAmbiguousSelectorError(t *testing.T) {
 		"tags":        "dev,git",
 		"password":    "pw-123",
 		"notes":       "login notes",
+		" Password ":  "pw-123",
+		"":            "pw-123", // a blank name selects the Primary Field
+		"  ":          "pw-123",
 	}
 	for name, want := range wantFields {
-		f, ok := ent.Metadata.LookupField(fields, name)
-		if !ok || f.Reveal() != want {
-			t.Fatalf("LookupField(%q) = (%q, %v), want (%q, true)", name, f.Reveal(), ok, want)
+		f, err := ent.Metadata.SelectField(fields, name)
+		if err != nil || f.Reveal() != want {
+			t.Fatalf("SelectField(%q) = (%q, %v), want %q", name, f.Reveal(), err, want)
 		}
 	}
-	if _, ok := ent.Metadata.LookupField(fields, "does-not-exist"); ok {
-		t.Fatal("expected unknown field to return ok=false")
+	_, err = ent.Metadata.SelectField(fields, "Does-Not-Exist")
+	unknown, ok := errors.AsType[*entry.UnknownFieldError](err)
+	if !ok || unknown.Field != "Does-Not-Exist" || unknown.Kind != secret.KindLogin {
+		t.Fatalf("unknown field: err = %v, want UnknownFieldError naming the field and kind", err)
+	}
+	if want := `unknown Entry field "Does-Not-Exist" for kind "login"`; err.Error() != want {
+		t.Fatalf("unknown field text = %q, want %q", err, want)
 	}
 
 	// Metadata.Validate rejects zero ID, unknown kind, and unknown status.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/andrewskigar/nook/internal/domain/entry"
@@ -128,7 +127,7 @@ func resolveReferences(
 		ent := loaded[matched[i].ID]
 		fields := ent.Secret.Fields(now)
 
-		val, sensitive, err := extractReferenceField(ent.Metadata, fields, b.Reference.Field)
+		field, err := ent.Metadata.SelectField(fields, b.Reference.Field)
 		if err != nil {
 			out.Zero()
 			return ResolveSecretReferencesOutput{}, fmt.Errorf("resolve %s (%s): %w", b.Name, b.Reference, err)
@@ -140,34 +139,12 @@ func resolveReferences(
 			Name:       b.Name,
 			EntryID:    ent.Metadata.ID,
 			EntryTitle: ent.Metadata.Title,
-			Value:      val,
-			Sensitive:  sensitive,
+			Value:      secret.TakeBytes(field.CloneBytes()),
+			Sensitive:  field.IsSensitive(),
 			Expired:    expired,
 			ExpiresAt:  expiresAt,
 		})
 	}
 
 	return out, nil
-}
-
-func extractReferenceField(meta entry.Metadata, fields secret.FieldSet, fieldName string) (*secret.Bytes, bool, error) {
-	if strings.TrimSpace(fieldName) == "" {
-		primary := fields.PrimaryField()
-		return cloneFieldBytes(primary), primary.IsSensitive(), nil
-	}
-	f, ok := meta.LookupField(fields, fieldName)
-	if !ok {
-		return nil, false, fmt.Errorf("unknown Entry field %q for kind %q", fieldName, meta.Kind)
-	}
-	return cloneFieldBytes(f), f.IsSensitive(), nil
-}
-
-func cloneFieldBytes(f secret.Field) *secret.Bytes {
-	if f.Kind == secret.FieldSensitive {
-		if f.Sensitive == nil {
-			return secret.TakeBytes(nil)
-		}
-		return secret.TakeBytes(f.Sensitive.CloneBytes())
-	}
-	return secret.NewString(f.Reveal())
 }

@@ -137,7 +137,7 @@ func TestVaultSession_PanicDuringReadActionDoesNotBlockClose(t *testing.T) {
 
 	nook := newPanickingNook(h, false)
 	for name, action := range map[string]func(*app.VaultSession){
-		"GetEntry":     func(s *app.VaultSession) { _, _ = s.GetEntry(ctx, "Bastion") },
+		"GetEntry":     func(s *app.VaultSession) { _, _ = s.GetEntry(ctx, app.GetEntryInput{Selector: "Bastion"}) },
 		"ListKeySlots": func(s *app.VaultSession) { _, _ = s.ListKeySlots(ctx) },
 		"ResolveSecretReferences": func(s *app.VaultSession) {
 			_, _ = s.ResolveSecretReferences(ctx, app.ResolveSecretReferencesInput{
@@ -193,7 +193,7 @@ func TestReadActions_ClosedSessionReportsErrSessionClosed(t *testing.T) {
 	}
 
 	for name, action := range map[string]func() error{
-		"GetEntry":    func() error { _, err := sess.GetEntry(ctx, "x"); return err },
+		"GetEntry":    func() error { _, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: "x"}); return err },
 		"ListEntries": func() error { _, err := sess.ListEntries(ctx, entry.Filter{}); return err },
 		"ListKeySlots": func() error {
 			_, err := sess.ListKeySlots(ctx)

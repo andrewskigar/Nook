@@ -49,8 +49,30 @@ func (m Metadata) ShortID() string {
 	return m.ID.Short()
 }
 
-// LookupField resolves an Entry Metadata field or a Secret Field by canonical or hyphenated name.
-func (m Metadata) LookupField(fields secret.FieldSet, name string) (secret.Field, bool) {
+// UnknownFieldError reports a field name that an Entry of the given Kind does not have.
+type UnknownFieldError struct {
+	Field string
+	Kind  secret.Kind
+}
+
+func (e *UnknownFieldError) Error() string {
+	return fmt.Sprintf("unknown Entry field %q for kind %q", e.Field, e.Kind)
+}
+
+// SelectField chooses one field of an Entry by canonical or hyphenated name, from its Metadata or its Secret Fields.
+// A blank name selects the Primary Field. An unrecognized name reports an *UnknownFieldError.
+func (m Metadata) SelectField(fields secret.FieldSet, name string) (secret.Field, error) {
+	if strings.TrimSpace(name) == "" {
+		return fields.PrimaryField(), nil
+	}
+	f, ok := m.lookupField(fields, name)
+	if !ok {
+		return secret.Field{}, &UnknownFieldError{Field: name, Kind: m.Kind}
+	}
+	return f, nil
+}
+
+func (m Metadata) lookupField(fields secret.FieldSet, name string) (secret.Field, bool) {
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "id":
 		return secret.Field{Name: "id", Label: "ID", Kind: secret.FieldText, Text: m.ID.String()}, true
