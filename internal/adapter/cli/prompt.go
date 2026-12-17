@@ -17,14 +17,10 @@ import (
 )
 
 const (
-	maxSecretLineBytes      = 64 * 1024
-	maxConfirmLineBytes     = 4 * 1024
-	maxMultiLineSecretBytes = 1024 * 1024
+	maxConfirmLineBytes = 4 * 1024
 
 	promptCancelGracePeriod = 50 * time.Millisecond
 )
-
-var errSecretInputTooLarge = errors.New("input exceeds maximum allowed size")
 
 // SecretPrompter reads sensitive input interactively with terminal echo disabled.
 type SecretPrompter interface {
@@ -72,9 +68,9 @@ func (p *TerminalPrompter) PromptSecret(ctx context.Context, prompt string) (*se
 			wipeBytes(raw)
 			return nil, fmt.Errorf("read hidden terminal input: %w", err)
 		}
-		if len(raw) > maxSecretLineBytes {
+		if len(raw) > int(secret.LineLimit) {
 			wipeBytes(raw)
-			return nil, fmt.Errorf("read hidden terminal input: %w (limit %d bytes)", errSecretInputTooLarge, maxSecretLineBytes)
+			return nil, fmt.Errorf("read hidden terminal input: %w", secret.LineLimit.Exceeded())
 		}
 		return secret.TakeBytes(raw), nil
 	})
@@ -114,7 +110,7 @@ func (p *TerminalPrompter) PromptMultiLineSecret(ctx context.Context, prompt str
 	}
 
 	return runCancelableTerminalRead(ctx, p.errOut, cancelRead, restore, closeTTY, func() (*secret.Bytes, error) {
-		return readBoundedSecret(tty, maxMultiLineSecretBytes, "multi-line terminal input")
+		return readBoundedSecret(tty, secret.TextLimit, "multi-line terminal input")
 	})
 }
 
@@ -214,7 +210,7 @@ func (p *TerminalPrompter) resolveTerminalFile() (*os.File, func(), error) {
 }
 
 // readSecretLine reads a single line directly from r without buffering ahead past '\n',
-// stripping one trailing \r?\n into a zeroing secret.Bytes capped at maxSecretLineBytes.
+// stripping one trailing \r?\n into a zeroing secret.Bytes capped at secret.LineLimit.
 func readSecretLine(r io.Reader) (*secret.Bytes, error) {
 	if r == nil {
 		return nil, errors.New("standard input is not available")
@@ -235,9 +231,9 @@ func readSecretLine(r io.Reader) (*secret.Bytes, error) {
 			if one[0] == '\n' {
 				break
 			}
-			if len(buf) > maxSecretLineBytes+2 {
+			if len(buf) > int(secret.LineLimit)+2 {
 				wipeBytes(buf)
-				return nil, fmt.Errorf("read secret from stdin: %w (limit %d bytes)", errSecretInputTooLarge, maxSecretLineBytes)
+				return nil, fmt.Errorf("read secret from stdin: %w", secret.LineLimit.Exceeded())
 			}
 		} else if err == nil {
 			emptyReads++
@@ -256,15 +252,15 @@ func readSecretLine(r io.Reader) (*secret.Bytes, error) {
 	}
 
 	trimmedLen := trimmedTrailingNewlineLen(buf)
-	if trimmedLen > maxSecretLineBytes {
+	if trimmedLen > int(secret.LineLimit) {
 		wipeBytes(buf)
-		return nil, fmt.Errorf("read secret from stdin: %w (limit %d bytes)", errSecretInputTooLarge, maxSecretLineBytes)
+		return nil, fmt.Errorf("read secret from stdin: %w", secret.LineLimit.Exceeded())
 	}
 	return takeTrimmedTrailingNewline(buf), nil
 }
 
 func readSecretUntilEOF(r io.Reader) (*secret.Bytes, error) {
-	return readBoundedSecret(r, maxMultiLineSecretBytes, "multi-line secret from stdin")
+	return readBoundedSecret(r, secret.TextLimit, "multi-line secret from stdin")
 }
 
 func readSecretFile(path string) (*secret.Bytes, error) {
@@ -283,13 +279,13 @@ func readSecretFile(path string) (*secret.Bytes, error) {
 	if info.IsDir() {
 		return nil, fmt.Errorf("read secret file: %q is a directory", path)
 	}
-	if info.Mode().IsRegular() && info.Size() > maxMultiLineSecretBytes+2 {
-		return nil, fmt.Errorf("read secret file: %w (limit %d bytes)", errSecretInputTooLarge, maxMultiLineSecretBytes)
+	if info.Mode().IsRegular() && info.Size() > int64(secret.TextLimit)+2 {
+		return nil, fmt.Errorf("read secret file: %w", secret.TextLimit.Exceeded())
 	}
-	return readBoundedSecret(f, maxMultiLineSecretBytes, "secret file")
+	return readBoundedSecret(f, secret.TextLimit, "secret file")
 }
 
-func readBoundedSecret(r io.Reader, limit int, what string) (*secret.Bytes, error) {
+func readBoundedSecret(r io.Reader, limit secret.SizeLimit, what string) (*secret.Bytes, error) {
 	if r == nil {
 		return nil, errors.New("standard input is not available")
 	}
@@ -305,9 +301,9 @@ func readBoundedSecret(r io.Reader, limit int, what string) (*secret.Bytes, erro
 		n, err := r.Read(chunk[:])
 		if n > 0 {
 			emptyReads = 0
-			if len(buf)+n > limit+2 {
+			if len(buf)+n > int(limit)+2 {
 				wipeBytes(buf)
-				return nil, fmt.Errorf("read %s: %w (limit %d bytes)", what, errSecretInputTooLarge, limit)
+				return nil, fmt.Errorf("read %s: %w", what, limit.Exceeded())
 			}
 			buf = appendSecretChunk(buf, chunk[:n])
 		} else if err == nil {
@@ -326,9 +322,9 @@ func readBoundedSecret(r io.Reader, limit int, what string) (*secret.Bytes, erro
 		}
 	}
 
-	if trimmedTrailingNewlineLen(buf) > limit {
+	if trimmedTrailingNewlineLen(buf) > int(limit) {
 		wipeBytes(buf)
-		return nil, fmt.Errorf("read %s: %w (limit %d bytes)", what, errSecretInputTooLarge, limit)
+		return nil, fmt.Errorf("read %s: %w", what, limit.Exceeded())
 	}
 	return takeTrimmedTrailingNewline(buf), nil
 }
@@ -358,7 +354,7 @@ func promptYesNo(errOut io.Writer, r io.Reader, prompt string) (bool, error) {
 				break
 			}
 			if len(buf) > maxConfirmLineBytes {
-				return false, fmt.Errorf("read confirmation: %w (limit %d bytes)", errSecretInputTooLarge, maxConfirmLineBytes)
+				return false, fmt.Errorf("read confirmation: %w", secret.SizeLimit(maxConfirmLineBytes).Exceeded())
 			}
 		} else if err == nil {
 			emptyReads++

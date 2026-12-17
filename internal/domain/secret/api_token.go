@@ -53,6 +53,9 @@ func (t *APIToken) Validate() error {
 	return validateRotationHistory(t.History)
 }
 
+// CheckSize reports whether the token fits LineLimit.
+func (t *APIToken) CheckSize() error { return LineLimit.Check(t.Token) }
+
 // IsExpired reports whether now is at or past the token's advisory expiration timestamp.
 func (t *APIToken) IsExpired(now time.Time) bool {
 	if t == nil || t.ExpiresAt == nil {
@@ -130,6 +133,8 @@ func (c APITokenChange) IsEmpty() bool {
 
 // Zero wipes the new token buffer.
 func (c APITokenChange) Zero() { c.NewToken.Zero() }
+
+func (c APITokenChange) checkSize() error { return LineLimit.Check(c.NewToken) }
 
 func (c APITokenChange) applyTo(v Value, at time.Time) error {
 	t, ok := v.(*APIToken)

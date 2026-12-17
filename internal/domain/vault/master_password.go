@@ -7,7 +7,7 @@ import (
 )
 
 // MasterPassword is a user-memorized secret that has been checked: holding one made by NewMasterPassword means it is
-// not empty. Copies share one buffer, so Zero on any of them wipes it for all.
+// neither empty nor over secret.LineLimit. Copies share one buffer, so Zero on any of them wipes it for all.
 type MasterPassword struct {
 	raw *secret.Bytes
 }
@@ -16,6 +16,10 @@ type MasterPassword struct {
 func NewMasterPassword(raw *secret.Bytes) (MasterPassword, error) {
 	if raw.IsZeroed() {
 		return MasterPassword{}, ErrEmptyMasterPassword
+	}
+	if err := secret.LineLimit.Check(raw); err != nil {
+		raw.Zero()
+		return MasterPassword{}, err
 	}
 	return MasterPassword{raw: raw.Take()}, nil
 }

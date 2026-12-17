@@ -221,6 +221,7 @@ type stubNonLoginSecret struct{}
 func (stubNonLoginSecret) Kind() secret.Kind                { return secret.KindSecureNote }
 func (stubNonLoginSecret) Validate() error                  { return nil }
 func (stubNonLoginSecret) Zero()                            {}
+func (stubNonLoginSecret) CheckSize() error                 { return nil }
 func (stubNonLoginSecret) Fields(time.Time) secret.FieldSet { return secret.FieldSet{} }
 
 func TestEntry_UpdateRejectsMismatchedKindInputAndZeroesSecretBuffers(t *testing.T) {

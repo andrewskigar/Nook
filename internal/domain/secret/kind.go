@@ -24,6 +24,9 @@ var ErrUnsupportedKind = errors.New("unsupported secret kind")
 type Value interface {
 	Kind() Kind
 	Validate() error
+	// CheckSize reports whether the credential fits its SizeLimit. It is for a Secret entering a Vault; Validate
+	// leaves size out because it also runs on stored Secrets.
+	CheckSize() error
 	Zero()
 	// Fields lists the Secret's Secret Fields as of at, which decides time-dependent marks such as expiry.
 	Fields(at time.Time) FieldSet

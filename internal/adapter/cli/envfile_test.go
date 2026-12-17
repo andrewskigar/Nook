@@ -104,8 +104,8 @@ func TestParseDotenvAndEnvFile_QuotesEscapesCommentsAndErrors(t *testing.T) {
 		t.Fatal("expected error loading directory as env file")
 	}
 	hugeEnv := strings.Repeat("K=12345678\n", maxEnvFileBytes/11+2)
-	if _, err := parseEnvFile(strings.NewReader(hugeEnv)); !errors.Is(err, errSecretInputTooLarge) {
-		t.Fatalf("oversized parseEnvFile err = %v, want errSecretInputTooLarge", err)
+	if _, err := parseEnvFile(strings.NewReader(hugeEnv)); !errors.Is(err, secret.ErrTooLarge) {
+		t.Fatalf("oversized parseEnvFile err = %v, want secret.ErrTooLarge", err)
 	}
 
 	// envMap supports both case-sensitive (Unix) and case-insensitive (Windows) merging deterministically.

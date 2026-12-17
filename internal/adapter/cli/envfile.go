@@ -11,6 +11,7 @@ import (
 
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 const (
@@ -122,7 +123,7 @@ func loadEnvFile(path string) ([]envPair, error) {
 		return nil, fmt.Errorf("open env file %q: path is a directory", path)
 	}
 	if info.Mode().IsRegular() && info.Size() > maxEnvFileBytes {
-		return nil, fmt.Errorf("parse env file %q: %w (limit %d bytes)", path, errSecretInputTooLarge, maxEnvFileBytes)
+		return nil, fmt.Errorf("parse env file %q: %w (limit %d bytes)", path, secret.ErrTooLarge, maxEnvFileBytes)
 	}
 	pairs, err := parseEnvFile(f)
 	if err != nil {
@@ -140,7 +141,7 @@ type limitedEnvReader struct {
 
 func (l *limitedEnvReader) Read(p []byte) (int, error) {
 	if l.tooLong {
-		return 0, fmt.Errorf("%w (limit %d bytes)", errSecretInputTooLarge, l.limit)
+		return 0, fmt.Errorf("%w (limit %d bytes)", secret.ErrTooLarge, l.limit)
 	}
 	remain := l.limit + 1 - l.read
 	if int64(len(p)) > remain {
@@ -150,7 +151,7 @@ func (l *limitedEnvReader) Read(p []byte) (int, error) {
 	l.read += int64(n)
 	if l.read > l.limit {
 		l.tooLong = true
-		return 0, fmt.Errorf("%w (limit %d bytes)", errSecretInputTooLarge, l.limit)
+		return 0, fmt.Errorf("%w (limit %d bytes)", secret.ErrTooLarge, l.limit)
 	}
 	return n, err
 }

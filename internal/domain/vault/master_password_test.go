@@ -68,3 +68,16 @@ func TestMasterPassword_EqualAndShort(t *testing.T) {
 		}
 	}
 }
+
+func TestNewMasterPassword_EnforcesLineLimit(t *testing.T) {
+	if _, err := vault.NewMasterPassword(secret.NewString(strings.Repeat("a", int(secret.LineLimit)))); err != nil {
+		t.Fatalf("at the limit: %v", err)
+	}
+	over := bytes.Repeat([]byte("a"), int(secret.LineLimit)+1)
+	if _, err := vault.NewMasterPassword(secret.TakeBytes(over)); !errors.Is(err, secret.ErrTooLarge) {
+		t.Fatalf("over the limit: err = %v, want ErrTooLarge", err)
+	}
+	if !bytes.Equal(over, make([]byte, len(over))) {
+		t.Fatal("a rejected Master Password must be wiped")
+	}
+}

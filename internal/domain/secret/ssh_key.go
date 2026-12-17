@@ -77,6 +77,14 @@ func (m SSHKeyMaterial) Validate() error {
 	return nil
 }
 
+// CheckSize reports whether the private key fits TextLimit and its passphrase fits LineLimit.
+func (m SSHKeyMaterial) CheckSize() error {
+	if err := TextLimit.Check(m.PrivateKey); err != nil {
+		return err
+	}
+	return LineLimit.Check(m.Passphrase)
+}
+
 // Zero overwrites the private key and optional key passphrase buffers in memory.
 func (m SSHKeyMaterial) Zero() {
 	m.PrivateKey.Zero()
@@ -168,6 +176,13 @@ func (c SSHKeyChange) Zero() {
 	if c.NewMaterial != nil {
 		c.NewMaterial.Zero()
 	}
+}
+
+func (c SSHKeyChange) checkSize() error {
+	if c.NewMaterial == nil {
+		return nil
+	}
+	return c.NewMaterial.CheckSize()
 }
 
 func (c SSHKeyChange) applyTo(v Value, _ time.Time) error {

@@ -142,6 +142,10 @@ func New(p NewParams) (*Entry, error) {
 		p.Secret.Zero()
 		return nil, err
 	}
+	if err := p.Secret.CheckSize(); err != nil {
+		p.Secret.Zero()
+		return nil, err
+	}
 
 	ts := p.Now.UTC()
 	meta := Metadata{
@@ -167,6 +171,7 @@ func New(p NewParams) (*Entry, error) {
 }
 
 // Rehydrate reconstructs a persisted Entry from validated Metadata and a typed Secret, taking ownership of sec (wiping it on error).
+// Size limits do not apply, so an Entry stored under different limits still opens.
 func Rehydrate(meta Metadata, sec secret.Value) (*Entry, error) {
 	if sec == nil {
 		return nil, ErrMissingSecret
