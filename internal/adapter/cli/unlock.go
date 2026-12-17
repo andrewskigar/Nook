@@ -3,12 +3,14 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strings"
 
 	"github.com/spf13/pflag"
 
+	"github.com/andrewskigar/nook/internal/adapter/vaultpath"
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
@@ -32,10 +34,14 @@ func (u unlockFlags) fromStdin() bool {
 }
 
 func resolveVaultPath(deps Dependencies, flagValue string) (string, error) {
-	return app.ResolveVaultPath(flagValue, app.PathEnv{
+	path, err := vaultpath.Resolve(flagValue, vaultpath.Env{
 		Getenv:      deps.Getenv,
 		UserHomeDir: deps.UserHomeDir,
 	})
+	if errors.Is(err, vaultpath.ErrNoDefault) {
+		return "", fmt.Errorf("%w; specify --vault or %s", err, vaultpath.EnvVar)
+	}
+	return path, err
 }
 
 func resolveUnlockPreference(rootOpts *rootOptions, getenv func(string) string, masterFromStdin bool) (bool, string, error) {

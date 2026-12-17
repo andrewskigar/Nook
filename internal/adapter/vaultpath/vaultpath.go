@@ -1,4 +1,5 @@
-package app
+// Package vaultpath finds the Vault file on the host, for any driving adapter.
+package vaultpath
 
 import (
 	"errors"
@@ -9,24 +10,27 @@ import (
 )
 
 const (
-	// VaultEnvVar is the environment variable overriding the default OS Vault path when no explicit path is passed.
-	VaultEnvVar          = "NOOK_VAULT"
+	// EnvVar is the environment variable overriding the default OS Vault path when no explicit path is passed.
+	EnvVar               = "NOOK_VAULT"
 	defaultVaultDirName  = "nook"
 	defaultVaultFileName = "vault.nook"
 )
 
-// PathEnv supplies the OS and environment hooks used by ResolveVaultPath; nil or empty fields default to the host OS.
-type PathEnv struct {
+// ErrNoDefault reports that the host offers no standard location for the Vault.
+var ErrNoDefault = errors.New("cannot determine default Vault path")
+
+// Env supplies the OS and environment hooks used by Resolve; nil or empty fields default to the host OS.
+type Env struct {
 	GOOS          string
 	Getenv        func(string) string
 	UserHomeDir   func() (string, error)
 	UserConfigDir func() (string, error)
 }
 
-// ResolveVaultPath resolves the canonical Vault file path with precedence:
+// Resolve returns the canonical Vault file path with precedence:
 // explicit path > NOOK_VAULT > OS-standard application data directory.
 // On Linux, relative XDG_DATA_HOME values are ignored per the XDG Base Directory Specification.
-func ResolveVaultPath(explicit string, env PathEnv) (string, error) {
+func Resolve(explicit string, env Env) (string, error) {
 	if v := strings.TrimSpace(explicit); v != "" {
 		return filepath.Clean(v), nil
 	}
@@ -38,7 +42,7 @@ func ResolveVaultPath(explicit string, env PathEnv) (string, error) {
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	if v := strings.TrimSpace(getenv(VaultEnvVar)); v != "" {
+	if v := strings.TrimSpace(getenv(EnvVar)); v != "" {
 		return filepath.Clean(v), nil
 	}
 	return defaultOSVaultPath(goos, getenv, env.UserHomeDir, env.UserConfigDir)
@@ -72,7 +76,7 @@ func defaultOSVaultPath(
 	}
 	cfgDir, err := userConfigDir()
 	if err != nil || strings.TrimSpace(cfgDir) == "" {
-		return "", errors.New("cannot determine default Vault path; specify --vault or NOOK_VAULT")
+		return "", ErrNoDefault
 	}
 	return filepath.Join(strings.TrimSpace(cfgDir), defaultVaultDirName, defaultVaultFileName), nil
 }

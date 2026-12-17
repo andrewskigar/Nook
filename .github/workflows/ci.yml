@@ -42,6 +42,18 @@ jobs:
             exit 1
           fi
 
+      - name: Verify the application layer imports no adapters
+        shell: bash
+        run: |
+          bad=$(go list -f '{{range .Imports}}{{println .}}{{end}}' ./internal/app/... \
+            | sort -u \
+            | grep '^github\.com/andrewskigar/nook/internal/adapter/' || true)
+          if [ -n "$bad" ]; then
+            echo "Forbidden adapter imports detected in internal/app:"
+            echo "$bad"
+            exit 1
+          fi
+
       - name: Run go vet across target OSes
         shell: bash
         run: |
