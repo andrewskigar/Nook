@@ -40,10 +40,10 @@ func TestVaultSession_PurgeAbortsWhenEntryRestoredDuringConfirm(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddEntry Beta: %v", err)
 	}
-	if _, err := sess1.TrashEntry(ctx, "Alpha"); err != nil {
+	if _, err := sess1.TrashEntry(ctx, app.TransitionEntryInput{Selector: "Alpha"}); err != nil {
 		t.Fatalf("TrashEntry Alpha: %v", err)
 	}
-	if _, err := sess1.TrashEntry(ctx, "Beta"); err != nil {
+	if _, err := sess1.TrashEntry(ctx, app.TransitionEntryInput{Selector: "Beta"}); err != nil {
 		t.Fatalf("TrashEntry Beta: %v", err)
 	}
 
@@ -51,7 +51,7 @@ func TestVaultSession_PurgeAbortsWhenEntryRestoredDuringConfirm(t *testing.T) {
 	_, err = sess1.PurgeEntries(ctx, app.PurgeEntriesInput{
 		Selector: "Alpha",
 		Confirm: func([]entry.Metadata) (bool, error) {
-			if _, restoreErr := sess2.RestoreEntry(ctx, "Alpha"); restoreErr != nil {
+			if _, restoreErr := sess2.RestoreEntry(ctx, app.TransitionEntryInput{Selector: "Alpha"}); restoreErr != nil {
 				return false, restoreErr
 			}
 			return true, nil
@@ -67,7 +67,7 @@ func TestVaultSession_PurgeAbortsWhenEntryRestoredDuringConfirm(t *testing.T) {
 	gotAlpha.Zero()
 
 	// Trash Alpha again and verify --all Purge aborts atomically (deleting neither Entry) if one target is Restored during Confirm.
-	if _, err := sess2.TrashEntry(ctx, "Alpha"); err != nil {
+	if _, err := sess2.TrashEntry(ctx, app.TransitionEntryInput{Selector: "Alpha"}); err != nil {
 		t.Fatalf("re-Trash Alpha: %v", err)
 	}
 	_, err = sess1.PurgeEntries(ctx, app.PurgeEntriesInput{
@@ -76,7 +76,7 @@ func TestVaultSession_PurgeAbortsWhenEntryRestoredDuringConfirm(t *testing.T) {
 			if len(targets) != 2 {
 				return false, fmt.Errorf("expected 2 targets, got %d", len(targets))
 			}
-			if _, restoreErr := sess2.RestoreEntry(ctx, "Beta"); restoreErr != nil {
+			if _, restoreErr := sess2.RestoreEntry(ctx, app.TransitionEntryInput{Selector: "Beta"}); restoreErr != nil {
 				return false, restoreErr
 			}
 			return true, nil
@@ -108,7 +108,7 @@ func TestVaultSession_PurgeAlreadyDeletedDuringConfirm(t *testing.T) {
 		Title:  "SingleGone",
 		Secret: &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw-1")}},
 	})
-	_, _ = sess1.TrashEntry(ctx, "SingleGone")
+	_, _ = sess1.TrashEntry(ctx, app.TransitionEntryInput{Selector: "SingleGone"})
 
 	// Single selector: concurrent Purge before Confirm finishes -> returns ErrEntryNotFound.
 	_, err := sess1.PurgeEntries(ctx, app.PurgeEntriesInput{
@@ -131,8 +131,8 @@ func TestVaultSession_PurgeAlreadyDeletedDuringConfirm(t *testing.T) {
 		Title:  "StillTrashed",
 		Secret: &app.AddLoginInput{Password: app.ExplicitPassword{Value: secret.NewString("pw-3")}},
 	})
-	_, _ = sess1.TrashEntry(ctx, "GoneFirst")
-	_, _ = sess1.TrashEntry(ctx, "StillTrashed")
+	_, _ = sess1.TrashEntry(ctx, app.TransitionEntryInput{Selector: "GoneFirst"})
+	_, _ = sess1.TrashEntry(ctx, app.TransitionEntryInput{Selector: "StillTrashed"})
 
 	purged, err := sess1.PurgeEntries(ctx, app.PurgeEntriesInput{
 		AllTrashed: true,
@@ -164,7 +164,7 @@ func TestVaultSession_UpdateDoesNotResurrectPurgedOrClobberArchivedEntry(t *test
 	if err != nil {
 		t.Fatalf("AddEntry: %v", err)
 	}
-	if _, err := sess2.TrashEntry(ctx, added.ID.String()); err != nil {
+	if _, err := sess2.TrashEntry(ctx, app.TransitionEntryInput{Selector: added.ID.String()}); err != nil {
 		t.Fatalf("TrashEntry: %v", err)
 	}
 	if _, err := sess2.PurgeEntries(ctx, app.PurgeEntriesInput{Selector: added.ID.String()}); err != nil {
@@ -210,7 +210,7 @@ func TestVaultSession_UpdateDoesNotResurrectPurgedOrClobberArchivedEntry(t *test
 			NewKey: app.ImportSSHKey{
 				PrivateKey: secret.NewBytes(encPEM),
 				RequestPassphrase: func() (*secret.Bytes, error) {
-					if _, archErr := sess2.ArchiveEntry(ctx, "Bastion"); archErr != nil {
+					if _, archErr := sess2.ArchiveEntry(ctx, app.TransitionEntryInput{Selector: "Bastion"}); archErr != nil {
 						return nil, archErr
 					}
 					return secret.NewString("key-pass"), nil
@@ -294,7 +294,7 @@ func TestVaultSession_CloseConcurrentWithOperationsAndConfirmNeverDeadlocks(t *t
 	if err != nil {
 		t.Fatalf("AddEntry: %v", err)
 	}
-	if _, err := sess.TrashEntry(ctx, "ToClose"); err != nil {
+	if _, err := sess.TrashEntry(ctx, app.TransitionEntryInput{Selector: "ToClose"}); err != nil {
 		t.Fatalf("TrashEntry: %v", err)
 	}
 

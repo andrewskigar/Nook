@@ -23,15 +23,32 @@ type unlockedVault struct {
 	cipher EntryCipher
 }
 
-// vaultReader is what an action can do inside a read scope.
-type vaultReader interface {
+// entryReader reads Entries inside any scope.
+type entryReader interface {
 	// ListMetadata decrypts every Entry's Metadata and no Secret.
 	ListMetadata(ctx context.Context) ([]entry.Metadata, error)
 	// LoadMetadata decrypts one Entry's Metadata, reporting entry.ErrEntryNotFound when it no longer exists.
 	LoadMetadata(ctx context.Context, entryID id.UUID) (entry.Metadata, error)
 	// OpenEntry decrypts the Secret belonging to meta. The caller must invoke Entry.Zero().
 	OpenEntry(ctx context.Context, meta entry.Metadata) (*entry.Entry, error)
+}
+
+// vaultReader is what an action can do inside a read scope.
+type vaultReader interface {
+	entryReader
 	ListKeySlots(ctx context.Context) ([]vault.KeySlot, error)
+}
+
+// vaultWriter is what an action can do inside a write scope. Changes commit together when the scope succeeds.
+// Saving an Entry that no longer exists reports entry.ErrEntryNotFound.
+type vaultWriter interface {
+	entryReader
+	InsertEntry(ctx context.Context, e *entry.Entry) error
+	// SaveMetadata replaces an Entry's Metadata and leaves its Secret ciphertext untouched.
+	SaveMetadata(ctx context.Context, meta entry.Metadata) error
+	// SaveEntry replaces both an Entry's Metadata and its Secret.
+	SaveEntry(ctx context.Context, e *entry.Entry) error
+	DeleteEntries(ctx context.Context, ids []id.UUID) error
 }
 
 // read runs fn in a read scope: the Vault stays open until fn returns, and close waits for it.
@@ -43,6 +60,42 @@ func (v *unlockedVault) read[T any](ctx context.Context, fn func(r vaultReader) 
 	}
 	defer v.mu.RUnlock()
 	return fn(readScope{rows: v.store, cipher: v.cipher, store: v.store})
+}
+
+// write runs fn in a write scope: a read scope whose reads and changes share one immediate write transaction.
+// An error or panic from fn rolls everything back.
+func (v *unlockedVault) write[T any](ctx context.Context, fn func(w vaultWriter) (T, error)) (T, error) {
+	var out, zero T
+	if err := v.acquire(ctx); err != nil {
+		return zero, err
+	}
+	defer v.mu.RUnlock()
+	if err := v.store.InEntryWriteTx(ctx, func(tx EntryWriteTx) error {
+		var err error
+		out, err = fn(writeScope{rows: tx, cipher: v.cipher, tx: tx})
+		return err
+	}); err != nil {
+		return zero, err
+	}
+	return out, nil
+}
+
+// removeKeySlot revokes a Key Slot. The store re-checks the last-slot lockout rule in its own transaction.
+func (v *unlockedVault) removeKeySlot(ctx context.Context, slotID id.UUID) error {
+	if err := v.acquire(ctx); err != nil {
+		return err
+	}
+	defer v.mu.RUnlock()
+	return v.store.RemoveKeySlot(ctx, slotID)
+}
+
+// ensureOpen reports why a scope could not start now, so an action can fail before asking the user anything.
+func (v *unlockedVault) ensureOpen(ctx context.Context) error {
+	if err := v.acquire(ctx); err != nil {
+		return err
+	}
+	v.mu.RUnlock()
+	return nil
 }
 
 // acquire takes the read lock if ctx is live and the Vault is open. On success the caller must call v.mu.RUnlock().
@@ -88,6 +141,51 @@ type readScope struct {
 
 func (r readScope) ListKeySlots(ctx context.Context) ([]vault.KeySlot, error) {
 	return r.store.ListKeySlots(ctx)
+}
+
+type writeScope struct {
+	entryOpener
+	tx EntryWriteTx
+}
+
+func (w writeScope) InsertEntry(ctx context.Context, e *entry.Entry) error {
+	metaBlob, secretBlob, err := w.seal(e)
+	if err != nil {
+		return err
+	}
+	return w.tx.InsertEntryCiphertexts(ctx, e.Metadata.ID, metaBlob, secretBlob)
+}
+
+func (w writeScope) SaveMetadata(ctx context.Context, meta entry.Metadata) error {
+	metaBlob, err := w.cipher.SealMetadata(meta)
+	if err != nil {
+		return err
+	}
+	return translateEntryNotFound(meta.ID, w.tx.UpdateMetadataCiphertext(ctx, meta.ID, metaBlob))
+}
+
+func (w writeScope) SaveEntry(ctx context.Context, e *entry.Entry) error {
+	metaBlob, secretBlob, err := w.seal(e)
+	if err != nil {
+		return err
+	}
+	return translateEntryNotFound(e.Metadata.ID, w.tx.UpdateEntryCiphertexts(ctx, e.Metadata.ID, metaBlob, secretBlob))
+}
+
+func (w writeScope) DeleteEntries(ctx context.Context, ids []id.UUID) error {
+	return w.tx.DeleteEntryCiphertexts(ctx, ids)
+}
+
+func (w writeScope) seal(e *entry.Entry) (metaBlob, secretBlob []byte, err error) {
+	metaBlob, err = w.cipher.SealMetadata(e.Metadata)
+	if err != nil {
+		return nil, nil, err
+	}
+	secretBlob, err = w.cipher.SealSecret(e.Metadata.ID, e.Secret)
+	if err != nil {
+		return nil, nil, err
+	}
+	return metaBlob, secretBlob, nil
 }
 
 // entryOpener turns Entry ciphertexts into Entries, whether rows come from the session store or a write transaction.

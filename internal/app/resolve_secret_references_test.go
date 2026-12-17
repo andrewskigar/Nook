@@ -57,7 +57,7 @@ func TestResolveSecretReferences_ActiveDedupExpiryAndInactiveRejection(t *testin
 	}); err != nil {
 		t.Fatalf("add Retired: %v", err)
 	}
-	if _, err := sess.ArchiveEntry(ctx, "Retired"); err != nil {
+	if _, err := sess.ArchiveEntry(ctx, app.TransitionEntryInput{Selector: "Retired"}); err != nil {
 		t.Fatalf("ArchiveEntry: %v", err)
 	}
 
@@ -104,7 +104,7 @@ func TestResolveSecretReferences_ActiveDedupExpiryAndInactiveRejection(t *testin
 	if err != nil {
 		t.Fatalf("add Retired 2: %v", err)
 	}
-	if _, err := sess.TrashEntry(ctx, retired2.ID.String()); err != nil {
+	if _, err := sess.TrashEntry(ctx, app.TransitionEntryInput{Selector: retired2.ID.String()}); err != nil {
 		t.Fatalf("TrashEntry Retired 2: %v", err)
 	}
 	if _, err := sess.ResolveSecretReferences(ctx, app.ResolveSecretReferencesInput{Bindings: []app.SecretReferenceBinding{{Name: "OLD_DUP", Reference: refArchived}}}); !errors.Is(err, entry.ErrInactiveSecretReference) {
@@ -246,7 +246,7 @@ func TestNookAndVaultSession_NilAndCancelledContextGuards(t *testing.T) {
 	if _, err := nilSess.ListEntries(t.Context(), entry.Filter{}); err == nil {
 		t.Fatal("expected error on nil session ListEntries")
 	}
-	if _, err := nilSess.ArchiveEntry(t.Context(), "x"); err == nil {
+	if _, err := nilSess.ArchiveEntry(t.Context(), app.TransitionEntryInput{Selector: "x"}); err == nil {
 		t.Fatal("expected error on nil session ArchiveEntry")
 	}
 	if _, err := nilSess.PurgeEntries(t.Context(), app.PurgeEntriesInput{Selector: "x"}); err == nil {
