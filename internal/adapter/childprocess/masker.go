@@ -1,4 +1,4 @@
-package cli
+package childprocess
 
 import (
 	"bytes"
@@ -155,7 +155,7 @@ func (m *secretMasker) Write(p []byte) (int, error) {
 	}
 
 	oldLen := len(m.buf)
-	m.buf = appendSecretChunk(m.buf, p)
+	m.buf = appendWiping(m.buf, p)
 	for i := oldLen; i < len(m.buf); i++ {
 		m.state = m.step(m.state, m.buf[i])
 		if ml := m.nodes[m.state].maxMatch; ml > 0 {
@@ -175,7 +175,7 @@ func (m *secretMasker) Close() error {
 	if len(m.nodes) > 0 {
 		err = m.flush(true)
 	}
-	wipeBytes(m.buf)
+	clear(m.buf[:cap(m.buf)])
 	m.buf = nil
 	m.spans = nil
 	clear(m.rootNext[:])
@@ -255,6 +255,17 @@ func (m *secretMasker) flush(final bool) error {
 	}
 
 	return writeErr
+}
+
+// appendWiping appends chunk to buf, wiping the old backing array when it has to grow, since buf may hold part of a secret.
+func appendWiping(buf, chunk []byte) []byte {
+	if need := len(buf) + len(chunk); need > cap(buf) {
+		next := make([]byte, len(buf), max(need, cap(buf)*2, 256))
+		copy(next, buf)
+		clear(buf[:cap(buf)])
+		buf = next
+	}
+	return append(buf, chunk...)
 }
 
 func writeAll(w io.Writer, p []byte) error {

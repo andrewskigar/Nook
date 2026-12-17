@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/andrewskigar/nook/internal/adapter/childprocess"
 	"github.com/andrewskigar/nook/internal/adapter/cli"
 	"github.com/andrewskigar/nook/internal/adapter/crypto"
 	"github.com/andrewskigar/nook/internal/adapter/identityfile"
@@ -112,6 +113,7 @@ func (h cliVaultHarness) deps(in string, out, errOut *bytes.Buffer, prompter cli
 		App:       nook,
 		Clipboard: clip,
 		Prompter:  prompter,
+		Launcher:  childprocess.NewLauncher(),
 		Clock:     clk,
 		Getenv: func(k string) string {
 			if h.extraEnv != nil {

@@ -10,6 +10,7 @@ import (
 	"runtime/debug"
 	"syscall"
 
+	"github.com/andrewskigar/nook/internal/adapter/childprocess"
 	"github.com/andrewskigar/nook/internal/adapter/cli"
 	"github.com/andrewskigar/nook/internal/adapter/clipboard"
 	"github.com/andrewskigar/nook/internal/adapter/crypto"
@@ -56,6 +57,7 @@ func run() int {
 		App:         nook,
 		Clipboard:   clipboard.NewOS(),
 		Prompter:    cli.NewTerminalPrompter(os.Stdin, os.Stderr),
+		Launcher:    childprocess.NewLauncher(),
 		Clock:       clock,
 		Getenv:      os.Getenv,
 		Environ:     os.Environ,
