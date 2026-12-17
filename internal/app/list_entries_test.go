@@ -1,7 +1,6 @@
 package app_test
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"testing"
@@ -13,7 +12,7 @@ import (
 )
 
 func TestListEntries_EmptyVaultFilteringAndSecretDecryptionIsolation(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	now := time.Date(2026, 12, 7, 22, 15, 0, 0, time.UTC)
 	h := newEntryTestHarness(t, now)
 	sess := h.unlock(t)
@@ -78,7 +77,7 @@ func TestListEntries_EmptyVaultFilteringAndSecretDecryptionIsolation(t *testing.
 	if len(allEntries) != 3 {
 		t.Fatalf("expected 3 entries, got %d", len(allEntries))
 	}
-	if allEntries[0].Title != "Cloudflare" || allEntries[1].ID != e1.Metadata.ID || allEntries[2].ID != e2.Metadata.ID {
+	if allEntries[0].Title != "Cloudflare" || allEntries[1].ID != e1.ID || allEntries[2].ID != e2.ID {
 		t.Fatalf("expected deterministic Title/Username sort order, got: %+v", allEntries)
 	}
 	if allEntries[1].ShortID() == allEntries[2].ShortID() {

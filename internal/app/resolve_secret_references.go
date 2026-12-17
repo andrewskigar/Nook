@@ -18,11 +18,6 @@ type SecretReferenceBinding struct {
 	Reference entry.SecretReference
 }
 
-// ResolveSecretReferencesInput carries the Secret Reference bindings to resolve from an unlocked Vault.
-type ResolveSecretReferencesInput struct {
-	Bindings []SecretReferenceBinding
-}
-
 // ResolvedSecretBinding holds one resolved Secret Reference value and its sensitivity / expiry state.
 type ResolvedSecretBinding struct {
 	Name       string
@@ -53,19 +48,18 @@ func (o *ResolveSecretReferencesOutput) Zero() {
 // unique referenced Entry at most once and zeroing all intermediate Entry buffers before returning.
 func (s *VaultSession) ResolveSecretReferences(
 	ctx context.Context,
-	in ResolveSecretReferencesInput,
+	bindings []SecretReferenceBinding,
 ) (ResolveSecretReferencesOutput, error) {
-	if err := ctx.Err(); err != nil {
+	if err := s.rlockReady(ctx); err != nil {
 		return ResolveSecretReferencesOutput{}, err
 	}
-	if len(in.Bindings) == 0 {
+	defer s.mu.RUnlock()
+
+	if len(bindings) == 0 {
 		return ResolveSecretReferencesOutput{}, nil
 	}
-	if s == nil || s.store == nil {
-		return ResolveSecretReferencesOutput{}, errNilSession
-	}
 
-	allMetas, err := s.store.ListMetadata(ctx)
+	allMetas, err := s.listMetadataLocked(ctx)
 	if err != nil {
 		return ResolveSecretReferencesOutput{}, err
 	}
@@ -77,15 +71,22 @@ func (s *VaultSession) ResolveSecretReferences(
 		}
 	}
 
-	matched := make([]entry.Metadata, len(in.Bindings))
-	for i, b := range in.Bindings {
+	matched := make([]entry.Metadata, len(bindings))
+	for i, b := range bindings {
 		meta, err := entry.ResolveMetadataSelector(activeMetas, b.Reference.Selector)
 		if err != nil {
 			if errors.Is(err, entry.ErrEntryNotFound) {
-				if nonActive, nonActiveErr := entry.ResolveMetadataSelector(allMetas, b.Reference.Selector); nonActiveErr == nil && nonActive.Status != entry.StatusActive {
+				nonActive, nonActiveErr := entry.ResolveMetadataSelector(allMetas, b.Reference.Selector)
+				if nonActiveErr == nil && nonActive.Status != entry.StatusActive {
 					return ResolveSecretReferencesOutput{}, fmt.Errorf(
 						"resolve %s (%s): %w: entry %q has status %q",
 						b.Name, b.Reference, entry.ErrInactiveSecretReference, nonActive.Title, nonActive.Status,
+					)
+				}
+				if _, ambiguous := errors.AsType[*entry.AmbiguousSelectorError](nonActiveErr); ambiguous {
+					return ResolveSecretReferencesOutput{}, fmt.Errorf(
+						"resolve %s (%s): %w: selector matched only Archived or Trashed entries",
+						b.Name, b.Reference, entry.ErrInactiveSecretReference,
 					)
 				}
 			}
@@ -105,7 +106,7 @@ func (s *VaultSession) ResolveSecretReferences(
 		if _, ok := loaded[meta.ID]; ok {
 			continue
 		}
-		e, err := s.loadEntry(ctx, meta)
+		e, err := s.loadEntryLocked(ctx, meta)
 		if err != nil {
 			return ResolveSecretReferencesOutput{}, err
 		}
@@ -114,10 +115,10 @@ func (s *VaultSession) ResolveSecretReferences(
 
 	now := s.clock.Now().UTC()
 	out := ResolveSecretReferencesOutput{
-		Bindings: make([]ResolvedSecretBinding, 0, len(in.Bindings)),
+		Bindings: make([]ResolvedSecretBinding, 0, len(bindings)),
 	}
 
-	for i, b := range in.Bindings {
+	for i, b := range bindings {
 		ent := loaded[matched[i].ID]
 		fields := ent.Secret.Fields(now)
 
@@ -127,17 +128,7 @@ func (s *VaultSession) ResolveSecretReferences(
 			return ResolveSecretReferencesOutput{}, fmt.Errorf("resolve %s (%s): %w", b.Name, b.Reference, err)
 		}
 
-		var (
-			expired   bool
-			expiresAt *time.Time
-		)
-		for _, f := range fields.Fields {
-			if f.Kind == secret.FieldTime && f.Expired {
-				expired = true
-				expiresAt = f.Time
-				break
-			}
-		}
+		expiresAt, expired := fields.ExpiredAt()
 
 		out.Bindings = append(out.Bindings, ResolvedSecretBinding{
 			Name:       b.Name,
@@ -153,7 +144,7 @@ func (s *VaultSession) ResolveSecretReferences(
 	return out, nil
 }
 
-func extractReferenceField(meta entry.Metadata, fields secret.SecretFields, fieldName string) (*secret.Bytes, bool, error) {
+func extractReferenceField(meta entry.Metadata, fields secret.FieldSet, fieldName string) (*secret.Bytes, bool, error) {
 	if strings.TrimSpace(fieldName) == "" {
 		primary := fields.PrimaryField()
 		return cloneFieldBytes(primary), primary.IsSensitive(), nil

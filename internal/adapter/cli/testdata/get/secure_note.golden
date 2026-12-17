@@ -28,5 +28,5 @@ $ nook Backup Codes --history
 stdout: 
 stderr: 
 clipboard: 
-error: update fields do not match entry secret kind: rotation history is not supported for "secure-note" entries
+error: entry secret kind mismatch: rotation history is not supported for "secure-note" entries
 

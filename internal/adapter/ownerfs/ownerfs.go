@@ -17,6 +17,7 @@ var errNotDirectory = errors.New("exists and is not a directory")
 // EnsureDir leaves an existing directory (or symlink to one) untouched and reports created=false; when path is
 // missing it creates it owner-only (never creating its parent). Anything else at path is an error.
 func EnsureDir(path string) (created bool, err error) {
+	path = filepath.Clean(path)
 	if info, err := os.Stat(path); err == nil {
 		if !info.IsDir() {
 			return false, &fs.PathError{Op: "mkdir", Path: path, Err: errNotDirectory}
@@ -42,6 +43,7 @@ func EnsureDir(path string) (created bool, err error) {
 // the leaf directory itself with owner-only permissions (protected inheritable DACL on Windows; umask-pinned 0700
 // on Unix). It reports whether the leaf directory was created.
 func EnsureDirAll(path string) (created bool, err error) {
+	path = filepath.Clean(path)
 	if info, err := os.Stat(path); err == nil {
 		if !info.IsDir() {
 			return false, &fs.PathError{Op: "mkdir", Path: path, Err: errNotDirectory}

@@ -56,5 +56,5 @@ $ nook Bastion --history
 stdout: 
 stderr: 
 clipboard: 
-error: update fields do not match entry secret kind: rotation history is not supported for "ssh-key" entries
+error: entry secret kind mismatch: rotation history is not supported for "ssh-key" entries
 

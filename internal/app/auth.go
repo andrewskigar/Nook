@@ -4,18 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
+	"time"
 
+	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
-// ErrMissingUnlockCredential reports that an operation was asked to authenticate without any Unlock Credential.
-var ErrMissingUnlockCredential = errors.New("unlock credential is required")
-
 // UnlockCredential is what a user presents to open a Key Slot: a MasterPasswordCredential or a PasskeyCredential.
 type UnlockCredential interface {
-	openKeySlot(ctx context.Context, a *vaultKeyAuthenticator, header vault.Header, slots []vault.KeySlot) (*secret.Bytes, vault.KeySlot, error)
+	openKeySlot(ctx context.Context, n *Nook, header vault.Header, slots []vault.KeySlot) (*secret.Bytes, vault.KeySlot, error)
 	validate() error
 	zero()
 }
@@ -29,8 +29,8 @@ func (c MasterPasswordCredential) validate() error { return vault.ValidateMaster
 
 func (c MasterPasswordCredential) zero() { c.Password.Zero() }
 
-func (c MasterPasswordCredential) openKeySlot(_ context.Context, a *vaultKeyAuthenticator, header vault.Header, slots []vault.KeySlot) (*secret.Bytes, vault.KeySlot, error) {
-	return unwrapWithMasterPassword(header, slots, a.crypto, c.Password)
+func (c MasterPasswordCredential) openKeySlot(ctx context.Context, n *Nook, header vault.Header, slots []vault.KeySlot) (*secret.Bytes, vault.KeySlot, error) {
+	return n.unwrapWithMasterPassword(ctx, header, slots, c.Password)
 }
 
 // PasskeyCredential opens a Passkey Key Slot; Selector names which one when several are enrolled.
@@ -42,8 +42,8 @@ func (PasskeyCredential) validate() error { return nil }
 
 func (PasskeyCredential) zero() {}
 
-func (c PasskeyCredential) openKeySlot(ctx context.Context, a *vaultKeyAuthenticator, header vault.Header, slots []vault.KeySlot) (*secret.Bytes, vault.KeySlot, error) {
-	return unwrapWithPasskey(ctx, header, slots, c.Selector, a.passkeys, a.crypto)
+func (c PasskeyCredential) openKeySlot(ctx context.Context, n *Nook, header vault.Header, slots []vault.KeySlot) (*secret.Bytes, vault.KeySlot, error) {
+	return n.unwrapWithPasskey(ctx, header, slots, c.Selector)
 }
 
 func zeroCredential(c UnlockCredential) {
@@ -63,29 +63,11 @@ type authenticatedVault struct {
 
 func (v authenticatedVault) zero() { v.vaultKey.Zero() }
 
-// vaultKeyAuthenticator turns a Vault path and an Unlock Credential into the Vault's 256-bit Vault Key.
-type vaultKeyAuthenticator struct {
-	store    VaultStore
-	crypto   VaultCrypto
-	passkeys PasskeyProvider
-}
-
-func newVaultKeyAuthenticator(store VaultStore, crypto VaultCrypto, passkeys PasskeyProvider) *vaultKeyAuthenticator {
-	return &vaultKeyAuthenticator{
-		store:    store,
-		crypto:   crypto,
-		passkeys: passkeys,
-	}
-}
-
 // authenticate opens the Key Slot cred matches and returns the recovered Vault Key, which the caller must zero.
 // It does not zero cred. Failures to open an enrolled Key Slot report ErrInvalidUnlockCredential.
-func (a *vaultKeyAuthenticator) authenticate(ctx context.Context, path string, cred UnlockCredential) (authenticatedVault, error) {
-	if err := ctx.Err(); err != nil {
+func (n *Nook) authenticate(ctx context.Context, path string, cred UnlockCredential) (authenticatedVault, error) {
+	if err := n.checkVaultAdapters(ctx); err != nil {
 		return authenticatedVault{}, err
-	}
-	if a == nil || a.store == nil || a.crypto == nil {
-		return authenticatedVault{}, errors.New("vault persistence and crypto adapters are required")
 	}
 	path = strings.TrimSpace(path)
 	if path == "" {
@@ -98,11 +80,11 @@ func (a *vaultKeyAuthenticator) authenticate(ctx context.Context, path string, c
 		return authenticatedVault{}, err
 	}
 
-	header, slots, err := a.store.ReadVaultMetadata(ctx, path)
+	header, slots, err := n.store.ReadVaultMetadata(ctx, path)
 	if err != nil {
 		return authenticatedVault{}, err
 	}
-	vaultKey, matched, err := cred.openKeySlot(ctx, a, header, slots)
+	vaultKey, matched, err := cred.openKeySlot(ctx, n, header, slots)
 	if err != nil {
 		return authenticatedVault{}, err
 	}
@@ -115,10 +97,10 @@ func (a *vaultKeyAuthenticator) authenticate(ctx context.Context, path string, c
 	}, nil
 }
 
-func unwrapWithMasterPassword(
+func (n *Nook) unwrapWithMasterPassword(
+	ctx context.Context,
 	header vault.Header,
 	slots []vault.KeySlot,
-	crypto VaultCrypto,
 	masterPassword *secret.Bytes,
 ) (*secret.Bytes, vault.KeySlot, error) {
 	var matched bool
@@ -126,8 +108,11 @@ func unwrapWithMasterPassword(
 		if slot.Kind != vault.SlotKindMasterPassword {
 			continue
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, vault.KeySlot{}, err
+		}
 		matched = true
-		vaultKey, unwrapErr := crypto.UnwrapMasterPasswordSlot(header, slot, masterPassword)
+		vaultKey, unwrapErr := n.crypto.UnwrapMasterPasswordSlot(header, slot, masterPassword)
 		if unwrapErr == nil {
 			return vaultKey, slot, nil
 		}
@@ -138,51 +123,25 @@ func unwrapWithMasterPassword(
 	return nil, vault.KeySlot{}, ErrInvalidUnlockCredential
 }
 
-func unwrapWithPasskey(
+func (n *Nook) unwrapWithPasskey(
 	ctx context.Context,
 	header vault.Header,
 	slots []vault.KeySlot,
 	selector string,
-	provider PasskeyProvider,
-	crypto VaultCrypto,
 ) (*secret.Bytes, vault.KeySlot, error) {
-	if provider == nil || crypto == nil {
+	if n.passkeys == nil || n.crypto == nil {
 		return nil, vault.KeySlot{}, errors.New("passkey unlock is not configured")
 	}
 
-	var passkeySlots []vault.KeySlot
-	for _, s := range slots {
-		if s.Kind == vault.SlotKindPasskey && s.Passkey != nil {
-			passkeySlots = append(passkeySlots, s)
+	target, err := vault.ResolvePasskeySlot(slots, selector)
+	if err != nil {
+		if errors.Is(err, vault.ErrNoPasskeySlot) {
+			return nil, vault.KeySlot{}, fmt.Errorf("%w: %w", ErrInvalidUnlockCredential, err)
 		}
-	}
-	if len(passkeySlots) == 0 {
-		return nil, vault.KeySlot{}, fmt.Errorf("%w: no passkey key slot enrolled", ErrInvalidUnlockCredential)
+		return nil, vault.KeySlot{}, err
 	}
 
-	var target vault.KeySlot
-	sel := strings.TrimSpace(selector)
-	switch {
-	case sel != "":
-		matched, err := vault.ResolveKeySlotSelector(passkeySlots, sel)
-		if err != nil {
-			return nil, vault.KeySlot{}, err
-		}
-		target = matched
-	case len(passkeySlots) == 1:
-		target = passkeySlots[0]
-	default:
-		summaries := make([]vault.KeySlotSummary, 0, len(passkeySlots))
-		for _, s := range passkeySlots {
-			summaries = append(summaries, s.Summary())
-		}
-		return nil, vault.KeySlot{}, &vault.AmbiguousKeySlotError{
-			Selector: "passkey",
-			Matches:  summaries,
-		}
-	}
-
-	prfSecret, err := provider.AssertPRF(ctx, PasskeyAssertion{
+	prfSecret, err := n.passkeys.AssertPRF(ctx, PasskeyAssertion{
 		RPID:         target.Passkey.RPID,
 		CredentialID: target.Passkey.CredentialID,
 		Salt:         target.Passkey.Salt,
@@ -192,9 +151,59 @@ func unwrapWithPasskey(
 	}
 	defer prfSecret.Zero()
 
-	vaultKey, err := crypto.UnwrapPasskeySlot(header, target, prfSecret)
+	vaultKey, err := n.crypto.UnwrapPasskeySlot(header, target, prfSecret)
 	if err != nil {
 		return nil, vault.KeySlot{}, ErrInvalidUnlockCredential
 	}
 	return vaultKey, target, nil
+}
+
+func (n *Nook) enrollPasskeyKeySlot(
+	ctx context.Context,
+	header vault.Header,
+	vaultKey *secret.Bytes,
+	label string,
+	now time.Time,
+) (vault.KeySlot, error) {
+	if n.passkeys == nil || n.crypto == nil {
+		return vault.KeySlot{}, errors.New("passkey enrollment is not configured")
+	}
+	if n.entropy == nil {
+		return vault.KeySlot{}, errors.New("entropy source is required")
+	}
+
+	label = strings.TrimSpace(label)
+	if label == "" {
+		label = vault.DefaultPasskeySlotLabel
+	}
+
+	slotID, err := id.NewV7(now, n.entropy)
+	if err != nil {
+		return vault.KeySlot{}, err
+	}
+
+	salt := make([]byte, vault.PasskeySaltLength)
+	if _, err := io.ReadFull(n.entropy, salt); err != nil {
+		return vault.KeySlot{}, fmt.Errorf("read passkey PRF salt: %w", err)
+	}
+
+	userIDBytes := slotID.Bytes()
+	enrollment, err := n.passkeys.Enroll(ctx, PasskeyRegistration{
+		RPID:        vault.DefaultPasskeyRPID,
+		UserID:      userIDBytes[:],
+		UserName:    label,
+		DisplayName: label,
+		Salt:        salt,
+	})
+	if err != nil {
+		return vault.KeySlot{}, err
+	}
+	defer enrollment.PRFSecret.Zero()
+
+	params := vault.PasskeyParams{
+		RPID:         vault.DefaultPasskeyRPID,
+		CredentialID: enrollment.CredentialID,
+		Salt:         salt,
+	}
+	return n.crypto.WrapPasskeySlot(header, vaultKey, slotID, label, params, enrollment.PRFSecret, now)
 }

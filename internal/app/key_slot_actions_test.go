@@ -2,7 +2,6 @@ package app_test
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"database/sql"
 	"errors"
@@ -18,7 +17,7 @@ import (
 )
 
 func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	t0 := time.Date(2026, 12, 8, 14, 30, 0, 0, time.UTC)
 	clk := &manualClock{now: t0}
 
@@ -83,7 +82,7 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 	defer func() { _ = db.Close() }()
 
 	var beforeMeta, beforeSecret []byte
-	if err := db.QueryRow(`SELECT meta_ciphertext, secret_ciphertext FROM entries WHERE id = ?`, added.Metadata.ID.String()).Scan(&beforeMeta, &beforeSecret); err != nil {
+	if err := db.QueryRow(`SELECT meta_ciphertext, secret_ciphertext FROM entries WHERE id = ?`, added.ID.String()).Scan(&beforeMeta, &beforeSecret); err != nil {
 		t.Fatalf("snapshot raw entry ciphertexts: %v", err)
 	}
 
@@ -118,7 +117,7 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 			t.Fatalf("expected NewMasterPassword byte %d zeroed, got %d", i, b)
 		}
 	}
-	if rotOut.KeySlot.ID == initOut.KeySlotID {
+	if rotOut.ID == initOut.KeySlotID {
 		t.Fatal("expected rotated Master Password KeySlot to receive a fresh SlotID and salt")
 	}
 
@@ -132,7 +131,7 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 
 	// Raw Entry ciphertexts in SQLite MUST be byte-for-byte identical (no Entry re-encryption!).
 	var afterMeta, afterSecret []byte
-	if err := db.QueryRow(`SELECT meta_ciphertext, secret_ciphertext FROM entries WHERE id = ?`, added.Metadata.ID.String()).Scan(&afterMeta, &afterSecret); err != nil {
+	if err := db.QueryRow(`SELECT meta_ciphertext, secret_ciphertext FROM entries WHERE id = ?`, added.ID.String()).Scan(&afterMeta, &afterSecret); err != nil {
 		t.Fatalf("read raw entry ciphertexts after rotation: %v", err)
 	}
 	if !bytes.Equal(beforeMeta, afterMeta) || !bytes.Equal(beforeSecret, afterSecret) {
@@ -179,7 +178,7 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 	remOut, err := sess2.RemoveKeySlot(ctx, app.RemoveKeySlotInput{
 		Selector: secondSlot.Summary().ShortID(),
 	})
-	if err != nil || remOut.Removed.ID != secondSlot.ID {
+	if err != nil || remOut.ID != secondSlot.ID {
 		t.Fatalf("RemoveKeySlot failed: out=%+v err=%v", remOut, err)
 	}
 
@@ -191,7 +190,7 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 		t.Fatalf("expected revoked KeySlot credential rejected, got %v", err)
 	}
 	if _, err := sess2.RemoveKeySlot(ctx, app.RemoveKeySlotInput{
-		Selector: rotOut.KeySlot.ShortID(),
+		Selector: rotOut.ShortID(),
 	}); !errors.Is(err, vault.ErrLastKeySlot) {
 		t.Fatalf("expected ErrLastKeySlot re-engaged on sole remaining slot, got %v", err)
 	}

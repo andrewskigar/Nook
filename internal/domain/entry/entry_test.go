@@ -16,20 +16,27 @@ func TestNewEntry_ValidatesMetadataNormalizesTagsAndDefaultsActive(t *testing.T)
 	now := time.Date(2026, 12, 7, 19, 0, 0, 0, time.UTC)
 	eid, _ := id.NewV7(now, rand.Reader)
 
+	badLogin, err := secret.NewLogin(secret.NewString("s3cr3t!"), "work account")
+	if err != nil {
+		t.Fatalf("NewLogin: %v", err)
+	}
+	if _, err := entry.New(entry.NewParams{
+		ID:     eid,
+		Title:  "   ",
+		Secret: badLogin,
+		Now:    now,
+	}); !errors.Is(err, entry.ErrEmptyTitle) {
+		t.Fatalf("expected ErrEmptyTitle, got %v", err)
+	}
+	if !badLogin.Password.IsZeroed() {
+		t.Fatal("expected failed entry.New to wipe p.Secret")
+	}
+
 	login, err := secret.NewLogin(secret.NewString("s3cr3t!"), "work account")
 	if err != nil {
 		t.Fatalf("NewLogin: %v", err)
 	}
 	defer login.Zero()
-
-	if _, err := entry.New(entry.NewParams{
-		ID:     eid,
-		Title:  "   ",
-		Secret: login,
-		Now:    now,
-	}); !errors.Is(err, entry.ErrEmptyTitle) {
-		t.Fatalf("expected ErrEmptyTitle, got %v", err)
-	}
 
 	e, err := entry.New(entry.NewParams{
 		ID:         eid,
@@ -92,8 +99,8 @@ func TestResolveMetadataSelector_FullUUIDPrefixTitleAndDisambiguation(t *testing
 
 	// 4. Duplicate Title produces AmbiguousSelectorError with matching candidates
 	_, err = entry.ResolveMetadataSelector(items, "github")
-	var ambErr *entry.AmbiguousSelectorError
-	if !errors.As(err, &ambErr) {
+	ambErr, ok := errors.AsType[*entry.AmbiguousSelectorError](err)
+	if !ok {
 		t.Fatalf("expected *entry.AmbiguousSelectorError for duplicate title, got %v", err)
 	}
 	if len(ambErr.Matches) != 2 {
@@ -102,7 +109,7 @@ func TestResolveMetadataSelector_FullUUIDPrefixTitleAndDisambiguation(t *testing
 
 	// 5. Shared short prefix produces AmbiguousSelectorError
 	_, err = entry.ResolveMetadataSelector(items, "0193a111")
-	if !errors.As(err, &ambErr) || len(ambErr.Matches) != 2 {
+	if ambErr, ok = errors.AsType[*entry.AmbiguousSelectorError](err); !ok || len(ambErr.Matches) != 2 {
 		t.Fatalf("expected *entry.AmbiguousSelectorError with 2 matches for shared prefix, got %v", err)
 	}
 
@@ -211,10 +218,10 @@ func TestEntry_UpdatePartialFieldsPasswordRotationAndActiveOnlyInvariant(t *test
 
 type stubNonLoginSecret struct{}
 
-func (stubNonLoginSecret) Kind() secret.Kind                    { return secret.KindSecureNote }
-func (stubNonLoginSecret) Validate() error                      { return nil }
-func (stubNonLoginSecret) Zero()                                {}
-func (stubNonLoginSecret) Fields(time.Time) secret.SecretFields { return secret.SecretFields{} }
+func (stubNonLoginSecret) Kind() secret.Kind                { return secret.KindSecureNote }
+func (stubNonLoginSecret) Validate() error                  { return nil }
+func (stubNonLoginSecret) Zero()                            {}
+func (stubNonLoginSecret) Fields(time.Time) secret.FieldSet { return secret.FieldSet{} }
 
 func TestEntry_UpdateRejectsMismatchedKindInputAndZeroesSecretBuffers(t *testing.T) {
 	t0 := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
@@ -255,28 +262,33 @@ func TestSecureNoteEntry_ForbidsUsernameAndPrimaryURLAndUpdatesContentInPlace(t 
 	t0 := time.Date(2026, 12, 8, 13, 0, 0, 0, time.UTC)
 	eid, _ := id.NewV7(t0, rand.Reader)
 
-	note1, _ := secret.NewSecureNote(secret.NewString("line 1\nline 2"))
-	defer note1.Zero()
-
+	badNote1, _ := secret.NewSecureNote(secret.NewString("line 1\nline 2"))
 	if _, err := entry.New(entry.NewParams{
 		ID:       eid,
 		Title:    "Wi-Fi Note",
 		Username: "andrew",
-		Secret:   note1,
+		Secret:   badNote1,
 		Now:      t0,
 	}); !errors.Is(err, entry.ErrSecureNoteDisallowsCredentialMetadata) {
 		t.Fatalf("expected ErrSecureNoteDisallowsCredentialMetadata for Username, got %v", err)
 	}
+	if !badNote1.Content.IsZeroed() {
+		t.Fatal("expected failed entry.New to wipe SecureNote Secret")
+	}
 
+	badNote2, _ := secret.NewSecureNote(secret.NewString("line 1\nline 2"))
 	if _, err := entry.New(entry.NewParams{
 		ID:         eid,
 		Title:      "Wi-Fi Note",
 		PrimaryURL: "https://router.local",
-		Secret:     note1,
+		Secret:     badNote2,
 		Now:        t0,
 	}); !errors.Is(err, entry.ErrSecureNoteDisallowsCredentialMetadata) {
 		t.Fatalf("expected ErrSecureNoteDisallowsCredentialMetadata for PrimaryURL, got %v", err)
 	}
+
+	note1, _ := secret.NewSecureNote(secret.NewString("line 1\nline 2"))
+	defer note1.Zero()
 
 	e, err := entry.New(entry.NewParams{
 		ID:     eid,

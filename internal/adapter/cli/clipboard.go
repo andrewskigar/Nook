@@ -32,6 +32,52 @@ func validateClearAfterFlag(clearAfterSet, clip bool, d time.Duration) error {
 	return nil
 }
 
+type clipboardCopyOptions struct {
+	Value         []byte
+	Sensitive     bool
+	ErrSubject    string
+	StatusMessage string
+	ClearAfter    time.Duration
+	AfterWrite    func()
+}
+
+// copyToClipboard writes opts.Value to the OS clipboard, immediately wipes opts.Value, runs opts.AfterWrite
+// (e.g., to zero Entry secrets and close the VaultSession before waiting), prints the status message, and
+// guarantees clearFn runs whenever ClearAfter > 0 (even on stderr write failure, Ctrl+C, or SIGTERM).
+func copyToClipboard(ctx context.Context, deps Dependencies, errOut io.Writer, opts clipboardCopyOptions) error {
+	defer wipeBytes(opts.Value)
+
+	if deps.Clipboard == nil {
+		if opts.AfterWrite != nil {
+			opts.AfterWrite()
+		}
+		return errors.New("clipboard is not available")
+	}
+
+	clearFn, err := deps.Clipboard.Write(opts.Value, opts.Sensitive)
+	wipeBytes(opts.Value)
+	if opts.AfterWrite != nil {
+		opts.AfterWrite()
+	}
+	if err != nil {
+		return fmt.Errorf("copy %s to clipboard: %w", opts.ErrSubject, err)
+	}
+
+	if _, err := fmt.Fprintln(errOut, opts.StatusMessage); err != nil {
+		if opts.ClearAfter > 0 && clearFn != nil {
+			if _, clearErr := clearFn(); clearErr != nil {
+				return errors.Join(err, fmt.Errorf("clear clipboard: %w", clearErr))
+			}
+		}
+		return err
+	}
+
+	if opts.ClearAfter > 0 {
+		return waitAndClearClipboard(ctx, errOut, deps.Sleep, opts.ClearAfter, clearFn)
+	}
+	return nil
+}
+
 func waitAndClearClipboard(
 	ctx context.Context,
 	errOut io.Writer,
@@ -40,15 +86,29 @@ func waitAndClearClipboard(
 	clearFn func() (bool, error),
 ) error {
 	if _, err := fmt.Fprintf(errOut, "Clearing clipboard in %s (press Ctrl+C to clear now)...\n", d); err != nil {
+		if clearFn != nil {
+			if _, clearErr := clearFn(); clearErr != nil {
+				return errors.Join(err, fmt.Errorf("clear clipboard: %w", clearErr))
+			}
+		}
 		return err
 	}
-	if err := sleep(ctx, d); err != nil && !errors.Is(err, context.Canceled) {
-		return err
-	}
+
+	sleepErr := sleep(ctx, d)
 	if clearFn == nil {
+		if sleepErr != nil && !errors.Is(sleepErr, context.Canceled) {
+			return sleepErr
+		}
 		return nil
 	}
+
 	cleared, clearErr := clearFn()
+	if sleepErr != nil && !errors.Is(sleepErr, context.Canceled) {
+		if clearErr != nil {
+			return errors.Join(sleepErr, fmt.Errorf("clear clipboard: %w", clearErr))
+		}
+		return sleepErr
+	}
 	if clearErr != nil {
 		return fmt.Errorf("clear clipboard: %w", clearErr)
 	}
@@ -58,4 +118,10 @@ func waitAndClearClipboard(
 	}
 	_, err := fmt.Fprintln(errOut, "Clipboard changed; skipped clearing.")
 	return err
+}
+
+func wipeBytes(b []byte) {
+	if b != nil {
+		clear(b[:cap(b)])
+	}
 }

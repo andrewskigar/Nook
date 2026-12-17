@@ -32,6 +32,9 @@ var v1CompatMarshalOpts = jsonv2.JoinOptions(
 	jsontext.AllowInvalidUTF8(true),
 )
 
+// v1StrictUnmarshalOpts rejects unknown JSON members so unexpected or corrupted fields are never silently dropped.
+var v1StrictUnmarshalOpts = jsonv2.RejectUnknownMembers(true)
+
 type envelopeOut struct {
 	Version uint32      `json:"v"`
 	Kind    secret.Kind `json:"kind"`
@@ -89,7 +92,7 @@ func DecodeMetadata(version uint32, b []byte) (entry.Metadata, error) {
 	defer clear(env.Data)
 
 	var payload metadataJSON
-	if err := jsonv2.Unmarshal(env.Data, &payload); err != nil {
+	if err := jsonv2.Unmarshal(env.Data, &payload, v1StrictUnmarshalOpts); err != nil {
 		return entry.Metadata{}, fmt.Errorf("decode metadata payload: %w", err)
 	}
 	entryID, err := id.Parse(payload.ID)
@@ -146,7 +149,7 @@ func DecodeSecret(version uint32, b []byte) (secret.Value, error) {
 
 func openEnvelope(version uint32, b []byte, what string) (envelopeIn, error) {
 	var env envelopeIn
-	if err := jsonv2.Unmarshal(b, &env); err != nil {
+	if err := jsonv2.Unmarshal(b, &env, v1StrictUnmarshalOpts); err != nil {
 		clear(env.Data)
 		return envelopeIn{}, fmt.Errorf("decode %s envelope: %w", what, err)
 	}

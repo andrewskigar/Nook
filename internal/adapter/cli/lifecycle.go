@@ -1,13 +1,9 @@
 package cli
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -16,9 +12,8 @@ import (
 )
 
 type transitionFlags struct {
-	asJSON              bool
-	passwordStdin       bool
-	masterPasswordStdin bool
+	unlockFlags
+	asJSON bool
 }
 
 func newTransitionCommand(
@@ -40,22 +35,17 @@ func newTransitionCommand(
 		Example: example,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			stdinBuf := bufio.NewReader(deps.In)
-			sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, stdinBuf, flags.passwordStdin || flags.masterPasswordStdin)
-			if err != nil {
+			return withVaultSession(cmd.Context(), deps, rootOpts, cmd.InOrStdin(), flags.fromStdin(), func(sess *app.VaultSession) error {
+				meta, err := transition(sess, cmd.Context(), args[0])
+				if err != nil {
+					return err
+				}
+				if flags.asJSON {
+					return writeJSON(cmd.OutOrStdout(), toEntryMetadataJSON(meta))
+				}
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), successFormat, meta.Title, meta.ShortID())
 				return err
-			}
-			defer func() { _ = sess.Close() }()
-
-			meta, err := transition(sess, cmd.Context(), args[0])
-			if err != nil {
-				return err
-			}
-			if flags.asJSON {
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(toEntryMetadataJSON(meta))
-			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), successFormat, meta.Title, meta.ShortID())
-			return err
+			})
 		},
 	}
 	bindTransitionFlags(cmd, &flags)
@@ -112,11 +102,10 @@ func newRestoreCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command 
 }
 
 type purgeFlags struct {
-	all                 bool
-	force               bool
-	asJSON              bool
-	passwordStdin       bool
-	masterPasswordStdin bool
+	unlockFlags
+	all    bool
+	force  bool
+	asJSON bool
 }
 
 func newPurgeCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
@@ -147,59 +136,54 @@ func newPurgeCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				selector = args[0]
 			}
 
-			stdinBuf := bufio.NewReader(deps.In)
-			sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, stdinBuf, flags.passwordStdin || flags.masterPasswordStdin)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = sess.Close() }()
-
-			var confirmFn func(targets []entry.Metadata) (bool, error)
-			if !flags.force {
-				confirmFn = func(targets []entry.Metadata) (bool, error) {
-					var prompt string
-					if len(targets) == 1 {
-						prompt = fmt.Sprintf(
-							"Permanently Purge Trashed Entry %q (%s)? This cannot be undone [y/N]: ",
-							targets[0].Title,
-							targets[0].ShortID(),
-						)
-					} else {
-						prompt = fmt.Sprintf(
-							"Permanently Purge %d Trashed Entries? This cannot be undone [y/N]: ",
-							len(targets),
-						)
+			return withVaultSession(cmd.Context(), deps, rootOpts, cmd.InOrStdin(), flags.fromStdin(), func(sess *app.VaultSession) error {
+				var confirmFn func(targets []entry.Metadata) (bool, error)
+				if !flags.force {
+					confirmFn = func(targets []entry.Metadata) (bool, error) {
+						var prompt string
+						if len(targets) == 1 {
+							prompt = fmt.Sprintf(
+								"Permanently Purge Trashed Entry %q (%s)? This cannot be undone [y/N]: ",
+								targets[0].Title,
+								targets[0].ShortID(),
+							)
+						} else {
+							prompt = fmt.Sprintf(
+								"Permanently Purge %d Trashed Entries? This cannot be undone [y/N]: ",
+								len(targets),
+							)
+						}
+						return promptYesNo(cmd.ErrOrStderr(), cmd.InOrStdin(), prompt)
 					}
-					return promptYesNo(cmd.ErrOrStderr(), stdinBuf, prompt)
 				}
-			}
 
-			out, err := sess.PurgeEntries(cmd.Context(), app.PurgeEntriesInput{
-				Selector:   selector,
-				AllTrashed: flags.all,
-				Confirm:    confirmFn,
-			})
-			if err != nil {
+				purged, err := sess.PurgeEntries(cmd.Context(), app.PurgeEntriesInput{
+					Selector:   selector,
+					AllTrashed: flags.all,
+					Confirm:    confirmFn,
+				})
+				if err != nil {
+					return err
+				}
+
+				if flags.asJSON {
+					rows := make([]entryMetadataJSON, 0, len(purged))
+					for _, m := range purged {
+						rows = append(rows, toEntryMetadataJSON(m))
+					}
+					return writeJSON(cmd.OutOrStdout(), rows)
+				}
+
+				switch len(purged) {
+				case 0:
+					_, err = fmt.Fprintln(cmd.OutOrStdout(), "No Trashed Entries to purge.")
+				case 1:
+					_, err = fmt.Fprintf(cmd.OutOrStdout(), "Purged Entry %q (ID: %s)\n", purged[0].Title, purged[0].ShortID())
+				default:
+					_, err = fmt.Fprintf(cmd.OutOrStdout(), "Purged %d Trashed Entries.\n", len(purged))
+				}
 				return err
-			}
-
-			if flags.asJSON {
-				rows := make([]entryMetadataJSON, 0, len(out.Purged))
-				for _, m := range out.Purged {
-					rows = append(rows, toEntryMetadataJSON(m))
-				}
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(rows)
-			}
-
-			switch len(out.Purged) {
-			case 0:
-				_, err = fmt.Fprintln(cmd.OutOrStdout(), "No Trashed Entries to purge.")
-			case 1:
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Purged Entry %q (ID: %s)\n", out.Purged[0].Title, out.Purged[0].ShortID())
-			default:
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Purged %d Trashed Entries.\n", len(out.Purged))
-			}
-			return err
+			})
 		},
 	}
 
@@ -207,8 +191,7 @@ func newPurgeCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	f.BoolVarP(&flags.all, "all", "a", false, "Purge all Trashed Entries")
 	f.BoolVarP(&flags.force, "force", "f", false, "Skip interactive confirmation prompt")
 	f.BoolVar(&flags.asJSON, "json", false, "Emit Purged Entry Metadata summaries as a JSON array")
-	f.BoolVar(&flags.passwordStdin, "password-stdin", false, "Read Master Password from standard input")
-	f.BoolVar(&flags.masterPasswordStdin, "master-password-stdin", false, "Read Master Password from standard input")
+	flags.bind(f)
 
 	return cmd
 }
@@ -216,20 +199,5 @@ func newPurgeCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 func bindTransitionFlags(cmd *cobra.Command, flags *transitionFlags) {
 	f := cmd.Flags()
 	f.BoolVar(&flags.asJSON, "json", false, "Emit updated Entry Metadata as structured JSON")
-	f.BoolVar(&flags.passwordStdin, "password-stdin", false, "Read Master Password from standard input")
-	f.BoolVar(&flags.masterPasswordStdin, "master-password-stdin", false, "Read Master Password from standard input")
-}
-
-func promptYesNo(errOut io.Writer, r *bufio.Reader, prompt string) (bool, error) {
-	if errOut != nil {
-		if _, err := fmt.Fprint(errOut, prompt); err != nil {
-			return false, err
-		}
-	}
-	line, err := r.ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return false, err
-	}
-	ans := strings.ToLower(strings.TrimSpace(line))
-	return ans == "y" || ans == "yes", nil
+	flags.bind(f)
 }

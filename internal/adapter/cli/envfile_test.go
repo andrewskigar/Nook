@@ -1,12 +1,15 @@
 package cli
 
 import (
-	"bufio"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
@@ -63,21 +66,60 @@ func TestParseDotenvAndEnvFile_QuotesEscapesCommentsAndErrors(t *testing.T) {
 		}
 	}
 
-	for _, badKey := range []string{"", "BAD KEY", "BAD=KEY", "BAD\tKEY"} {
+	for _, badKey := range []string{"", "BAD KEY", "BAD=KEY", "BAD\tKEY", "BAD\x00KEY"} {
 		if err := validateEnvKey(badKey); err == nil {
 			t.Fatalf("validateEnvKey(%q): expected error", badKey)
 		}
 	}
 
-	if _, err := parseInlineEnv("NO_EQUALS"); err == nil {
+	if _, err := parseInlineEnv("TOP_SECRET_NO_EQUALS"); err == nil {
 		t.Fatal("expected error for inline env without '='")
+	} else if strings.Contains(err.Error(), "TOP_SECRET_NO_EQUALS") {
+		t.Fatalf("parseInlineEnv leaked raw input in missing-'=' error: %v", err)
 	}
-	if _, err := parseInlineEnv("=value"); err == nil {
+	if _, err := parseInlineEnv("=top-secret-value"); err == nil {
 		t.Fatal("expected error for inline env with empty key")
+	} else if strings.Contains(err.Error(), "top-secret-value") {
+		t.Fatalf("parseInlineEnv leaked secret value in invalid-key error: %v", err)
+	}
+	if _, err := parseInlineEnv("BAD KEY=top-secret-value"); err == nil {
+		t.Fatal("expected error for inline env with whitespace in key")
+	} else if strings.Contains(err.Error(), "top-secret-value") {
+		t.Fatalf("parseInlineEnv leaked secret value in bad-key error: %v", err)
 	}
 	pair, err := parseInlineEnv("KEY=val=with=equals")
 	if err != nil || pair.key != "KEY" || pair.value != "val=with=equals" {
 		t.Fatalf("parseInlineEnv = %+v, %v", pair, err)
+	}
+
+	// UTF-8 BOM on line 1 is stripped cleanly.
+	bomPairs, err := parseEnvFile(strings.NewReader("\xef\xbb\xbfFIRST=one\nSECOND=two\n"))
+	if err != nil || len(bomPairs) != 2 || bomPairs[0].key != "FIRST" || bomPairs[0].value != "one" {
+		t.Fatalf("BOM parseEnvFile = %+v, %v", bomPairs, err)
+	}
+
+	// Total size cap rejects oversized env files and directories cleanly.
+	if _, err := loadEnvFile(dir); err == nil {
+		t.Fatal("expected error loading directory as env file")
+	}
+	hugeEnv := strings.Repeat("K=12345678\n", maxEnvFileBytes/11+2)
+	if _, err := parseEnvFile(strings.NewReader(hugeEnv)); !errors.Is(err, errSecretInputTooLarge) {
+		t.Fatalf("oversized parseEnvFile err = %v, want errSecretInputTooLarge", err)
+	}
+
+	// envMap supports both case-sensitive (Unix) and case-insensitive (Windows) merging deterministically.
+	unixEnv := newEnvMapWithCase([]string{"PATH=/usr/bin", "FOO=1"}, false)
+	unixEnv.set("path", "/custom")
+	unixEnv.set("FOO", "2")
+	if want := []string{"PATH=/usr/bin", "FOO=2", "path=/custom"}; !slices.Equal(unixEnv.slice(), want) {
+		t.Fatalf("case-sensitive envMap = %v, want %v", unixEnv.slice(), want)
+	}
+
+	winEnv := newEnvMapWithCase([]string{"PATH=C:\\Windows", "FOO=1"}, true)
+	winEnv.set("Path", "C:\\Custom")
+	winEnv.set("foo", "2")
+	if want := []string{"Path=C:\\Custom", "foo=2"}; !slices.Equal(winEnv.slice(), want) {
+		t.Fatalf("case-insensitive envMap = %v, want %v", winEnv.slice(), want)
 	}
 }
 
@@ -85,7 +127,7 @@ type singleLineOnlyPrompter struct {
 	ans string
 }
 
-func (p singleLineOnlyPrompter) PromptSecret(string) (*secret.Bytes, error) {
+func (p singleLineOnlyPrompter) PromptSecret(context.Context, string) (*secret.Bytes, error) {
 	return secret.NewString(p.ans), nil
 }
 
@@ -94,22 +136,22 @@ func TestPromptHelpersAndExitCodeError(t *testing.T) {
 		t.Fatalf("ExitCodeError.Error() = %q, want %q", got, "exit status 42")
 	}
 
-	if _, err := promptMultiLineSecret(nil, "prompt"); err == nil {
+	if _, err := promptMultiLineSecret(t.Context(), nil, "prompt"); err == nil {
 		t.Fatal("expected error when prompter is nil")
 	}
-	sec, err := promptMultiLineSecret(singleLineOnlyPrompter{ans: "fallback-line"}, "prompt")
+	sec, err := promptMultiLineSecret(t.Context(), singleLineOnlyPrompter{ans: "fallback-line"}, "prompt")
 	if err != nil || sec.UnsafeString() != "fallback-line" {
 		t.Fatalf("promptMultiLineSecret fallback = %q, %v", sec.UnsafeString(), err)
 	}
 	sec.Zero()
 
-	// readSecretUntilEOFBuffered strips trailing CRLF cleanly.
-	eofSec, err := readSecretUntilEOFBuffered(bufio.NewReader(strings.NewReader("line1\r\nline2\r\n")))
+	// readSecretUntilEOF strips trailing CRLF cleanly.
+	eofSec, err := readSecretUntilEOF(strings.NewReader("line1\r\nline2\r\n"))
 	if err != nil {
-		t.Fatalf("readSecretUntilEOFBuffered: %v", err)
+		t.Fatalf("readSecretUntilEOF: %v", err)
 	}
 	if got := eofSec.UnsafeString(); got != "line1\r\nline2" {
-		t.Fatalf("readSecretUntilEOFBuffered = %q, want %q", got, "line1\r\nline2")
+		t.Fatalf("readSecretUntilEOF = %q, want %q", got, "line1\r\nline2")
 	}
 	eofSec.Zero()
 
@@ -128,21 +170,25 @@ func TestPromptHelpersAndExitCodeError(t *testing.T) {
 	}
 	fileSec.Zero()
 
-	// resolveVaultPath precedence: flag > NOOK_VAULT > OS default.
-	p, err := resolveVaultPath("  /tmp/explicit.nook ", func(string) string { return "/tmp/env.nook" })
+	// resolveVaultPath delegates to app.ResolveVaultPath using deps.Getenv and deps.UserHomeDir.
+	p, err := resolveVaultPath(Dependencies{
+		Getenv: func(string) string { return "/tmp/env.nook" },
+	}, "  /tmp/explicit.nook ")
 	if err != nil || p != filepath.Clean("/tmp/explicit.nook") {
 		t.Fatalf("resolveVaultPath flag = %q, %v", p, err)
 	}
-	p, err = resolveVaultPath("", func(k string) string {
-		if k == vaultEnvVar {
-			return "/tmp/env.nook"
-		}
-		return ""
-	})
+	p, err = resolveVaultPath(Dependencies{
+		Getenv: func(k string) string {
+			if k == app.VaultEnvVar {
+				return "/tmp/env.nook"
+			}
+			return ""
+		},
+	}, "")
 	if err != nil || p != filepath.Clean("/tmp/env.nook") {
 		t.Fatalf("resolveVaultPath env = %q, %v", p, err)
 	}
-	if defPath, err := resolveVaultPath("", func(string) string { return "" }); err != nil || defPath == "" {
+	if defPath, err := resolveVaultPath(Dependencies{Getenv: func(string) string { return "" }}, ""); err != nil || defPath == "" {
 		t.Fatalf("resolveVaultPath default = %q, %v", defPath, err)
 	}
 }

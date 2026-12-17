@@ -51,30 +51,33 @@ type ExportSSHKeyOutput struct {
 // ExportSSHKey resolves the SSH Key Entry and its target paths and delegates transactional writing of the OpenSSH
 // identity files to the configured IdentityFileWriter.
 func (s *VaultSession) ExportSSHKey(ctx context.Context, in ExportSSHKeyInput) (ExportSSHKeyOutput, error) {
-	if err := ctx.Err(); err != nil {
+	if err := s.rlockReady(ctx); err != nil {
 		return ExportSSHKeyOutput{}, err
 	}
-	if s == nil || s.store == nil {
-		return ExportSSHKeyOutput{}, errNilSession
-	}
 	if s.identityFiles == nil {
+		s.mu.RUnlock()
 		return ExportSSHKeyOutput{}, errors.New("identity file writer is not configured")
 	}
 	useDefaultPath := strings.TrimSpace(in.Path) == ""
 	if useDefaultPath && strings.TrimSpace(in.HomeDir) == "" {
+		s.mu.RUnlock()
 		return ExportSSHKeyOutput{}, errors.New("home directory is unknown: pass an explicit identity file path")
 	}
 
-	meta, err := s.resolveReadableMetadata(ctx, in.Selector)
+	meta, err := s.resolveReadableMetadataLocked(ctx, in.Selector)
 	if err != nil {
+		s.mu.RUnlock()
 		return ExportSSHKeyOutput{}, err
 	}
 	if meta.Kind != secret.KindSSHKey {
+		s.mu.RUnlock()
 		return ExportSSHKeyOutput{}, fmt.Errorf("%w: only %q entries can be exported as identity files, entry kind is %q",
 			entry.ErrKindMismatch, secret.KindSSHKey, meta.Kind)
 	}
 
-	e, err := s.loadEntry(ctx, meta)
+	e, err := s.loadEntryLocked(ctx, meta)
+	identityFiles := s.identityFiles
+	s.mu.RUnlock()
 	if err != nil {
 		return ExportSSHKeyOutput{}, err
 	}
@@ -86,7 +89,7 @@ func (s *VaultSession) ExportSSHKey(ctx context.Context, in ExportSSHKeyInput) (
 
 	var sshDir, privatePath string
 	if useDefaultPath {
-		name, err := defaultIdentityFileName(key.PublicKey)
+		name, err := key.DefaultIdentityFileName()
 		if err != nil {
 			return ExportSSHKeyOutput{}, err
 		}
@@ -106,7 +109,7 @@ func (s *VaultSession) ExportSSHKey(ctx context.Context, in ExportSSHKeyInput) (
 	privateKey := key.PrivateKey.CloneBytes()
 	defer clear(privateKey)
 
-	createdDir, err := s.identityFiles.WriteKeypair(IdentityKeypairWrite{
+	createdDir, err := identityFiles.WriteKeypair(IdentityKeypairWrite{
 		PrivatePath: privatePath,
 		PrivateKey:  privateKey,
 		PublicPath:  publicPath,
@@ -125,20 +128,4 @@ func (s *VaultSession) ExportSSHKey(ctx context.Context, in ExportSSHKeyInput) (
 		PublicKeyPath:  publicPath,
 		CreatedDir:     createdDir,
 	}, nil
-}
-
-// defaultIdentityFileName returns the ssh-keygen default identity file name for the algorithm named by an
-// authorized_keys public key line.
-func defaultIdentityFileName(publicKey string) (string, error) {
-	algo, _, _ := strings.Cut(strings.TrimSpace(publicKey), " ")
-	switch {
-	case algo == "ssh-ed25519":
-		return "id_ed25519", nil
-	case algo == "ssh-rsa":
-		return "id_rsa", nil
-	case strings.HasPrefix(algo, "ecdsa-sha2-"):
-		return "id_ecdsa", nil
-	default:
-		return "", fmt.Errorf("no default identity file name for key type %q: pass an explicit path", algo)
-	}
 }

@@ -56,30 +56,42 @@ func TestSecrets_ZeroValidateAndHistoryEdgeCases(t *testing.T) {
 	if err := nilSSH.Validate(); !errors.Is(err, secret.ErrEmptySSHPrivateKey) {
 		t.Fatalf("nil SSHKey.Validate = %v, want ErrEmptySSHPrivateKey", err)
 	}
-	if err := (&secret.SSHKey{PrivateKey: secret.NewString("k"), Fingerprint: fp}).Validate(); !errors.Is(err, secret.ErrEmptySSHPublicKey) {
-		t.Fatalf("missing pubkey Validate = %v, want ErrEmptySSHPublicKey", err)
-	}
-	if err := (&secret.SSHKey{PrivateKey: secret.NewString("k"), PublicKey: pub, Fingerprint: "MD5:bad"}).Validate(); !errors.Is(err, secret.ErrInvalidSSHFingerprint) {
-		t.Fatalf("bad fingerprint Validate = %v, want ErrInvalidSSHFingerprint", err)
+	for name, tc := range map[string]struct {
+		mat  secret.SSHKeyMaterial
+		want error
+	}{
+		"missing pubkey":         {mat: secret.SSHKeyMaterial{PrivateKey: secret.NewString("k"), Fingerprint: fp}, want: secret.ErrEmptySSHPublicKey},
+		"newline in pubkey":      {mat: secret.SSHKeyMaterial{PrivateKey: secret.NewString("k"), PublicKey: pub + "\nssh-ed25519 injected", Fingerprint: fp}, want: secret.ErrEmptySSHPublicKey},
+		"bad fingerprint":        {mat: secret.SSHKeyMaterial{PrivateKey: secret.NewString("k"), PublicKey: pub, Fingerprint: "MD5:bad"}, want: secret.ErrInvalidSSHFingerprint},
+		"newline in fingerprint": {mat: secret.SSHKeyMaterial{PrivateKey: secret.NewString("k"), PublicKey: pub, Fingerprint: fp + "\rextra"}, want: secret.ErrInvalidSSHFingerprint},
+	} {
+		if err := (&secret.SSHKey{SSHKeyMaterial: tc.mat}).Validate(); !errors.Is(err, tc.want) {
+			t.Fatalf("%s Validate = %v, want %v", name, err, tc.want)
+		}
 	}
 
-	// ValidateRotationHistory rejects empty value and over-capacity slices.
+	// Rotation History validation rejects empty value, nil value, and over-capacity slices via Login.Validate.
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	if err := secret.ValidateRotationHistory([]secret.RotationHistoryEntry{
-		{Value: secret.NewString(""), RotatedAt: now},
-	}); !errors.Is(err, secret.ErrInvalidRotationHistory) {
+	if err := (&secret.Login{
+		Password: secret.NewString("pw"),
+		History:  []secret.RotationHistoryEntry{{Value: secret.NewString(""), RotatedAt: now}},
+	}).Validate(); !errors.Is(err, secret.ErrInvalidRotationHistory) {
 		t.Fatalf("empty history value = %v, want ErrInvalidRotationHistory", err)
 	}
-	if err := secret.ValidateRotationHistory([]secret.RotationHistoryEntry{
-		{Value: nil, RotatedAt: now},
-	}); !errors.Is(err, secret.ErrInvalidRotationHistory) {
+	if err := (&secret.Login{
+		Password: secret.NewString("pw"),
+		History:  []secret.RotationHistoryEntry{{Value: nil, RotatedAt: now}},
+	}).Validate(); !errors.Is(err, secret.ErrInvalidRotationHistory) {
 		t.Fatalf("nil history value = %v, want ErrInvalidRotationHistory", err)
 	}
 	over := make([]secret.RotationHistoryEntry, secret.MaxRotationHistory+1)
 	for i := range over {
 		over[i] = secret.RotationHistoryEntry{Value: secret.NewString("old"), RotatedAt: now}
 	}
-	if err := secret.ValidateRotationHistory(over); !errors.Is(err, secret.ErrInvalidRotationHistory) {
+	if err := (&secret.Login{
+		Password: secret.NewString("pw"),
+		History:  over,
+	}).Validate(); !errors.Is(err, secret.ErrInvalidRotationHistory) {
 		t.Fatalf("oversized history = %v, want ErrInvalidRotationHistory", err)
 	}
 

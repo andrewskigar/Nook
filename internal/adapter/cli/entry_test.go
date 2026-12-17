@@ -103,6 +103,7 @@ func (h cliVaultHarness) deps(in string, out, errOut *bytes.Buffer, prompter cli
 	nook := app.New(app.Config{
 		Store:         h.store,
 		Crypto:        h.env,
+		SSHKeys:       crypto.NewSSHKeyCodec(rand.Reader),
 		Passkeys:      h.passkeys,
 		IdentityFiles: identityfile.NewWriter(),
 		Clock:         clk,

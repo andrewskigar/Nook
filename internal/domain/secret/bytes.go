@@ -1,17 +1,20 @@
 package secret
 
+import (
+	"bytes"
+	"crypto/subtle"
+)
+
 const redactedLabel = "[REDACTED]"
 
-// Bytes wraps sensitive raw bytes and zeroes its backing memory on cleanup.
+// Bytes wraps sensitive raw bytes and zeroes its full backing slice capacity on cleanup.
 type Bytes struct {
 	buf []byte
 }
 
 // NewBytes copies src into a new zeroing Bytes container.
 func NewBytes(src []byte) *Bytes {
-	cp := make([]byte, len(src))
-	copy(cp, src)
-	return &Bytes{buf: cp}
+	return &Bytes{buf: bytes.Clone(src)}
 }
 
 // NewString copies s into a new zeroing Bytes container.
@@ -27,14 +30,35 @@ func TakeBytes(owned []byte) *Bytes {
 	return &Bytes{buf: owned}
 }
 
+// Take transfers ownership of b's underlying buffer to a new Bytes container and detaches b
+// without allocating or copying plaintext bytes.
+func (b *Bytes) Take() *Bytes {
+	if b == nil || b.buf == nil {
+		return nil
+	}
+	taken := &Bytes{buf: b.buf}
+	b.buf = nil
+	return taken
+}
+
+// Equal compares two secret Bytes containers in constant time without cloning plaintext buffers.
+func (b *Bytes) Equal(other *Bytes) bool {
+	var left, right []byte
+	if b != nil {
+		left = b.buf
+	}
+	if other != nil {
+		right = other.buf
+	}
+	return subtle.ConstantTimeCompare(left, right) == 1
+}
+
 // CloneBytes returns an independent copy of the secret bytes, or nil if zeroed.
 func (b *Bytes) CloneBytes() []byte {
 	if b == nil || len(b.buf) == 0 {
 		return nil
 	}
-	cp := make([]byte, len(b.buf))
-	copy(cp, b.buf)
-	return cp
+	return bytes.Clone(b.buf)
 }
 
 // UnsafeString returns the secret as a Go string for explicit output boundaries.
@@ -68,11 +92,11 @@ func (b *Bytes) IsZeroed() bool {
 	return b == nil || len(b.buf) == 0
 }
 
-// Zero overwrites the underlying slice memory with zeroes and releases the buffer.
+// Zero overwrites the full underlying slice capacity with zeroes and releases the buffer.
 func (b *Bytes) Zero() {
 	if b == nil || b.buf == nil {
 		return
 	}
-	clear(b.buf)
+	clear(b.buf[:cap(b.buf)])
 	b.buf = nil
 }

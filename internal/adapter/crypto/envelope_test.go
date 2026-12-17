@@ -153,4 +153,37 @@ func TestEnvelope_WrapAndUnwrapPasskeySlotAndRejectWrongPRFSecret(t *testing.T) 
 	if _, err := env.UnwrapPasskeySlot(header, tamperedCredSlot, prfSecret); !errors.Is(err, crypto.ErrAuthenticationFailed) {
 		t.Fatalf("expected ErrAuthenticationFailed when CredentialID AAD is modified, got %v", err)
 	}
+
+	// Whitespace-padded RPID must be trimmed before AAD binding so WrapPasskeySlot and UnwrapPasskeySlot round-trip cleanly.
+	paddedParams := params
+	paddedParams.RPID = "  " + vault.DefaultPasskeyRPID + "  "
+	paddedSlot, err := env.WrapPasskeySlot(header, vaultKey, slotID, "Padded Passkey", paddedParams, prfSecret, now)
+	if err != nil {
+		t.Fatalf("WrapPasskeySlot with padded RPID failed: %v", err)
+	}
+	if paddedSlot.Passkey.RPID != vault.DefaultPasskeyRPID {
+		t.Fatalf("expected trimmed RPID %q, got %q", vault.DefaultPasskeyRPID, paddedSlot.Passkey.RPID)
+	}
+	unwrappedPadded, err := env.UnwrapPasskeySlot(header, paddedSlot, prfSecret)
+	if err != nil {
+		t.Fatalf("UnwrapPasskeySlot with trimmed RPID failed: %v", err)
+	}
+	defer unwrappedPadded.Zero()
+	if !unwrappedPadded.Equal(vaultKey) {
+		t.Fatal("expected unwrapped Vault Key from padded RPID slot to match original Vault Key")
+	}
+
+	// Invalid header format version and nil *Envelope receiver are rejected before KDF execution.
+	badHeader := header
+	badHeader.FormatVersion = 99
+	if _, err := env.UnwrapPasskeySlot(badHeader, slot, prfSecret); err == nil {
+		t.Fatal("expected error unwrapping Passkey slot with unsupported header format version")
+	}
+	var nilEnv *crypto.Envelope
+	if _, err := nilEnv.WrapPasskeySlot(header, vaultKey, slotID, "PK", params, prfSecret, now); err == nil {
+		t.Fatal("expected error on nil *Envelope.WrapPasskeySlot")
+	}
+	if _, err := nilEnv.OpenEntryCipher(header, vaultKey); err == nil {
+		t.Fatal("expected error on nil *Envelope.OpenEntryCipher")
+	}
 }

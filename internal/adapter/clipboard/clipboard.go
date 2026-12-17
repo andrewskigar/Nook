@@ -12,9 +12,9 @@ func NewOS() *OSClipboard {
 	return &OSClipboard{}
 }
 
-// Write copies text into the system clipboard. When sensitive is true, supported platforms mark the
-// clipboard entry to exclude it from clipboard history, cloud sync, and monitors. The returned ClearFunc
-// wipes the clipboard only if its contents have not changed since this write.
-func (c *OSClipboard) Write(text string, sensitive bool) (ClearFunc, error) {
-	return writeOS(text, sensitive)
+// Write copies value into the system clipboard without retaining the slice. When sensitive is true, supported
+// platforms mark the clipboard entry to exclude it from clipboard history, cloud sync, and monitors. The returned
+// ClearFunc wipes the clipboard only if its contents have not changed since this write.
+func (c *OSClipboard) Write(value []byte, sensitive bool) (ClearFunc, error) {
+	return writeOS(value, sensitive)
 }

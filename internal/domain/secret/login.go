@@ -15,13 +15,14 @@ type Login struct {
 	History  []RotationHistoryEntry
 }
 
-// NewLogin validates and constructs a new Login Secret transferring ownership of password.
+// NewLogin validates and constructs a new Login Secret transferring ownership of password (wiping it on error).
 func NewLogin(password *Bytes, notes string) (*Login, error) {
 	l := &Login{
 		Password: password,
 		Notes:    notes,
 	}
 	if err := l.Validate(); err != nil {
+		password.Zero()
 		return nil, err
 	}
 	return l, nil
@@ -37,7 +38,7 @@ func (l *Login) Validate() error {
 	if l == nil || l.Password == nil || l.Password.Len() == 0 {
 		return ErrEmptyLoginPassword
 	}
-	return ValidateRotationHistory(l.History)
+	return validateRotationHistory(l.History)
 }
 
 // RotatePassword replaces the Login password when distinct, prepending the prior password into Rotation History (capped at 5) and zeroing evicted secrets.
@@ -46,7 +47,7 @@ func (l *Login) RotatePassword(newPassword *Bytes, rotatedAt time.Time) error {
 		newPassword.Zero()
 		return errors.New("login secret is nil")
 	}
-	nextPw, nextHist, _, err := RotateCredential(l.Password, l.History, newPassword, rotatedAt, ErrEmptyLoginPassword)
+	nextPw, nextHist, _, err := rotateCredential(l.Password, l.History, newPassword, rotatedAt, ErrEmptyLoginPassword)
 	if err != nil {
 		return err
 	}
@@ -61,7 +62,7 @@ func (l *Login) Zero() {
 		return
 	}
 	l.Password.Zero()
-	ZeroRotationHistory(l.History)
+	zeroRotationHistory(l.History)
 }
 
 // LoginChange modifies a Login: an optional new password (rotated into Rotation History) and optional notes.
@@ -84,6 +85,10 @@ func (c LoginChange) applyTo(v Value, at time.Time) error {
 	if !ok {
 		return rejectMismatch(c, v)
 	}
+	if l == nil {
+		c.Zero()
+		return errors.New("login secret is nil")
+	}
 	if c.NewPassword != nil {
 		if err := l.RotatePassword(c.NewPassword, at); err != nil {
 			return err
@@ -96,8 +101,8 @@ func (c LoginChange) applyTo(v Value, at time.Time) error {
 }
 
 // Fields lists the Login's Secret Fields; its password is the Primary Field and keeps Rotation History.
-func (l *Login) Fields(time.Time) SecretFields {
-	return SecretFields{
+func (l *Login) Fields(time.Time) FieldSet {
+	return FieldSet{
 		Fields: []Field{
 			sensitiveField("password", "Password", l.Password),
 			textField("notes", "Notes", l.Notes),

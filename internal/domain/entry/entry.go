@@ -18,9 +18,6 @@ const (
 	StatusActive   Status = "active"
 	StatusArchived Status = "archived"
 	StatusTrashed  Status = "trashed"
-
-	shortIDLength     = 18
-	minIDPrefixHexLen = 4
 )
 
 var (
@@ -49,15 +46,11 @@ type Metadata struct {
 
 // ShortID returns a compact 18-character UUIDv7 prefix including timestamp and random bits for CLI display and prefix lookup.
 func (m Metadata) ShortID() string {
-	s := m.ID.String()
-	if len(s) <= shortIDLength {
-		return s
-	}
-	return s[:shortIDLength]
+	return m.ID.Short()
 }
 
 // LookupField resolves an Entry Metadata field or a Secret Field by canonical or hyphenated name.
-func (m Metadata) LookupField(fields secret.SecretFields, name string) (secret.Field, bool) {
+func (m Metadata) LookupField(fields secret.FieldSet, name string) (secret.Field, bool) {
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "id":
 		return secret.Field{Name: "id", Label: "ID", Kind: secret.FieldText, Text: m.ID.String()}, true
@@ -118,24 +111,20 @@ type NewParams struct {
 	Now        time.Time
 }
 
-// New validates and constructs a new Active Entry.
+// New validates and constructs a new Active Entry, taking ownership of p.Secret (wiping it on error).
 func New(p NewParams) (*Entry, error) {
 	if p.Secret == nil {
 		return nil, ErrMissingSecret
 	}
 	if err := p.Secret.Validate(); err != nil {
+		p.Secret.Zero()
 		return nil, err
-	}
-
-	title := strings.TrimSpace(p.Title)
-	if title == "" {
-		return nil, ErrEmptyTitle
 	}
 
 	ts := p.Now.UTC()
 	meta := Metadata{
 		ID:         p.ID,
-		Title:      title,
+		Title:      strings.TrimSpace(p.Title),
 		Kind:       p.Secret.Kind(),
 		Username:   strings.TrimSpace(p.Username),
 		PrimaryURL: strings.TrimSpace(p.PrimaryURL),
@@ -145,6 +134,7 @@ func New(p NewParams) (*Entry, error) {
 		UpdatedAt:  ts,
 	}
 	if err := meta.Validate(); err != nil {
+		p.Secret.Zero()
 		return nil, err
 	}
 
@@ -154,18 +144,21 @@ func New(p NewParams) (*Entry, error) {
 	}, nil
 }
 
-// Rehydrate reconstructs a persisted Entry from validated Metadata and a typed Secret.
+// Rehydrate reconstructs a persisted Entry from validated Metadata and a typed Secret, taking ownership of sec (wiping it on error).
 func Rehydrate(meta Metadata, sec secret.Value) (*Entry, error) {
-	if err := meta.Validate(); err != nil {
-		return nil, err
-	}
 	if sec == nil {
 		return nil, ErrMissingSecret
 	}
+	if err := meta.Validate(); err != nil {
+		sec.Zero()
+		return nil, err
+	}
 	if err := sec.Validate(); err != nil {
+		sec.Zero()
 		return nil, err
 	}
 	if meta.Kind != sec.Kind() {
+		sec.Zero()
 		return nil, fmt.Errorf("entry metadata kind %q does not match secret kind %q", meta.Kind, sec.Kind())
 	}
 	meta.Tags = NormalizeTags(meta.Tags)
@@ -215,8 +208,8 @@ func (m *Metadata) Update(p MetadataUpdateParams) error {
 	if m == nil {
 		return errors.New("entry metadata is nil")
 	}
-	if m.Status != StatusActive {
-		return fmt.Errorf("%w: current status is %q", ErrEntryNotActive, m.Status)
+	if err := m.EnsureActive(); err != nil {
+		return err
 	}
 	// Setting these fields at all, even to empty, is not meaningful for a Secure Note.
 	if m.Kind == secret.KindSecureNote && (p.Username != nil || p.PrimaryURL != nil) {
@@ -316,54 +309,23 @@ func (e *AmbiguousSelectorError) Error() string {
 
 // ResolveMetadataSelector locates a single Entry Metadata by full UUIDv7, case-insensitive Title, or unique ID prefix.
 func ResolveMetadataSelector(items []Metadata, selector string) (Metadata, error) {
-	sel := strings.TrimSpace(selector)
-	if sel == "" {
+	matched, ambiguous, sel, err := id.ResolveSelector(
+		items,
+		selector,
+		func(m Metadata) id.UUID { return m.ID },
+		func(m Metadata) string { return m.Title },
+	)
+	if errors.Is(err, id.ErrEmptySelector) {
 		return Metadata{}, ErrEmptySelector
 	}
-
-	if exactID, err := id.Parse(sel); err == nil {
-		for _, m := range items {
-			if m.ID == exactID {
-				return m, nil
-			}
-		}
+	if errors.Is(err, id.ErrNotFound) {
 		return Metadata{}, fmt.Errorf("%w: %q", ErrEntryNotFound, sel)
 	}
-
-	var titleMatches []Metadata
-	for _, m := range items {
-		if strings.EqualFold(m.Title, sel) {
-			titleMatches = append(titleMatches, m)
-		}
-	}
-	if len(titleMatches) == 1 {
-		return titleMatches[0], nil
-	}
-	if len(titleMatches) > 1 {
+	if len(ambiguous) > 0 {
 		return Metadata{}, &AmbiguousSelectorError{
 			Selector: sel,
-			Matches:  titleMatches,
+			Matches:  ambiguous,
 		}
 	}
-
-	if normPrefix, ok := id.NormalizeHexPrefix(sel, minIDPrefixHexLen); ok {
-		var prefixMatches []Metadata
-		for _, m := range items {
-			normID := strings.ReplaceAll(m.ID.String(), "-", "")
-			if strings.HasPrefix(normID, normPrefix) {
-				prefixMatches = append(prefixMatches, m)
-			}
-		}
-		if len(prefixMatches) == 1 {
-			return prefixMatches[0], nil
-		}
-		if len(prefixMatches) > 1 {
-			return Metadata{}, &AmbiguousSelectorError{
-				Selector: sel,
-				Matches:  prefixMatches,
-			}
-		}
-	}
-
-	return Metadata{}, fmt.Errorf("%w: %q", ErrEntryNotFound, sel)
+	return matched, err
 }

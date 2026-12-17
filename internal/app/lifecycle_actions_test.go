@@ -1,7 +1,6 @@
 package app_test
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"testing"
@@ -13,7 +12,7 @@ import (
 )
 
 func TestLifecycleActions_FullMatrixAcrossGetListUpdateAndPurge(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	t0 := time.Date(2026, 12, 8, 11, 30, 0, 0, time.UTC)
 	h := newEntryTestHarness(t, t0)
 	sess := h.unlock(t)
@@ -70,7 +69,7 @@ func TestLifecycleActions_FullMatrixAcrossGetListUpdateAndPurge(t *testing.T) {
 	if activeList, _ := sess.ListEntries(ctx, entry.Filter{}); len(activeList) != 0 {
 		t.Fatalf("expected 0 Active Entries, got %d", len(activeList))
 	}
-	if archList, _ := sess.ListEntries(ctx, entry.Filter{Status: entry.StatusArchived}); len(archList) != 1 || archList[0].ID != e1.Metadata.ID {
+	if archList, _ := sess.ListEntries(ctx, entry.Filter{Status: entry.StatusArchived}); len(archList) != 1 || archList[0].ID != e1.ID {
 		t.Fatalf("expected 1 Archived Entry (Alpha), got %+v", archList)
 	}
 	if trashList, _ := sess.ListEntries(ctx, entry.Filter{Status: entry.StatusTrashed}); len(trashList) != 2 {
@@ -92,7 +91,7 @@ func TestLifecycleActions_FullMatrixAcrossGetListUpdateAndPurge(t *testing.T) {
 	if _, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{Selector: "Beta", Username: &restoredUser}); err != nil {
 		t.Fatalf("expected UpdateEntry to succeed after Restore, got %v", err)
 	}
-	gotBeta, err := sess.GetEntry(ctx, e2.Metadata.ID.String())
+	gotBeta, err := sess.GetEntry(ctx, e2.ID.String())
 	if err != nil {
 		t.Fatalf("expected GetEntry to succeed after Restore: %v", err)
 	}
@@ -114,11 +113,11 @@ func TestLifecycleActions_FullMatrixAcrossGetListUpdateAndPurge(t *testing.T) {
 		t.Fatalf("expected ErrEntryNotTrashed purging Active Beta, got %v", err)
 	}
 
-	purgedOut, err := sess.PurgeEntries(ctx, app.PurgeEntriesInput{
+	purged, err := sess.PurgeEntries(ctx, app.PurgeEntriesInput{
 		AllTrashed: true,
 	})
-	if err != nil || len(purgedOut.Purged) != 1 || purgedOut.Purged[0].ID != e3.Metadata.ID {
-		t.Fatalf("expected Purge --all to purge only Gamma, got out=%+v err=%v", purgedOut, err)
+	if err != nil || len(purged) != 1 || purged[0].ID != e3.ID {
+		t.Fatalf("expected Purge --all to purge only Gamma, got out=%+v err=%v", purged, err)
 	}
 
 	// Verify Gamma's row is permanently removed from SQLite while Alpha & Beta remain.

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -26,27 +27,25 @@ type unixClipboardBackend struct {
 
 type unixCmdRunner func(c clipCmd, stdin []byte) ([]byte, error)
 
-func writeOS(text string, sensitive bool) (ClearFunc, error) {
-	return writeUnixWith(text, sensitive, runtime.GOOS, exec.LookPath, runUnixCmd)
+func writeOS(value []byte, sensitive bool) (ClearFunc, error) {
+	return writeUnixWith(value, sensitive, runtime.GOOS, os.Getenv, exec.LookPath, runUnixCmd)
 }
 
 func writeUnixWith(
-	text string,
+	value []byte,
 	_ bool,
 	goos string,
+	getenv func(string) string,
 	lookPath func(string) (string, error),
 	run unixCmdRunner,
 ) (ClearFunc, error) {
-	backend, err := findUnixBackend(goos, lookPath)
+	backend, err := findUnixBackend(goos, getenv, lookPath)
 	if err != nil {
 		return nil, err
 	}
 
-	raw := []byte(text)
-	wantSum := sha256.Sum256(raw)
-	_, writeErr := run(backend.write, raw)
-	clear(raw)
-	if writeErr != nil {
+	wantSum := sha256.Sum256(value)
+	if _, writeErr := run(backend.write, value); writeErr != nil {
 		return nil, writeErr
 	}
 
@@ -71,7 +70,7 @@ func clearUnixIfUnchanged(
 		return false, fmt.Errorf("verify clipboard before clearing: %w", err)
 	}
 	gotSum := sha256.Sum256(cur)
-	clear(cur)
+	clear(cur[:cap(cur)])
 	if gotSum != wantSum {
 		return false, nil
 	}
@@ -88,7 +87,7 @@ func clearUnixIfUnchanged(
 	return true, nil
 }
 
-func findUnixBackend(goos string, lookPath func(string) (string, error)) (unixClipboardBackend, error) {
+func findUnixBackend(goos string, getenv func(string) string, lookPath func(string) (string, error)) (unixClipboardBackend, error) {
 	var candidates []unixClipboardBackend
 	if goos == "darwin" {
 		candidates = []unixClipboardBackend{
@@ -99,22 +98,30 @@ func findUnixBackend(goos string, lookPath func(string) (string, error)) (unixCl
 			},
 		}
 	} else {
-		candidates = []unixClipboardBackend{
-			{
-				write: clipCmd{bin: "wl-copy", detachIO: true},
-				read:  clipCmd{bin: "wl-paste", args: []string{"--no-newline"}},
-				clear: clipCmd{bin: "wl-copy", args: []string{"--clear"}, detachIO: true},
-			},
-			{
-				write: clipCmd{bin: "xclip", args: []string{"-selection", "clipboard"}, detachIO: true},
-				read:  clipCmd{bin: "xclip", args: []string{"-selection", "clipboard", "-o"}},
-				clear: clipCmd{bin: "xclip", args: []string{"-selection", "clipboard"}, detachIO: true},
-			},
-			{
-				write: clipCmd{bin: "xsel", args: []string{"--clipboard", "--input"}, detachIO: true},
-				read:  clipCmd{bin: "xsel", args: []string{"--clipboard", "--output"}},
-				clear: clipCmd{bin: "xsel", args: []string{"--clipboard", "--clear"}, detachIO: true},
-			},
+		waylandBackend := unixClipboardBackend{
+			write: clipCmd{bin: "wl-copy", detachIO: true},
+			read:  clipCmd{bin: "wl-paste", args: []string{"--no-newline"}},
+			clear: clipCmd{bin: "wl-copy", args: []string{"--clear"}, detachIO: true},
+		}
+		xclipBackend := unixClipboardBackend{
+			write: clipCmd{bin: "xclip", args: []string{"-selection", "clipboard"}, detachIO: true},
+			read:  clipCmd{bin: "xclip", args: []string{"-selection", "clipboard", "-o"}},
+			clear: clipCmd{bin: "xclip", args: []string{"-selection", "clipboard"}, detachIO: true},
+		}
+		xselBackend := unixClipboardBackend{
+			write: clipCmd{bin: "xsel", args: []string{"--clipboard", "--input"}, detachIO: true},
+			read:  clipCmd{bin: "xsel", args: []string{"--clipboard", "--output"}},
+			clear: clipCmd{bin: "xsel", args: []string{"--clipboard", "--clear"}, detachIO: true},
+		}
+
+		wayland := getenv != nil && strings.TrimSpace(getenv("WAYLAND_DISPLAY")) != ""
+		x11 := getenv != nil && strings.TrimSpace(getenv("DISPLAY")) != ""
+		switch {
+		case !wayland && x11:
+			// On an X11 session without Wayland, avoid picking wl-copy even if installed.
+			candidates = []unixClipboardBackend{xclipBackend, xselBackend}
+		default:
+			candidates = []unixClipboardBackend{waylandBackend, xclipBackend, xselBackend}
 		}
 	}
 
@@ -148,11 +155,13 @@ func runUnixCmd(c clipCmd, stdin []byte) ([]byte, error) {
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = strings.TrimSpace(stdout.String())
+		// Never embed stdout in errors: clipboard read commands (pbpaste/wl-paste/xclip) print clipboard secrets there.
+		b := stdout.Bytes()
+		clear(b[:cap(b)])
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return nil, fmt.Errorf("%s failed: %w (%s)", c.bin, err, msg)
 		}
-		return nil, fmt.Errorf("%s failed: %w (%s)", c.bin, err, msg)
+		return nil, fmt.Errorf("%s failed: %w", c.bin, err)
 	}
 	return stdout.Bytes(), nil
 }

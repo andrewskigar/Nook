@@ -73,6 +73,21 @@ func NewStore() *Store {
 	return &Store{}
 }
 
+// VaultExists reports whether a file or directory already exists at path.
+func (s *Store) VaultExists(_ context.Context, path string) (bool, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return false, errors.New("vault path is required")
+	}
+	if _, err := os.Stat(path); err == nil {
+		return true, nil
+	} else if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else {
+		return false, fmt.Errorf("check vault path: %w", err)
+	}
+}
+
 // CreateVault atomically creates and initializes a new WAL-mode SQLite Vault file, refusing to overwrite existing files.
 func (s *Store) CreateVault(ctx context.Context, path string, header vault.Header, slots []vault.KeySlot) error {
 	path = strings.TrimSpace(path)
@@ -107,76 +122,66 @@ func (s *Store) CreateVault(ctx context.Context, path string, header vault.Heade
 	if err != nil {
 		return err
 	}
+	dbClosed := false
 	defer func() {
-		_ = db.Close()
+		if !dbClosed {
+			_ = db.Close()
+		}
 	}()
 
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin vault init transaction: %w", err)
-	}
-	defer func() {
-		_ = tx.Rollback()
-	}()
-
-	if _, err := tx.ExecContext(ctx, schemaDDL); err != nil {
-		return fmt.Errorf("initialize vault schema: %w", err)
+	if err := enableWALMode(ctx, db, path); err != nil {
+		return err
 	}
 
-	_, err = tx.ExecContext(
-		ctx,
-		`INSERT INTO vault_header (singleton, vault_id, format_version, created_at) VALUES (1, ?, ?, ?)`,
-		header.ID.String(),
-		header.FormatVersion,
-		header.CreatedAt.UTC().Format(time.RFC3339Nano),
-	)
-	if err != nil {
-		return fmt.Errorf("insert vault header: %w", err)
-	}
+	if err := withImmediateTx(ctx, db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, schemaDDL); err != nil {
+			return fmt.Errorf("initialize vault schema: %w", err)
+		}
 
-	for _, slot := range slots {
-		if err := slot.Validate(); err != nil {
-			return err
-		}
-		if slot.VaultID != header.ID {
-			return fmt.Errorf("%w: slot vault ID mismatch", vault.ErrInvalidKeySlot)
-		}
-		paramsBlob, err := encodeSlotParams(slot)
-		if err != nil {
-			return err
-		}
 		_, err = tx.ExecContext(
 			ctx,
-			`INSERT INTO key_slots (slot_id, vault_id, kind, label, params_json, wrapped_key, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			slot.ID.String(),
-			slot.VaultID.String(),
-			string(slot.Kind),
-			slot.Label,
-			paramsBlob,
-			slot.WrappedKey,
-			slot.CreatedAt.UTC().Format(time.RFC3339Nano),
+			`INSERT INTO vault_header (singleton, vault_id, format_version, created_at) VALUES (1, ?, ?, ?)`,
+			header.ID.String(),
+			header.FormatVersion,
+			header.CreatedAt.UTC().Format(time.RFC3339Nano),
 		)
 		if err != nil {
-			return fmt.Errorf("insert key slot: %w", err)
+			return fmt.Errorf("insert vault header: %w", err)
 		}
+
+		for _, slot := range slots {
+			if err := slot.Validate(); err != nil {
+				return err
+			}
+			if slot.VaultID != header.ID {
+				return fmt.Errorf("%w: slot vault ID mismatch", vault.ErrInvalidKeySlot)
+			}
+			if err := insertKeySlotTx(ctx, tx, slot); err != nil {
+				return err
+			}
+		}
+
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d;", SchemaVersion)); err != nil {
+			return fmt.Errorf("set schema version: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 
-	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d;", SchemaVersion)); err != nil {
-		return fmt.Errorf("set schema version: %w", err)
-	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit vault initialization: %w", err)
+	dbClosed = true
+	if err := db.Close(); err != nil {
+		return fmt.Errorf("close initialized vault: %w", err)
 	}
 
 	succeeded = true
 	return nil
 }
 
-// ReadVaultMetadata loads the Vault Header and enrolled Key Slots without unlocking Entry ciphertexts.
+// ReadVaultMetadata loads the Vault Header and enrolled Key Slots without unlocking Entry ciphertexts
+// or mutating the underlying SQLite file.
 func (s *Store) ReadVaultMetadata(ctx context.Context, path string) (vault.Header, []vault.KeySlot, error) {
-	db, err := openExistingVaultDB(ctx, path)
+	db, err := openExistingVaultDB(ctx, path, false)
 	if err != nil {
 		return vault.Header{}, nil, err
 	}
@@ -201,6 +206,9 @@ func (s *Store) ReadVaultMetadata(ctx context.Context, path string) (vault.Heade
 	if err != nil {
 		return vault.Header{}, nil, fmt.Errorf("parse vault ID: %w", err)
 	}
+	if formatVersion != vault.CurrentFormatVersion {
+		return vault.Header{}, nil, fmt.Errorf("%w: vault format version %d", ErrUnsupportedVersion, formatVersion)
+	}
 	createdAt, err := time.Parse(time.RFC3339Nano, createdAtStr)
 	if err != nil {
 		return vault.Header{}, nil, fmt.Errorf("parse vault created_at: %w", err)
@@ -215,21 +223,32 @@ func (s *Store) ReadVaultMetadata(ctx context.Context, path string) (vault.Heade
 	if err != nil {
 		return vault.Header{}, nil, err
 	}
+	for _, slot := range slots {
+		if slot.VaultID != header.ID {
+			return vault.Header{}, nil, fmt.Errorf("%w: slot vault ID mismatch", vault.ErrInvalidKeySlot)
+		}
+	}
 
 	return header, slots, nil
 }
 
 func openDB(ctx context.Context, path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", path)
+	dsn, err := vaultFileURI(path)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite vault: %w", err)
 	}
 	db.SetMaxOpenConns(1)
 
+	// Apply defensive and non-mutating PRAGMAs before any query or WAL switch so crafted or foreign
+	// SQLite files are never mutated before schema-version validation.
 	pragmas := []string{
 		"PRAGMA busy_timeout = 5000;",
-		"PRAGMA journal_mode = WAL;",
-		"PRAGMA synchronous = NORMAL;",
+		"PRAGMA trusted_schema = OFF;",
+		"PRAGMA cell_size_check = ON;",
 		"PRAGMA foreign_keys = ON;",
 		"PRAGMA secure_delete = ON;",
 	}
@@ -240,6 +259,44 @@ func openDB(ctx context.Context, path string) (*sql.DB, error) {
 		}
 	}
 	return db, nil
+}
+
+func enableWALMode(ctx context.Context, db *sql.DB, path string) error {
+	if err := prepareWALSidecars(ctx, db, path); err != nil {
+		return err
+	}
+	for _, p := range []string{
+		"PRAGMA journal_mode = WAL;",
+		"PRAGMA synchronous = NORMAL;",
+	} {
+		if _, err := db.ExecContext(ctx, p); err != nil {
+			return fmt.Errorf("configure sqlite (%s): %w", p, err)
+		}
+	}
+	return nil
+}
+
+// vaultFileURI encodes path as a percent-escaped SQLite file: URI with _txlock=immediate,
+// _defensive=1, _dqs=0, and mode=rw so special characters in path (?, #, %) cannot inject DSN
+// parameters and opening an existing Vault never silently creates a missing file.
+func vaultFileURI(path string) (string, error) {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("resolve vault path: %w", err)
+	}
+	slashed := filepath.ToSlash(absPath)
+	escaped := strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(slashed)
+
+	var uri string
+	switch {
+	case strings.HasPrefix(escaped, "//"):
+		uri = "file:" + escaped
+	case strings.HasPrefix(escaped, "/"):
+		uri = "file://" + escaped
+	default:
+		uri = "file:///" + escaped
+	}
+	return uri + "?_txlock=immediate&_defensive=1&_dqs=0&mode=rw", nil
 }
 
 func encodeSlotParams(slot vault.KeySlot) ([]byte, error) {
@@ -296,7 +353,7 @@ func scanKeySlot(rows *sql.Rows) (vault.KeySlot, error) {
 		if err := json.Unmarshal(paramsBlob, &p); err != nil {
 			return vault.KeySlot{}, fmt.Errorf("decode Argon2id slot params: %w", err)
 		}
-		return vault.NewMasterPasswordSlotWithID(slotID, vaultID, label, vault.Argon2Params{
+		return vault.NewMasterPasswordSlot(slotID, vaultID, label, vault.Argon2Params{
 			MemoryKiB:   p.MemoryKiB,
 			Iterations:  p.Iterations,
 			Parallelism: p.Parallelism,
@@ -307,7 +364,7 @@ func scanKeySlot(rows *sql.Rows) (vault.KeySlot, error) {
 		if err := json.Unmarshal(paramsBlob, &p); err != nil {
 			return vault.KeySlot{}, fmt.Errorf("decode Passkey slot params: %w", err)
 		}
-		return vault.NewPasskeySlotWithID(slotID, vaultID, label, vault.PasskeyParams{
+		return vault.NewPasskeySlot(slotID, vaultID, label, vault.PasskeyParams{
 			RPID:         p.RPID,
 			CredentialID: p.CredentialID,
 			Salt:         p.Salt,

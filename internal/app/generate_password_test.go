@@ -14,7 +14,7 @@ import (
 func TestGeneratePassword_GeneratesDefaultCharacterPasswordAndPassphrase(t *testing.T) {
 	nook := app.New(app.Config{})
 
-	charOut, err := nook.GeneratePassword(context.Background(), app.GeneratePasswordInput{})
+	charOut, err := nook.GeneratePassword(t.Context(), secret.PasswordPolicy{})
 	if err != nil {
 		t.Fatalf("unexpected error for default policy: %v", err)
 	}
@@ -40,9 +40,7 @@ func TestGeneratePassword_GeneratesDefaultCharacterPasswordAndPassphrase(t *test
 		t.Fatalf("unexpected policy error: %v", err)
 	}
 
-	passOut, err := nook.GeneratePassword(context.Background(), app.GeneratePasswordInput{
-		Policy: passPolicy,
-	})
+	passOut, err := nook.GeneratePassword(t.Context(), passPolicy)
 	if err != nil {
 		t.Fatalf("unexpected error for passphrase policy: %v", err)
 	}
@@ -60,16 +58,16 @@ func TestGeneratePassword_GeneratesDefaultCharacterPasswordAndPassphrase(t *test
 }
 
 func TestGeneratePassword_PropagatesContextCancellationAndEntropyFailure(t *testing.T) {
-	cancelledCtx, cancel := context.WithCancel(context.Background())
+	cancelledCtx, cancel := context.WithCancel(t.Context())
 	cancel()
 
 	nook := app.New(app.Config{})
-	if _, err := nook.GeneratePassword(cancelledCtx, app.GeneratePasswordInput{}); !errors.Is(err, context.Canceled) {
+	if _, err := nook.GeneratePassword(cancelledCtx, secret.PasswordPolicy{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got %v", err)
 	}
 
 	exhausted := app.New(app.Config{Entropy: bytes.NewReader(nil)})
-	if _, err := exhausted.GeneratePassword(context.Background(), app.GeneratePasswordInput{}); err == nil {
+	if _, err := exhausted.GeneratePassword(t.Context(), secret.PasswordPolicy{}); err == nil {
 		t.Fatal("expected error when entropy source is exhausted")
 	}
 }

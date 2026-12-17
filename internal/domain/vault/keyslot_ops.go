@@ -3,20 +3,17 @@ package vault
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/andrewskigar/nook/internal/domain/id"
 )
 
-const (
-	shortSlotIDLength     = 18
-	minSlotIDPrefixHexLen = 4
-)
-
 var (
 	ErrKeySlotNotFound      = errors.New("key slot not found")
 	ErrEmptyKeySlotSelector = errors.New("key slot selector is required")
+	ErrNoPasskeySlot        = errors.New("no passkey key slot enrolled")
 	ErrLastKeySlot          = errors.New("cannot remove the last remaining key slot; vault lockout prevented")
 )
 
@@ -42,23 +39,12 @@ func (s KeySlot) Summary() KeySlotSummary {
 
 // ShortID returns a compact 18-character UUIDv7 prefix for CLI tables and prefix lookup.
 func (s KeySlotSummary) ShortID() string {
-	str := s.ID.String()
-	if len(str) <= shortSlotIDLength {
-		return str
-	}
-	return str[:shortSlotIDLength]
+	return s.ID.Short()
 }
 
 // EnsureCanRemoveSlot verifies that targetID exists in slots and that removing it leaves at least one remaining Key Slot.
 func EnsureCanRemoveSlot(slots []KeySlot, targetID id.UUID) error {
-	found := false
-	for _, s := range slots {
-		if s.ID == targetID {
-			found = true
-			break
-		}
-	}
-	if !found {
+	if !slices.ContainsFunc(slots, func(s KeySlot) bool { return s.ID == targetID }) {
 		return fmt.Errorf("%w: %s", ErrKeySlotNotFound, targetID.String())
 	}
 	if len(slots) <= 1 {
@@ -84,50 +70,46 @@ func (e *AmbiguousKeySlotError) Error() string {
 
 // ResolveKeySlotSelector locates a single KeySlot by full UUIDv7, case-insensitive Label, or unique ID prefix.
 func ResolveKeySlotSelector(slots []KeySlot, selector string) (KeySlot, error) {
-	sel := strings.TrimSpace(selector)
-	if sel == "" {
+	matched, ambiguous, sel, err := id.ResolveSelector(
+		slots,
+		selector,
+		func(s KeySlot) id.UUID { return s.ID },
+		func(s KeySlot) string { return s.Label },
+	)
+	if errors.Is(err, id.ErrEmptySelector) {
 		return KeySlot{}, ErrEmptyKeySlotSelector
 	}
-
-	if exactID, err := id.Parse(sel); err == nil {
-		for _, s := range slots {
-			if s.ID == exactID {
-				return s, nil
-			}
-		}
+	if errors.Is(err, id.ErrNotFound) {
 		return KeySlot{}, fmt.Errorf("%w: %q", ErrKeySlotNotFound, sel)
 	}
+	if len(ambiguous) > 0 {
+		return KeySlot{}, newAmbiguousKeySlotError(sel, ambiguous)
+	}
+	return matched, err
+}
 
-	var labelMatches []KeySlot
+// ResolvePasskeySlot locates the Passkey Key Slot to unlock with: when selector is non-empty it resolves
+// among enrolled Passkey slots; when empty it selects the sole Passkey slot or returns AmbiguousKeySlotError.
+func ResolvePasskeySlot(slots []KeySlot, selector string) (KeySlot, error) {
+	var passkeySlots []KeySlot
 	for _, s := range slots {
-		if strings.EqualFold(s.Label, sel) {
-			labelMatches = append(labelMatches, s)
+		if s.Kind == SlotKindPasskey && s.Passkey != nil {
+			passkeySlots = append(passkeySlots, s)
 		}
 	}
-	if len(labelMatches) == 1 {
-		return labelMatches[0], nil
-	}
-	if len(labelMatches) > 1 {
-		return KeySlot{}, newAmbiguousKeySlotError(sel, labelMatches)
+	if len(passkeySlots) == 0 {
+		return KeySlot{}, ErrNoPasskeySlot
 	}
 
-	if normPrefix, ok := id.NormalizeHexPrefix(sel, minSlotIDPrefixHexLen); ok {
-		var prefixMatches []KeySlot
-		for _, s := range slots {
-			normID := strings.ReplaceAll(s.ID.String(), "-", "")
-			if strings.HasPrefix(normID, normPrefix) {
-				prefixMatches = append(prefixMatches, s)
-			}
-		}
-		if len(prefixMatches) == 1 {
-			return prefixMatches[0], nil
-		}
-		if len(prefixMatches) > 1 {
-			return KeySlot{}, newAmbiguousKeySlotError(sel, prefixMatches)
-		}
+	sel := strings.TrimSpace(selector)
+	switch {
+	case sel != "":
+		return ResolveKeySlotSelector(passkeySlots, sel)
+	case len(passkeySlots) == 1:
+		return passkeySlots[0], nil
+	default:
+		return KeySlot{}, newAmbiguousKeySlotError("passkey", passkeySlots)
 	}
-
-	return KeySlot{}, fmt.Errorf("%w: %q", ErrKeySlotNotFound, sel)
 }
 
 func newAmbiguousKeySlotError(sel string, slots []KeySlot) *AmbiguousKeySlotError {

@@ -51,12 +51,14 @@ func FilterMetadata(items []Metadata, f Filter) []Metadata {
 		if f.Kind != "" && m.Kind != f.Kind {
 			continue
 		}
-		normTags := NormalizeTags(m.Tags)
-		if wantTag != "" && !slices.Contains(normTags, wantTag) {
-			continue
-		}
-		if wantSearch != "" && !matchesSearch(m, normTags, wantSearch) {
-			continue
+		if wantTag != "" || wantSearch != "" {
+			normTags := NormalizeTags(m.Tags)
+			if wantTag != "" && !slices.Contains(normTags, wantTag) {
+				continue
+			}
+			if wantSearch != "" && !matchesSearch(m, normTags, wantSearch) {
+				continue
+			}
 		}
 		out = append(out, m)
 	}
@@ -67,7 +69,7 @@ func FilterMetadata(items []Metadata, f Filter) []Metadata {
 		if c := cmp.Compare(strings.ToLower(a.Username), strings.ToLower(b.Username)); c != 0 {
 			return c
 		}
-		return cmp.Compare(a.ID.String(), b.ID.String())
+		return a.ID.Compare(b.ID)
 	})
 	return out
 }

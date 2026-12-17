@@ -8,194 +8,206 @@ import (
 	"sync"
 
 	"github.com/andrewskigar/nook/internal/app"
-	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/id"
-	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
-var ErrSessionClosed = errors.New("vault session is closed")
-
-// Compile-time checks that Store and Session satisfy app.VaultStore and app.SessionStore.
+// Compile-time checks that Store, Session, and entryWriteTx satisfy app's opaque persistence ports.
 var (
 	_ app.VaultStore   = (*Store)(nil)
 	_ app.SessionStore = (*Session)(nil)
+	_ app.EntryWriteTx = (*entryWriteTx)(nil)
 )
 
-// Session represents an unlocked SQLite-backed Vault persistence session holding HKDF Entry subkeys in memory.
-// It is safe for concurrent use, including concurrent Close() from an idle auto-lock timer.
+// Session represents an open SQLite persistence session for opaque Entry ciphertexts and Key Slots.
+// It is safe for concurrent use alongside Close().
 type Session struct {
 	mu     sync.RWMutex
 	db     *sql.DB
-	cipher app.EntryCipher
 	closed bool
 }
 
-// OpenSession opens an unlocked Session on an existing Vault file bound to cipher.
-func (s *Store) OpenSession(ctx context.Context, path string, cipher app.EntryCipher) (app.SessionStore, error) {
-	if cipher == nil {
-		return nil, errors.New("entry cipher is required")
-	}
-	db, err := openExistingVaultDB(ctx, path)
+// OpenSession opens an opaque-ciphertext persistence Session on an existing Vault file.
+func (s *Store) OpenSession(ctx context.Context, path string) (app.SessionStore, error) {
+	db, err := openExistingVaultDB(ctx, path, true)
 	if err != nil {
-		cipher.Zero()
 		return nil, err
 	}
-
-	return &Session{
-		db:     db,
-		cipher: cipher,
-	}, nil
+	return &Session{db: db}, nil
 }
 
-// SaveEntry encrypts Entry Metadata and Secret as independent AEAD ciphertexts and persists the Entry atomically.
-func (s *Session) SaveEntry(ctx context.Context, e *entry.Entry) error {
+// ListMetadataCiphertexts reads all stored Entry IDs and opaque Metadata ciphertexts without touching Secrets.
+func (s *Session) ListMetadataCiphertexts(ctx context.Context) ([]app.MetadataCiphertext, error) {
 	if s == nil {
-		return ErrSessionClosed
+		return nil, app.ErrSessionClosed
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.closed {
-		return ErrSessionClosed
+		return nil, app.ErrSessionClosed
 	}
-	if e == nil {
-		return errors.New("entry is required")
+	return listMetadataCiphertexts(ctx, s.db)
+}
+
+// LoadMetadataCiphertext reads the opaque Metadata ciphertext for a single Entry ID without touching its Secret.
+func (s *Session) LoadMetadataCiphertext(ctx context.Context, entryID id.UUID) ([]byte, error) {
+	if s == nil {
+		return nil, app.ErrSessionClosed
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
+		return nil, app.ErrSessionClosed
+	}
+	return loadMetadataCiphertext(ctx, s.db, entryID)
+}
+
+// LoadSecretCiphertext reads the opaque Secret ciphertext for a single Entry ID.
+func (s *Session) LoadSecretCiphertext(ctx context.Context, entryID id.UUID) ([]byte, error) {
+	if s == nil {
+		return nil, app.ErrSessionClosed
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
+		return nil, app.ErrSessionClosed
+	}
+	return loadSecretCiphertext(ctx, s.db, entryID)
+}
+
+// InEntryWriteTx executes fn inside a SQLite BEGIN IMMEDIATE transaction and truncates the WAL if rows were deleted.
+func (s *Session) InEntryWriteTx(ctx context.Context, fn func(tx app.EntryWriteTx) error) error {
+	if s == nil {
+		return app.ErrSessionClosed
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
+		return app.ErrSessionClosed
+	}
+	if fn == nil {
+		return errors.New("write transaction callback is required")
 	}
 
-	metaBlob, err := s.cipher.SealMetadata(e.Metadata)
+	var deleted bool
+	err := withImmediateTx(ctx, s.db, func(sqlTx *sql.Tx) error {
+		wtx := &entryWriteTx{tx: sqlTx}
+		if err := fn(wtx); err != nil {
+			return err
+		}
+		deleted = wtx.deleted
+		return nil
+	})
 	if err != nil {
 		return err
 	}
-	secretBlob, err := s.cipher.SealSecret(e.Metadata.ID, e.Secret)
-	if err != nil {
-		return err
-	}
-
-	_, err = s.db.ExecContext(
-		ctx,
-		`INSERT INTO entries (id, meta_ciphertext, secret_ciphertext)
-		 VALUES (?, ?, ?)
-		 ON CONFLICT(id) DO UPDATE SET
-		   meta_ciphertext = excluded.meta_ciphertext,
-		   secret_ciphertext = excluded.secret_ciphertext`,
-		e.Metadata.ID.String(),
-		metaBlob,
-		secretBlob,
-	)
-	if err != nil {
-		return fmt.Errorf("persist encrypted entry: %w", err)
+	if deleted {
+		checkpointWAL(ctx, s.db)
 	}
 	return nil
 }
 
-// SaveMetadata re-encrypts and updates an existing Entry's Metadata ciphertext without reading or rewriting its Secret ciphertext.
-func (s *Session) SaveMetadata(ctx context.Context, meta entry.Metadata) error {
+// Close releases the underlying SQLite database connection.
+func (s *Session) Close() error {
 	if s == nil {
-		return ErrSessionClosed
+		return nil
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.closed {
-		return ErrSessionClosed
+		return nil
 	}
+	s.closed = true
+	if s.db != nil {
+		return s.db.Close()
+	}
+	return nil
+}
 
-	metaBlob, err := s.cipher.SealMetadata(meta)
+type entryWriteTx struct {
+	tx      *sql.Tx
+	deleted bool
+}
+
+func (t *entryWriteTx) ListMetadataCiphertexts(ctx context.Context) ([]app.MetadataCiphertext, error) {
+	return listMetadataCiphertexts(ctx, t.tx)
+}
+
+func (t *entryWriteTx) LoadMetadataCiphertext(ctx context.Context, entryID id.UUID) ([]byte, error) {
+	return loadMetadataCiphertext(ctx, t.tx, entryID)
+}
+
+func (t *entryWriteTx) LoadSecretCiphertext(ctx context.Context, entryID id.UUID) ([]byte, error) {
+	return loadSecretCiphertext(ctx, t.tx, entryID)
+}
+
+func (t *entryWriteTx) InsertEntryCiphertexts(ctx context.Context, entryID id.UUID, metaCiphertext, secretCiphertext []byte) error {
+	if entryID.IsZero() {
+		return errors.New("entry ID is required")
+	}
+	if len(metaCiphertext) == 0 || len(secretCiphertext) == 0 {
+		return errors.New("entry metadata and secret ciphertexts are required")
+	}
+	_, err := t.tx.ExecContext(
+		ctx,
+		`INSERT INTO entries (id, meta_ciphertext, secret_ciphertext) VALUES (?, ?, ?)`,
+		entryID.String(),
+		metaCiphertext,
+		secretCiphertext,
+	)
 	if err != nil {
-		return err
+		return fmt.Errorf("insert encrypted entry: %w", err)
 	}
+	return nil
+}
 
-	res, err := s.db.ExecContext(
+func (t *entryWriteTx) UpdateEntryCiphertexts(ctx context.Context, entryID id.UUID, metaCiphertext, secretCiphertext []byte) error {
+	if len(metaCiphertext) == 0 || len(secretCiphertext) == 0 {
+		return errors.New("entry metadata and secret ciphertexts are required")
+	}
+	res, err := t.tx.ExecContext(
+		ctx,
+		`UPDATE entries SET meta_ciphertext = ?, secret_ciphertext = ? WHERE id = ?`,
+		metaCiphertext,
+		secretCiphertext,
+		entryID.String(),
+	)
+	if err != nil {
+		return fmt.Errorf("update encrypted entry: %w", err)
+	}
+	return requireUpdatedRow(res, entryID)
+}
+
+func (t *entryWriteTx) UpdateMetadataCiphertext(ctx context.Context, entryID id.UUID, metaCiphertext []byte) error {
+	if len(metaCiphertext) == 0 {
+		return errors.New("entry metadata ciphertext is required")
+	}
+	res, err := t.tx.ExecContext(
 		ctx,
 		`UPDATE entries SET meta_ciphertext = ? WHERE id = ?`,
-		metaBlob,
-		meta.ID.String(),
+		metaCiphertext,
+		entryID.String(),
 	)
 	if err != nil {
 		return fmt.Errorf("update encrypted entry metadata: %w", err)
 	}
-	rows, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("check updated entry rows: %w", err)
-	}
-	if rows == 0 {
-		return fmt.Errorf("%w: %s", entry.ErrEntryNotFound, meta.ID.String())
-	}
-	return nil
+	return requireUpdatedRow(res, entryID)
 }
 
-// DeleteEntries permanently removes the specified Entry rows from SQLite inside a single ACID transaction.
-func (s *Session) DeleteEntries(ctx context.Context, ids []id.UUID) error {
-	if s == nil {
-		return ErrSessionClosed
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.closed {
-		return ErrSessionClosed
-	}
+func (t *entryWriteTx) DeleteEntryCiphertexts(ctx context.Context, ids []id.UUID) error {
 	if len(ids) == 0 {
 		return nil
 	}
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin purge transaction: %w", err)
-	}
-	defer func() {
-		_ = tx.Rollback()
-	}()
-
 	for _, eid := range ids {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM entries WHERE id = ?`, eid.String()); err != nil {
+		if _, err := t.tx.ExecContext(ctx, `DELETE FROM entries WHERE id = ?`, eid.String()); err != nil {
 			return fmt.Errorf("purge entry %s: %w", eid.String(), err)
 		}
 	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit purge transaction: %w", err)
-	}
-	checkpointWAL(ctx, s.db)
+	t.deleted = true
 	return nil
 }
 
-// LoadMetadata reads and decrypts the Entry Metadata ciphertext for a single Entry ID without touching its Secret.
-func (s *Session) LoadMetadata(ctx context.Context, entryID id.UUID) (entry.Metadata, error) {
-	if s == nil {
-		return entry.Metadata{}, ErrSessionClosed
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.closed {
-		return entry.Metadata{}, ErrSessionClosed
-	}
-
-	var metaBlob []byte
-	err := s.db.QueryRowContext(
-		ctx,
-		`SELECT meta_ciphertext FROM entries WHERE id = ?`,
-		entryID.String(),
-	).Scan(&metaBlob)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return entry.Metadata{}, fmt.Errorf("%w: %s", entry.ErrEntryNotFound, entryID.String())
-		}
-		return entry.Metadata{}, fmt.Errorf("read entry metadata ciphertext: %w", err)
-	}
-
-	return s.cipher.OpenMetadata(entryID, metaBlob)
-}
-
-// ListMetadata decrypts Entry Metadata across all stored Entries without reading or decrypting Secret ciphertexts.
-func (s *Session) ListMetadata(ctx context.Context) ([]entry.Metadata, error) {
-	if s == nil {
-		return nil, ErrSessionClosed
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.closed {
-		return nil, ErrSessionClosed
-	}
-
-	rows, err := s.db.QueryContext(ctx, `SELECT id, meta_ciphertext FROM entries ORDER BY id ASC`)
+func listMetadataCiphertexts(ctx context.Context, q sqlQueryer) ([]app.MetadataCiphertext, error) {
+	rows, err := q.QueryContext(ctx, `SELECT id, meta_ciphertext FROM entries ORDER BY id ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("query entry metadata: %w", err)
 	}
@@ -203,7 +215,7 @@ func (s *Session) ListMetadata(ctx context.Context) ([]entry.Metadata, error) {
 		_ = rows.Close()
 	}()
 
-	var items []entry.Metadata
+	var items []app.MetadataCiphertext
 	for rows.Next() {
 		var (
 			idStr    string
@@ -216,11 +228,10 @@ func (s *Session) ListMetadata(ctx context.Context) ([]entry.Metadata, error) {
 		if err != nil {
 			return nil, fmt.Errorf("parse stored entry ID: %w", err)
 		}
-		meta, err := s.cipher.OpenMetadata(eid, metaBlob)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, meta)
+		items = append(items, app.MetadataCiphertext{
+			EntryID:    eid,
+			Ciphertext: metaBlob,
+		})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate entry metadata rows: %w", err)
@@ -228,49 +239,45 @@ func (s *Session) ListMetadata(ctx context.Context) ([]entry.Metadata, error) {
 	return items, nil
 }
 
-// LoadSecret reads and decrypts the Secret ciphertext for a single Entry ID.
-func (s *Session) LoadSecret(ctx context.Context, entryID id.UUID) (secret.Value, error) {
-	if s == nil {
-		return nil, ErrSessionClosed
+func loadMetadataCiphertext(ctx context.Context, q sqlQueryer, entryID id.UUID) ([]byte, error) {
+	var metaBlob []byte
+	err := q.QueryRowContext(
+		ctx,
+		`SELECT meta_ciphertext FROM entries WHERE id = ?`,
+		entryID.String(),
+	).Scan(&metaBlob)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("%w: %s", app.ErrCiphertextNotFound, entryID.String())
+		}
+		return nil, fmt.Errorf("read entry metadata ciphertext: %w", err)
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.closed {
-		return nil, ErrSessionClosed
-	}
+	return metaBlob, nil
+}
 
+func loadSecretCiphertext(ctx context.Context, q sqlQueryer, entryID id.UUID) ([]byte, error) {
 	var secretBlob []byte
-	err := s.db.QueryRowContext(
+	err := q.QueryRowContext(
 		ctx,
 		`SELECT secret_ciphertext FROM entries WHERE id = ?`,
 		entryID.String(),
 	).Scan(&secretBlob)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, fmt.Errorf("%w: %s", entry.ErrEntryNotFound, entryID.String())
+			return nil, fmt.Errorf("%w: %s", app.ErrCiphertextNotFound, entryID.String())
 		}
 		return nil, fmt.Errorf("read entry secret ciphertext: %w", err)
 	}
-
-	return s.cipher.OpenSecret(entryID, secretBlob)
+	return secretBlob, nil
 }
 
-// Close zeroes in-memory HKDF subkeys and closes the SQLite connection.
-func (s *Session) Close() error {
-	if s == nil {
-		return nil
+func requireUpdatedRow(res sql.Result, entryID id.UUID) error {
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("check updated entry rows: %w", err)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return nil
-	}
-	s.closed = true
-	if s.cipher != nil {
-		s.cipher.Zero()
-	}
-	if s.db != nil {
-		return s.db.Close()
+	if rows == 0 {
+		return fmt.Errorf("%w: %s", app.ErrCiphertextNotFound, entryID.String())
 	}
 	return nil
 }

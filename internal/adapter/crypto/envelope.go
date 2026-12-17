@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/argon2"
@@ -62,8 +63,11 @@ func (e *Envelope) WrapMasterPasswordSlot(
 	label string,
 	now time.Time,
 ) (vault.KeySlot, error) {
-	if e.entropy == nil {
+	if e == nil || e.entropy == nil {
 		return vault.KeySlot{}, errors.New("entropy source is required")
+	}
+	if err := header.Validate(); err != nil {
+		return vault.KeySlot{}, err
 	}
 	if err := vault.ValidateMasterPassword(masterPassword); err != nil {
 		return vault.KeySlot{}, err
@@ -104,7 +108,7 @@ func (e *Envelope) WrapMasterPasswordSlot(
 		return vault.KeySlot{}, err
 	}
 
-	return vault.NewMasterPasswordSlotWithID(slotID, header.ID, label, params, wrapped, now)
+	return vault.NewMasterPasswordSlot(slotID, header.ID, label, params, wrapped, now)
 }
 
 // UnwrapMasterPasswordSlot verifies and decrypts the 256-bit Vault Key from a Master Password KeySlot.
@@ -113,6 +117,9 @@ func (e *Envelope) UnwrapMasterPasswordSlot(
 	slot vault.KeySlot,
 	masterPassword *secret.Bytes,
 ) (*secret.Bytes, error) {
+	if err := header.Validate(); err != nil {
+		return nil, err
+	}
 	if err := vault.ValidateMasterPassword(masterPassword); err != nil {
 		return nil, err
 	}
@@ -121,6 +128,9 @@ func (e *Envelope) UnwrapMasterPasswordSlot(
 	}
 	if slot.Kind != vault.SlotKindMasterPassword || slot.Argon2 == nil {
 		return nil, vault.ErrInvalidKeySlot
+	}
+	if slot.VaultID != header.ID {
+		return nil, ErrAuthenticationFailed
 	}
 
 	kek, err := derivePasswordKEK(masterPassword, *slot.Argon2)
@@ -151,8 +161,11 @@ func (e *Envelope) WrapPasskeySlot(
 	prfSecret *secret.Bytes,
 	now time.Time,
 ) (vault.KeySlot, error) {
-	if e.entropy == nil {
+	if e == nil || e.entropy == nil {
 		return vault.KeySlot{}, errors.New("entropy source is required")
+	}
+	if err := header.Validate(); err != nil {
+		return vault.KeySlot{}, err
 	}
 	if vaultKey == nil || vaultKey.Len() != vault.VaultKeyLength {
 		return vault.KeySlot{}, vault.ErrInvalidVaultKey
@@ -160,6 +173,7 @@ func (e *Envelope) WrapPasskeySlot(
 	if err := params.Validate(); err != nil {
 		return vault.KeySlot{}, err
 	}
+	params.RPID = strings.TrimSpace(params.RPID)
 	if prfSecret == nil || prfSecret.Len() < vault.PasskeySaltLength {
 		return vault.KeySlot{}, errors.New("passkey PRF secret must be at least 32 bytes")
 	}
@@ -180,7 +194,7 @@ func (e *Envelope) WrapPasskeySlot(
 		return vault.KeySlot{}, err
 	}
 
-	return vault.NewPasskeySlotWithID(slotID, header.ID, label, params, wrapped, now)
+	return vault.NewPasskeySlot(slotID, header.ID, label, params, wrapped, now)
 }
 
 // UnwrapPasskeySlot verifies and decrypts the 256-bit Vault Key from a Passkey KeySlot using prfSecret.
@@ -189,11 +203,17 @@ func (e *Envelope) UnwrapPasskeySlot(
 	slot vault.KeySlot,
 	prfSecret *secret.Bytes,
 ) (*secret.Bytes, error) {
+	if err := header.Validate(); err != nil {
+		return nil, err
+	}
 	if err := slot.Validate(); err != nil {
 		return nil, err
 	}
 	if slot.Kind != vault.SlotKindPasskey || slot.Passkey == nil {
 		return nil, vault.ErrInvalidKeySlot
+	}
+	if slot.VaultID != header.ID {
+		return nil, ErrAuthenticationFailed
 	}
 	if prfSecret == nil || prfSecret.Len() < vault.PasskeySaltLength {
 		return nil, ErrAuthenticationFailed

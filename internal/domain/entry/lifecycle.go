@@ -12,6 +12,14 @@ var (
 	ErrInvalidTransition = errors.New("invalid entry lifecycle transition")
 )
 
+// EnsureActive verifies that an Entry is currently in the Active state.
+func (m Metadata) EnsureActive() error {
+	if m.Status != StatusActive {
+		return fmt.Errorf("%w: current status is %q", ErrEntryNotActive, m.Status)
+	}
+	return nil
+}
+
 // EnsureSecretReadable verifies that an Entry's Secret may be decrypted and revealed (permitted for Active and Archived, blocked for Trashed).
 func (m Metadata) EnsureSecretReadable() error {
 	switch m.Status {

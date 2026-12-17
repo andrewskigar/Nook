@@ -10,9 +10,8 @@ import (
 var rawEFFWordlist string
 
 var effWords = sync.OnceValue(func() []string {
-	lines := strings.Split(strings.TrimSpace(rawEFFWordlist), "\n")
-	words := make([]string, 0, len(lines))
-	for _, line := range lines {
+	words := make([]string, 0, 7776)
+	for line := range strings.Lines(strings.TrimSpace(rawEFFWordlist)) {
 		w := strings.TrimSpace(line)
 		if w != "" {
 			words = append(words, w)

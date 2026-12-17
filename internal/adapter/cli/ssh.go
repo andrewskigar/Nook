@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"cmp"
 	"errors"
 	"fmt"
@@ -13,10 +12,9 @@ import (
 )
 
 type sshExportFlags struct {
-	noPublic            bool
-	force               bool
-	passwordStdin       bool
-	masterPasswordStdin bool
+	unlockFlags
+	noPublic bool
+	force    bool
 }
 
 // newSSHCommand groups commands that work with SSH Key Entries as OpenSSH artifacts. It deliberately does not live
@@ -64,6 +62,9 @@ func newSSHExportCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Comman
 				Force:         flags.force,
 			}
 			if len(args) == 2 {
+				if strings.TrimSpace(args[1]) == "" {
+					return errors.New("export path cannot be empty")
+				}
 				in.Path = args[1]
 			} else {
 				home, err := deps.UserHomeDir()
@@ -74,44 +75,34 @@ func newSSHExportCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Comman
 				in.HomeDir = home
 			}
 
-			stdinBuf := bufio.NewReader(deps.In)
-			masterFromStdin := flags.passwordStdin || flags.masterPasswordStdin
-
-			sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, stdinBuf, masterFromStdin)
-			if err != nil {
-				return err
-			}
-			defer func() {
-				_ = sess.Close()
-			}()
-
-			out, err := sess.ExportSSHKey(cmd.Context(), in)
-			if err != nil {
-				if errors.Is(err, app.ErrIdentityFileExists) {
-					return fmt.Errorf("%w (pass --force to overwrite)", err)
+			return withVaultSession(cmd.Context(), deps, rootOpts, cmd.InOrStdin(), flags.fromStdin(), func(sess *app.VaultSession) error {
+				out, err := sess.ExportSSHKey(cmd.Context(), in)
+				if err != nil {
+					if errors.Is(err, app.ErrIdentityFileExists) {
+						return fmt.Errorf("%w (pass --force to overwrite)", err)
+					}
+					return err
 				}
-				return err
-			}
 
-			var b strings.Builder
-			if out.CreatedDir != "" {
-				fmt.Fprintf(&b, "Created directory %s (owner-only)\n", out.CreatedDir)
-			}
-			fmt.Fprintf(&b, "Exported SSH Key %q:\n", out.Title)
-			fmt.Fprintf(&b, "  private key: %s\n", out.PrivateKeyPath)
-			if out.PublicKeyPath != "" {
-				fmt.Fprintf(&b, "  public key:  %s\n", out.PublicKeyPath)
-			}
-			_, err = fmt.Fprint(cmd.ErrOrStderr(), b.String())
-			return err
+				var b strings.Builder
+				if out.CreatedDir != "" {
+					fmt.Fprintf(&b, "Created directory %s (owner-only)\n", out.CreatedDir)
+				}
+				fmt.Fprintf(&b, "Exported SSH Key %q:\n", out.Title)
+				fmt.Fprintf(&b, "  private key: %s\n", out.PrivateKeyPath)
+				if out.PublicKeyPath != "" {
+					fmt.Fprintf(&b, "  public key:  %s\n", out.PublicKeyPath)
+				}
+				_, err = fmt.Fprint(cmd.ErrOrStderr(), b.String())
+				return err
+			})
 		},
 	}
 
 	f := cmd.Flags()
 	f.BoolVar(&flags.noPublic, "no-public", false, "Write only the private key file, skipping <path>.pub")
 	f.BoolVarP(&flags.force, "force", "f", false, "Overwrite existing identity files (replaced atomically via temporary files)")
-	f.BoolVar(&flags.passwordStdin, "password-stdin", false, "Read Master Password from standard input")
-	f.BoolVar(&flags.masterPasswordStdin, "master-password-stdin", false, "Read Master Password from standard input")
+	flags.bind(f)
 
 	return cmd
 }

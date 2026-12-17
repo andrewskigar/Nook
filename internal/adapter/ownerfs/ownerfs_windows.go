@@ -3,9 +3,12 @@
 package ownerfs
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -35,7 +38,7 @@ func CreateFile(path string) (*os.File, error) {
 		0, // exclusive access while the caller writes initial contents
 		sa,
 		windows.CREATE_NEW,
-		windows.FILE_ATTRIBUTE_NORMAL,
+		windows.FILE_ATTRIBUTE_NORMAL|windows.FILE_FLAG_OPEN_REPARSE_POINT,
 		0,
 	)
 	if err != nil {
@@ -43,6 +46,17 @@ func CreateFile(path string) (*os.File, error) {
 		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
 	}
 	return os.NewFile(uintptr(h), path), nil
+}
+
+// CreateFileInRoot exclusively creates a single file name directly inside root with a protected owner-only DACL.
+func CreateFileInRoot(root *os.Root, name string) (*os.File, error) {
+	if root == nil {
+		return nil, errors.New("root directory is required")
+	}
+	if name == "" || !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
+	}
+	return CreateFile(filepath.Join(root.Name(), name))
 }
 
 // createOwnerOnlyDir creates path with a protected owner-only DACL whose entries are inherited by the files and

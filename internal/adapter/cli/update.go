@@ -1,14 +1,14 @@
 package cli
 
 import (
-	"bufio"
-	"encoding/json"
 	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
 
 	"github.com/andrewskigar/nook/internal/app"
+	"github.com/andrewskigar/nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 type updateFlags struct {
@@ -85,46 +85,44 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				return app.ErrNoUpdateFields
 			}
 
-			stdinBuf := bufio.NewReader(deps.In)
-			sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, stdinBuf, plan.masterFromStdin)
-			if err != nil {
+			return withVaultSession(cmd.Context(), deps, rootOpts, cmd.InOrStdin(), plan.masterFromStdin, func(sess *app.VaultSession) error {
+				matchedMeta, err := sess.ResolveActiveEntry(cmd.Context(), in.Selector)
+				if err != nil {
+					return err
+				}
+				in.EntryID = matchedMeta.ID
+
+				if matchedMeta.Kind == secret.KindSecureNote && (in.Username != nil || in.PrimaryURL != nil) {
+					return entry.ErrSecureNoteDisallowsCredentialMetadata
+				}
+				if err := plan.validateForKind(matchedMeta.Kind, now); err != nil {
+					return err
+				}
+
+				secretIn, cleanup, err := plan.acquireUpdateSecret(cmd.Context(), matchedMeta.Kind, cmd.InOrStdin(), deps.Prompter)
+				if err != nil {
+					return err
+				}
+				defer cleanup()
+				in.Secret = secretIn
+
+				meta, err := sess.UpdateEntry(cmd.Context(), in)
+				if err != nil {
+					return err
+				}
+
+				if flags.asJSON {
+					return writeJSON(cmd.OutOrStdout(), toEntryMetadataJSON(meta))
+				}
+
+				_, err = fmt.Fprintf(
+					cmd.OutOrStdout(),
+					"Updated Entry %q (ID: %s)\n",
+					meta.Title,
+					meta.ShortID(),
+				)
 				return err
-			}
-			defer func() { _ = sess.Close() }()
-
-			matchedMeta, err := sess.ResolveActiveEntry(cmd.Context(), in.Selector)
-			if err != nil {
-				return err
-			}
-			in.EntryID = matchedMeta.ID
-
-			if err := plan.validateForKind(matchedMeta.Kind, now); err != nil {
-				return err
-			}
-
-			secretIn, cleanup, err := plan.acquireUpdateSecret(matchedMeta.Kind, stdinBuf, deps.Prompter)
-			if err != nil {
-				return err
-			}
-			defer cleanup()
-			in.Secret = secretIn
-
-			out, err := sess.UpdateEntry(cmd.Context(), in)
-			if err != nil {
-				return err
-			}
-
-			if flags.asJSON {
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(toEntryMetadataJSON(out.Metadata))
-			}
-
-			_, err = fmt.Fprintf(
-				cmd.OutOrStdout(),
-				"Updated Entry %q (ID: %s)\n",
-				out.Metadata.Title,
-				out.Metadata.ShortID(),
-			)
-			return err
+			})
 		},
 	}
 

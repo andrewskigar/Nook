@@ -63,7 +63,7 @@ func computeHMACPRF(seed, salt []byte) []byte {
 }
 
 func TestPasskeyActions_InitWithPasskeyMultiPasskeySelectionRevocationLockoutAndWrongPRF(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	t0 := time.Date(2026, 12, 8, 15, 30, 0, 0, time.UTC)
 	clk := &manualClock{now: t0}
 
@@ -155,11 +155,11 @@ func TestPasskeyActions_InitWithPasskeyMultiPasskeySelectionRevocationLockoutAnd
 
 	// With 2 Passkeys enrolled, unlocking with a PasskeyCredential and no Selector returns AmbiguousKeySlotError;
 	// specifying a Selector by label or ShortID unlocks cleanly!
-	var ambSlotErr *vault.AmbiguousKeySlotError
-	if _, err := nook.UnlockVault(ctx, app.UnlockVaultInput{
+	_, err = nook.UnlockVault(ctx, app.UnlockVaultInput{
 		Path:       vaultPath,
 		Credential: app.PasskeyCredential{},
-	}); !errors.As(err, &ambSlotErr) || len(ambSlotErr.Matches) != 2 {
+	})
+	if ambSlotErr, ok := errors.AsType[*vault.AmbiguousKeySlotError](err); !ok || len(ambSlotErr.Matches) != 2 {
 		t.Fatalf("expected AmbiguousKeySlotError when 2 Passkey slots exist without selector, got %v", err)
 	}
 
@@ -187,8 +187,22 @@ func TestPasskeyActions_InitWithPasskeyMultiPasskeySelectionRevocationLockoutAnd
 	if _, err := yubiSess.RemoveKeySlot(ctx, app.RemoveKeySlotInput{Selector: initOut.KeySlotID.String()}); err != nil {
 		t.Fatalf("RemoveKeySlot Master Password failed: %v", err)
 	}
-	if _, err := yubiSess.RemoveKeySlot(ctx, app.RemoveKeySlotInput{Selector: secondPK.KeySlot.ShortID()}); !errors.Is(err, vault.ErrLastKeySlot) {
+	if _, err := yubiSess.RemoveKeySlot(ctx, app.RemoveKeySlotInput{Selector: secondPK.ShortID()}); !errors.Is(err, vault.ErrLastKeySlot) {
 		t.Fatalf("expected ErrLastKeySlot removing sole remaining Passkey slot, got %v", err)
 	}
 	_ = yubiSess.Close()
+
+	// InitVault --with-passkey on an existing Vault path must fail BEFORE enrolling a new Passkey on the authenticator.
+	beforeEnrollCount := passkeys.counter
+	if _, err := nook.InitVault(ctx, app.InitVaultInput{
+		Path:           vaultPath,
+		MasterPassword: secret.NewString("master-pw-dup"),
+		EnrollPasskey:  true,
+		PasskeyLabel:   "Should Not Enroll",
+	}); !errors.Is(err, vault.ErrVaultAlreadyExists) {
+		t.Fatalf("InitVault --with-passkey on existing vault: err = %v, want ErrVaultAlreadyExists", err)
+	}
+	if passkeys.counter != beforeEnrollCount {
+		t.Fatalf("PasskeyProvider.Enroll was called %d time(s) for an already-existing Vault path", passkeys.counter-beforeEnrollCount)
+	}
 }

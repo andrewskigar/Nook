@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/vault"
 )
@@ -17,30 +18,26 @@ type sqlQueryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-type sqlExecer interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-}
-
 // AddKeySlot appends a newly enrolled Key Slot to an existing Vault inside an IMMEDIATE ACID transaction.
 func (s *Store) AddKeySlot(ctx context.Context, path string, slot vault.KeySlot) error {
 	if err := slot.Validate(); err != nil {
 		return err
 	}
-	db, err := openExistingVaultDB(ctx, path)
+	db, err := openExistingVaultDB(ctx, path, true)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = db.Close() }()
 
-	return execImmediateTx(ctx, db, func(conn *sql.Conn) error {
-		vaultID, err := readHeaderVaultID(ctx, conn)
+	return withImmediateTx(ctx, db, func(tx *sql.Tx) error {
+		vaultID, err := readHeaderVaultID(ctx, tx)
 		if err != nil {
 			return err
 		}
 		if slot.VaultID != vaultID {
 			return fmt.Errorf("%w: slot vault ID mismatch", vault.ErrInvalidKeySlot)
 		}
-		return insertKeySlotTx(ctx, conn, slot)
+		return insertKeySlotTx(ctx, tx, slot)
 	})
 }
 
@@ -53,14 +50,14 @@ func (s *Store) ReplaceMasterPasswordSlot(ctx context.Context, path string, newS
 		return fmt.Errorf("%w: expected master-password slot, got %q", vault.ErrInvalidKeySlot, newSlot.Kind)
 	}
 
-	db, err := openExistingVaultDB(ctx, path)
+	db, err := openExistingVaultDB(ctx, path, true)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = db.Close() }()
 
-	err = execImmediateTx(ctx, db, func(conn *sql.Conn) error {
-		vaultID, err := readHeaderVaultID(ctx, conn)
+	err = withImmediateTx(ctx, db, func(tx *sql.Tx) error {
+		vaultID, err := readHeaderVaultID(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -68,10 +65,10 @@ func (s *Store) ReplaceMasterPasswordSlot(ctx context.Context, path string, newS
 			return fmt.Errorf("%w: slot vault ID mismatch", vault.ErrInvalidKeySlot)
 		}
 
-		if _, err := conn.ExecContext(ctx, `DELETE FROM key_slots WHERE kind = ?`, string(vault.SlotKindMasterPassword)); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM key_slots WHERE kind = ?`, string(vault.SlotKindMasterPassword)); err != nil {
 			return fmt.Errorf("delete previous master password slot: %w", err)
 		}
-		return insertKeySlotTx(ctx, conn, newSlot)
+		return insertKeySlotTx(ctx, tx, newSlot)
 	})
 	if err != nil {
 		return err
@@ -83,12 +80,12 @@ func (s *Store) ReplaceMasterPasswordSlot(ctx context.Context, path string, newS
 // ListKeySlots loads all enrolled Key Slots on the unlocked Session's Vault ordered by creation time.
 func (s *Session) ListKeySlots(ctx context.Context) ([]vault.KeySlot, error) {
 	if s == nil {
-		return nil, ErrSessionClosed
+		return nil, app.ErrSessionClosed
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.closed {
-		return nil, ErrSessionClosed
+		return nil, app.ErrSessionClosed
 	}
 	return queryKeySlots(ctx, s.db)
 }
@@ -96,23 +93,23 @@ func (s *Session) ListKeySlots(ctx context.Context) ([]vault.KeySlot, error) {
 // RemoveKeySlot revokes slotID inside an IMMEDIATE ACID transaction while enforcing the last-slot lockout guard.
 func (s *Session) RemoveKeySlot(ctx context.Context, slotID id.UUID) error {
 	if s == nil {
-		return ErrSessionClosed
+		return app.ErrSessionClosed
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.closed {
-		return ErrSessionClosed
+		return app.ErrSessionClosed
 	}
 
-	err := execImmediateTx(ctx, s.db, func(conn *sql.Conn) error {
-		slots, err := queryKeySlots(ctx, conn)
+	err := withImmediateTx(ctx, s.db, func(tx *sql.Tx) error {
+		slots, err := queryKeySlots(ctx, tx)
 		if err != nil {
 			return err
 		}
 		if err := vault.EnsureCanRemoveSlot(slots, slotID); err != nil {
 			return err
 		}
-		if _, err := conn.ExecContext(ctx, `DELETE FROM key_slots WHERE slot_id = ?`, slotID.String()); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM key_slots WHERE slot_id = ?`, slotID.String()); err != nil {
 			return fmt.Errorf("delete key slot %s: %w", slotID.String(), err)
 		}
 		return nil
@@ -133,36 +130,27 @@ func checkpointWAL(ctx context.Context, db *sql.DB) {
 	_, _ = db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE);")
 }
 
-// execImmediateTx runs fn inside a SQLite BEGIN IMMEDIATE transaction so write locks honor busy_timeout
-// instead of failing immediately with SQLITE_BUSY on read-to-write transaction upgrades in WAL mode.
-func execImmediateTx(ctx context.Context, db *sql.DB, fn func(conn *sql.Conn) error) error {
-	conn, err := db.Conn(ctx)
+// withImmediateTx executes fn inside a standard database/sql transaction configured with _txlock=immediate,
+// ensuring BEGIN IMMEDIATE lock acquisition and clean connection rollback on commit failure.
+func withImmediateTx(ctx context.Context, db *sql.DB, fn func(tx *sql.Tx) error) error {
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("acquire sqlite connection: %w", err)
-	}
-	defer func() { _ = conn.Close() }()
-
-	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE;"); err != nil {
 		return fmt.Errorf("begin immediate transaction: %w", err)
 	}
-	committed := false
 	defer func() {
-		if !committed {
-			_, _ = conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK;")
-		}
+		_ = tx.Rollback()
 	}()
 
-	if err := fn(conn); err != nil {
+	if err := fn(tx); err != nil {
 		return err
 	}
-	if _, err := conn.ExecContext(ctx, "COMMIT;"); err != nil {
+	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit immediate transaction: %w", err)
 	}
-	committed = true
 	return nil
 }
 
-func openExistingVaultDB(ctx context.Context, path string) (*sql.DB, error) {
+func openExistingVaultDB(ctx context.Context, path string, writable bool) (*sql.DB, error) {
 	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("%w: %s", ErrVaultNotFound, path)
@@ -181,6 +169,17 @@ func openExistingVaultDB(ctx context.Context, path string) (*sql.DB, error) {
 	if version != SchemaVersion {
 		_ = db.Close()
 		return nil, fmt.Errorf("%w: got %d, expected %d", ErrUnsupportedVersion, version, SchemaVersion)
+	}
+	if !writable {
+		if _, err := db.ExecContext(ctx, "PRAGMA query_only = ON;"); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("configure sqlite read-only mode: %w", err)
+		}
+		return db, nil
+	}
+	if err := enableWALMode(ctx, db, path); err != nil {
+		_ = db.Close()
+		return nil, err
 	}
 	return db, nil
 }
@@ -218,12 +217,12 @@ func queryKeySlots(ctx context.Context, q sqlQueryer) ([]vault.KeySlot, error) {
 	return slots, nil
 }
 
-func insertKeySlotTx(ctx context.Context, execer sqlExecer, slot vault.KeySlot) error {
+func insertKeySlotTx(ctx context.Context, tx *sql.Tx, slot vault.KeySlot) error {
 	paramsBlob, err := encodeSlotParams(slot)
 	if err != nil {
 		return err
 	}
-	_, err = execer.ExecContext(
+	_, err = tx.ExecContext(
 		ctx,
 		`INSERT INTO key_slots (slot_id, vault_id, kind, label, params_json, wrapped_key, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,

@@ -26,7 +26,7 @@ type Value interface {
 	Validate() error
 	Zero()
 	// Fields lists the Secret's Secret Fields as of at, which decides time-dependent marks such as expiry.
-	Fields(at time.Time) SecretFields
+	Fields(at time.Time) FieldSet
 }
 
 // IsValid reports whether k is one of the canonical supported Secret kinds.
@@ -36,6 +36,22 @@ func (k Kind) IsValid() bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// DisplayName returns the canonical human-readable domain name for k.
+func (k Kind) DisplayName() string {
+	switch k {
+	case KindLogin:
+		return "Login"
+	case KindSecureNote:
+		return "Secure Note"
+	case KindAPIToken:
+		return "API Token"
+	case KindSSHKey:
+		return "SSH Key"
+	default:
+		return string(k)
 	}
 }
 

@@ -1,12 +1,9 @@
 package cli
 
 import (
-	"bufio"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -23,49 +20,6 @@ type addFlags struct {
 	primaryURL string
 	tags       []string
 	asJSON     bool
-}
-
-type entryMetadataJSON struct {
-	ID         string       `json:"id"`
-	ShortID    string       `json:"short_id"`
-	Title      string       `json:"title"`
-	Kind       secret.Kind  `json:"kind"`
-	Username   string       `json:"username,omitempty"`
-	PrimaryURL string       `json:"primary_url,omitempty"`
-	Tags       []string     `json:"tags,omitempty"`
-	Status     entry.Status `json:"status"`
-	CreatedAt  time.Time    `json:"created_at"`
-	UpdatedAt  time.Time    `json:"updated_at"`
-}
-
-func toEntryMetadataJSON(m entry.Metadata) entryMetadataJSON {
-	return entryMetadataJSON{
-		ID:         m.ID.String(),
-		ShortID:    m.ShortID(),
-		Title:      m.Title,
-		Kind:       m.Kind,
-		Username:   m.Username,
-		PrimaryURL: m.PrimaryURL,
-		Tags:       m.Tags,
-		Status:     m.Status,
-		CreatedAt:  m.CreatedAt,
-		UpdatedAt:  m.UpdatedAt,
-	}
-}
-
-func kindDisplayName(k secret.Kind) string {
-	switch k {
-	case secret.KindLogin:
-		return "Login"
-	case secret.KindSecureNote:
-		return "Secure Note"
-	case secret.KindAPIToken:
-		return "API Token"
-	case secret.KindSSHKey:
-		return "SSH Key"
-	default:
-		return string(k)
-	}
 }
 
 func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
@@ -111,6 +65,9 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			if title == "" {
 				return entry.ErrEmptyTitle
 			}
+			if kind == secret.KindSecureNote && (strings.TrimSpace(flags.username) != "" || strings.TrimSpace(flags.primaryURL) != "") {
+				return entry.ErrSecureNoteDisallowsCredentialMetadata
+			}
 
 			now := deps.Clock.Now()
 			plan, err := prepareSecretInput(f, flags.secretFlags, now, false)
@@ -121,42 +78,37 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				return err
 			}
 
-			stdinBuf := bufio.NewReader(deps.In)
-			sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, stdinBuf, plan.masterFromStdin)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = sess.Close() }()
+			return withVaultSession(cmd.Context(), deps, rootOpts, cmd.InOrStdin(), plan.masterFromStdin, func(sess *app.VaultSession) error {
+				secretIn, cleanup, err := plan.acquireAddSecret(cmd.Context(), kind, cmd.InOrStdin(), deps.Prompter)
+				if err != nil {
+					return err
+				}
+				defer cleanup()
 
-			secretIn, cleanup, err := plan.acquireAddSecret(kind, stdinBuf, deps.Prompter)
-			if err != nil {
-				return err
-			}
-			defer cleanup()
+				meta, err := sess.AddEntry(cmd.Context(), app.AddEntryInput{
+					Title:      title,
+					Username:   flags.username,
+					PrimaryURL: flags.primaryURL,
+					Tags:       flags.tags,
+					Secret:     secretIn,
+				})
+				if err != nil {
+					return err
+				}
 
-			out, err := sess.AddEntry(cmd.Context(), app.AddEntryInput{
-				Title:      title,
-				Username:   flags.username,
-				PrimaryURL: flags.primaryURL,
-				Tags:       flags.tags,
-				Secret:     secretIn,
+				if flags.asJSON {
+					return writeJSON(cmd.OutOrStdout(), toEntryMetadataJSON(meta))
+				}
+
+				_, err = fmt.Fprintf(
+					cmd.OutOrStdout(),
+					"Added %s Entry %q (ID: %s)\n",
+					meta.Kind.DisplayName(),
+					meta.Title,
+					meta.ShortID(),
+				)
+				return err
 			})
-			if err != nil {
-				return err
-			}
-
-			if flags.asJSON {
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(toEntryMetadataJSON(out.Metadata))
-			}
-
-			_, err = fmt.Fprintf(
-				cmd.OutOrStdout(),
-				"Added %s Entry %q (ID: %s)\n",
-				kindDisplayName(out.Metadata.Kind),
-				out.Metadata.Title,
-				out.Metadata.ShortID(),
-			)
-			return err
 		},
 	}
 

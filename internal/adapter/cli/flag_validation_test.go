@@ -1,0 +1,84 @@
+package cli_test
+
+import (
+	"bytes"
+	"errors"
+	"testing"
+
+	"github.com/andrewskigar/nook/internal/adapter/cli"
+	"github.com/andrewskigar/nook/internal/domain/entry"
+)
+
+func TestCLI_StrictFlagValidationAndFailFastPreUnlock(t *testing.T) {
+	ctx := t.Context()
+	h := newCLIVaultHarness(t, "master-pass")
+	var out, errOut bytes.Buffer
+
+	// Seed a Secure Note for update fail-fast verification.
+	if err := cli.Execute(ctx, []string{
+		"add", "Recovery", "--kind", "secure-note", "--master-password-stdin", "--secret-stdin",
+	}, h.deps("master-pass\nline-1\n", &out, &errOut, nil, nil)); err != nil {
+		t.Fatalf("seed Secure Note: %v", err)
+	}
+
+	// All of these must fail BEFORE unlocking the Vault or invoking any interactive prompt.
+	preUnlockBadArgs := map[string][]string{
+		"init --passkey-label without --with-passkey": {"init", "--passkey-label", "YubiKey"},
+		"generate -n with --clip":                     {"generate", "--clip", "-n"},
+		"generate -n with --json":                     {"generate", "--json", "-n"},
+		"get whitespace --field":                      {"get", "Recovery", "--field", "   "},
+		"get -n without --field":                      {"get", "Recovery", "-n"},
+		"get -n with --field and --clip":              {"get", "Recovery", "--field", "content", "--clip", "-n"},
+		"add empty --from-file":                       {"add", "N", "--kind", "secure-note", "--from-file", ""},
+		"update whitespace --from-file":               {"update", "Recovery", "--from-file", "   "},
+		"ssh export whitespace explicit path":         {"ssh", "export", "Recovery", "   "},
+	}
+
+	for name, args := range preUnlockBadArgs {
+		t.Run(name, func(t *testing.T) {
+			out.Reset()
+			errOut.Reset()
+			prompted := false
+			guard := &callbackPrompter{onPrompt: func() { prompted = true }}
+			if err := cli.Execute(ctx, args, h.deps("", &out, &errOut, guard, &fakeClipboard{})); err == nil {
+				t.Fatalf("%s: expected error, got nil", name)
+			}
+			if prompted {
+				t.Fatalf("%s: should fail before prompting/unlocking", name)
+			}
+		})
+	}
+
+	// add secure-note with --username/--url fails fast with ErrSecureNoteDisallowsCredentialMetadata BEFORE unlocking.
+	for _, flagArgs := range [][]string{
+		{"add", "BadNote", "--kind", "secure-note", "-u", "alice"},
+		{"add", "BadNote", "--kind", "secure-note", "--url", "https://example.com"},
+	} {
+		out.Reset()
+		errOut.Reset()
+		prompted := false
+		guard := &callbackPrompter{onPrompt: func() { prompted = true }}
+		err := cli.Execute(ctx, flagArgs, h.deps("", &out, &errOut, guard, nil))
+		if !errors.Is(err, entry.ErrSecureNoteDisallowsCredentialMetadata) {
+			t.Fatalf("%v: err = %v, want ErrSecureNoteDisallowsCredentialMetadata", flagArgs, err)
+		}
+		if prompted {
+			t.Fatalf("%v: should fail before unlocking/prompting", flagArgs)
+		}
+	}
+
+	// update secure-note with --username and --prompt-secret fails BEFORE prompting for replacement content.
+	out.Reset()
+	errOut.Reset()
+	prompted := false
+	guard := &callbackPrompter{onPrompt: func() { prompted = true }}
+	err := cli.Execute(ctx, []string{
+		"update", "Recovery", "-u", "alice", "--prompt-secret", "--master-password-stdin",
+	}, h.deps("master-pass\n", &out, &errOut, guard, nil))
+	if !errors.Is(err, entry.ErrSecureNoteDisallowsCredentialMetadata) {
+		t.Fatalf("update secure-note -u --prompt-secret: err = %v, want ErrSecureNoteDisallowsCredentialMetadata", err)
+	}
+	if prompted {
+		t.Fatal("update secure-note -u --prompt-secret should fail before prompting for replacement secret")
+	}
+}

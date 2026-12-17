@@ -2,7 +2,6 @@ package app_test
 
 import (
 	"bytes"
-	"context"
 	"database/sql"
 	"errors"
 	"testing"
@@ -14,7 +13,7 @@ import (
 )
 
 func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	t0 := time.Date(2026, 12, 8, 13, 30, 0, 0, time.UTC)
 	h := newEntryTestHarness(t, t0)
 	sess := h.unlock(t)
@@ -55,8 +54,8 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 			t.Fatalf("expected AddEntry to wipe input SecureNote Content byte %d, got %d", i, b)
 		}
 	}
-	if added.Metadata.Kind != secret.KindSecureNote {
-		t.Fatalf("expected KindSecureNote, got %q", added.Metadata.Kind)
+	if added.Kind != secret.KindSecureNote {
+		t.Fatalf("expected KindSecureNote, got %q", added.Kind)
 	}
 
 	// Raw SQLite inspection: neither title, tags, nor multi-line note content may appear in plaintext on disk.
@@ -67,7 +66,7 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 	defer func() { _ = db.Close() }()
 
 	var metaBlob, secretBlob []byte
-	if err := db.QueryRow(`SELECT meta_ciphertext, secret_ciphertext FROM entries WHERE id = ?`, added.Metadata.ID.String()).Scan(&metaBlob, &secretBlob); err != nil {
+	if err := db.QueryRow(`SELECT meta_ciphertext, secret_ciphertext FROM entries WHERE id = ?`, added.ID.String()).Scan(&metaBlob, &secretBlob); err != nil {
 		t.Fatalf("query raw ciphertexts: %v", err)
 	}
 	for _, needle := range []string{"Vault Recovery Codes", "security", "backup", "recovery-alpha-111", "indented-gamma-333"} {
@@ -78,7 +77,7 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 
 	// ListEntries --kind secure-note returns only the Secure Note without decrypting Secrets.
 	notesList, err := sess.ListEntries(ctx, entry.Filter{Kind: secret.KindSecureNote})
-	if err != nil || len(notesList) != 1 || notesList[0].ID != added.Metadata.ID {
+	if err != nil || len(notesList) != 1 || notesList[0].ID != added.ID {
 		t.Fatalf("expected 1 SecureNote in ListEntries, got %+v err=%v", notesList, err)
 	}
 
@@ -117,10 +116,12 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 	newTitle := "Updated Recovery Codes"
 	rawReplaced := []byte("fresh-line-1\nfresh-line-2")
 	if _, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{
-		Selector: added.Metadata.ShortID(),
+		Selector: added.ShortID(),
 		Title:    &newTitle,
-		Secret: &app.UpdateSecureNoteInput{
-			NewContent: secret.TakeBytes(rawReplaced),
+		Secret: app.SecretChange{
+			Change: secret.SecureNoteChange{
+				NewContent: secret.TakeBytes(rawReplaced),
+			},
 		},
 	}); err != nil {
 		t.Fatalf("UpdateEntry SecureNote failed: %v", err)

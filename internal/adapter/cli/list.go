@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"bufio"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,20 +10,20 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 type listFlags struct {
-	kind                string
-	tag                 string
-	search              string
-	archived            bool
-	trashed             bool
-	all                 bool
-	asJSON              bool
-	passwordStdin       bool
-	masterPasswordStdin bool
+	unlockFlags
+	kind     string
+	tag      string
+	search   string
+	archived bool
+	trashed  bool
+	all      bool
+	asJSON   bool
 }
 
 func newListCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
@@ -81,31 +79,22 @@ func newListCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				filter.Status = entry.StatusTrashed
 			}
 
-			stdinBuf := bufio.NewReader(deps.In)
-			masterFromStdin := flags.passwordStdin || flags.masterPasswordStdin
-
-			sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, stdinBuf, masterFromStdin)
-			if err != nil {
-				return err
-			}
-			defer func() {
-				_ = sess.Close()
-			}()
-
-			entries, err := sess.ListEntries(cmd.Context(), filter)
-			if err != nil {
-				return err
-			}
-
-			if flags.asJSON {
-				rows := make([]entryMetadataJSON, 0, len(entries))
-				for _, m := range entries {
-					rows = append(rows, toEntryMetadataJSON(m))
+			return withVaultSession(cmd.Context(), deps, rootOpts, cmd.InOrStdin(), flags.fromStdin(), func(sess *app.VaultSession) error {
+				entries, err := sess.ListEntries(cmd.Context(), filter)
+				if err != nil {
+					return err
 				}
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(rows)
-			}
 
-			return writeEntriesTable(cmd.OutOrStdout(), entries)
+				if flags.asJSON {
+					rows := make([]entryMetadataJSON, 0, len(entries))
+					for _, m := range entries {
+						rows = append(rows, toEntryMetadataJSON(m))
+					}
+					return writeJSON(cmd.OutOrStdout(), rows)
+				}
+
+				return writeEntriesTable(cmd.OutOrStdout(), entries)
+			})
 		},
 	}
 
@@ -117,8 +106,7 @@ func newListCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	f.BoolVar(&flags.trashed, "trashed", false, "List only Trashed Entries")
 	f.BoolVarP(&flags.all, "all", "a", false, "List Active, Archived, and Trashed Entries together")
 	f.BoolVar(&flags.asJSON, "json", false, "Emit matching Entry Metadata summaries as a JSON array")
-	f.BoolVar(&flags.passwordStdin, "password-stdin", false, "Read Master Password from standard input")
-	f.BoolVar(&flags.masterPasswordStdin, "master-password-stdin", false, "Read Master Password from standard input")
+	flags.bind(f)
 
 	return cmd
 }
