@@ -21,7 +21,7 @@ type Config struct {
 }
 
 // Nook is the top-level application module owning standalone secret generation, Vault lifecycle,
-// Key Slot authentication/rotation, and opening unlocked Vault Sessions.
+// Key Slot authentication/rotation, opening unlocked Vault Sessions, and running commands with Secret References.
 type Nook struct {
 	store         VaultStore
 	crypto        VaultCrypto

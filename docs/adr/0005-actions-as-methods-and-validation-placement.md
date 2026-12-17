@@ -1,6 +1,6 @@
 # Actions are methods with one shape, and each layer validates what only it can know
 
-Every use case is an action: a method on `app.Nook`, or on `app.VaultSession` when it needs an unlocked Vault, that takes a context and one input struct and returns one result. Each action has its own file. Commands check that a request is well formed, actions decide whether it is allowed right now, and the domain decides whether it can ever be valid. This keeps business rules out of driving adapters, so a GUI or HTTP adapter can call the same actions, without a constructor, struct, and wiring entry per use case.
+Every use case is an action: a method on `app.Nook`, or on `app.VaultSession` when it needs an unlocked Vault, that takes a context and at most one input struct and returns one result. Each action has its own file. Commands check that a request is well formed, actions decide whether it is allowed right now, and the domain decides whether it can ever be valid. This keeps business rules out of driving adapters, so a GUI or HTTP adapter can call the same actions, without a constructor, struct, and wiring entry per use case.
 
 ## Considered Options
 

@@ -118,7 +118,7 @@ func resolveUnlockInput(
 }
 
 // resolveUnlockCredential returns the Unlock Credential the user chose: a Passkey (via --passkey, --passkey-slot or
-// NOOK_UNLOCK=passkey), otherwise a Master Password read from stdin or prompted for. The receiving Action zeroes it.
+// NOOK_UNLOCK=passkey), otherwise a Master Password read from stdin or prompted for. The receiving action zeroes it.
 func resolveUnlockCredential(ctx context.Context, deps Dependencies, rootOpts *rootOptions, stdin io.Reader, masterFromStdin bool) (app.UnlockCredential, error) {
 	usePasskey, passkeySelector, err := resolveUnlockPreference(rootOpts, deps.Getenv, masterFromStdin)
 	if err != nil {

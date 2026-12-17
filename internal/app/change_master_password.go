@@ -18,7 +18,7 @@ type ChangeMasterPasswordInput struct {
 	Label             string
 }
 
-// ChangeMasterPasswordOutput reports the replaced Master Password Key Slot.
+// ChangeMasterPasswordOutput reports the Key Slot of the new Master Password.
 type ChangeMasterPasswordOutput struct {
 	KeySlot vault.KeySlotSummary
 	// ShortMasterPassword advises that the new Master Password is shorter than recommended.
