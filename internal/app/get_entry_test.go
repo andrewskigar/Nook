@@ -21,8 +21,8 @@ func TestGetEntry_RotationHistoryOnlyWhenAskedAndOnlyForKindsThatKeepIt(t *testi
 		t.Fatalf("add Login: %v", err)
 	}
 	if _, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{
-		Selector: "GitHub",
-		Secret:   &app.UpdateLoginInput{NewPassword: app.ExplicitPassword{Value: secret.NewString("pw-2")}},
+		Selector:      "GitHub",
+		RequestSecret: supply(&app.UpdateLoginInput{NewPassword: app.ExplicitPassword{Value: secret.NewString("pw-2")}}),
 	}); err != nil {
 		t.Fatalf("rotate: %v", err)
 	}

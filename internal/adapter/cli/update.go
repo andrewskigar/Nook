@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -8,7 +9,6 @@ import (
 
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/entry"
-	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 type updateFlags struct {
@@ -81,31 +81,19 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				in.Tags = new([]string{})
 			}
 
-			if in.Title == nil && in.Username == nil && in.PrimaryURL == nil && in.Tags == nil && !plan.hasSecretChange {
-				return app.ErrNoUpdateFields
+			if plan.hasSecretChange {
+				in.RequestSecret = func(ctx context.Context, target entry.Metadata) (app.UpdateSecretInput, error) {
+					if err := plan.validateForKind(target.Kind, now); err != nil {
+						return nil, err
+					}
+					return plan.acquireUpdateSecret(ctx, target.Kind, cmd.InOrStdin(), deps.Prompter)
+				}
+			}
+			if err := in.Validate(); err != nil {
+				return err
 			}
 
 			return withVaultSession(cmd.Context(), deps, rootOpts, cmd.InOrStdin(), plan.masterFromStdin, func(sess *app.VaultSession) error {
-				matchedMeta, err := sess.ResolveActiveEntry(cmd.Context(), in.Selector)
-				if err != nil {
-					return err
-				}
-				in.EntryID = matchedMeta.ID
-
-				if matchedMeta.Kind == secret.KindSecureNote && (in.Username != nil || in.PrimaryURL != nil) {
-					return entry.ErrSecureNoteDisallowsCredentialMetadata
-				}
-				if err := plan.validateForKind(matchedMeta.Kind, now); err != nil {
-					return err
-				}
-
-				secretIn, cleanup, err := plan.acquireUpdateSecret(cmd.Context(), matchedMeta.Kind, cmd.InOrStdin(), deps.Prompter)
-				if err != nil {
-					return err
-				}
-				defer cleanup()
-				in.Secret = secretIn
-
 				meta, err := sess.UpdateEntry(cmd.Context(), in)
 				if err != nil {
 					return err

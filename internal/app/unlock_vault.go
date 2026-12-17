@@ -31,7 +31,7 @@ func (n *Nook) UnlockVault(ctx context.Context, in UnlockVaultInput) (*VaultSess
 	}
 
 	return &VaultSession{
-		unlockedVault: &unlockedVault{store: sessStore, cipher: cipher},
+		vault:         &unlockedVault{store: sessStore, cipher: cipher},
 		sshCodec:      n.sshCodec,
 		identityFiles: n.identityFiles,
 		entropy:       n.entropy,

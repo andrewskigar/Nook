@@ -8,7 +8,6 @@ import (
 
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/id"
-	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
@@ -219,19 +218,15 @@ func (o entryOpener) LoadMetadata(ctx context.Context, entryID id.UUID) (entry.M
 }
 
 func (o entryOpener) OpenEntry(ctx context.Context, meta entry.Metadata) (*entry.Entry, error) {
-	sec, err := o.loadSecret(ctx, meta.ID)
+	blob, err := o.rows.LoadSecretCiphertext(ctx, meta.ID)
+	if err != nil {
+		return nil, translateEntryNotFound(meta.ID, err)
+	}
+	sec, err := o.cipher.OpenSecret(meta.ID, blob)
 	if err != nil {
 		return nil, err
 	}
 	return entry.Rehydrate(meta, sec)
-}
-
-func (o entryOpener) loadSecret(ctx context.Context, entryID id.UUID) (secret.Value, error) {
-	blob, err := o.rows.LoadSecretCiphertext(ctx, entryID)
-	if err != nil {
-		return nil, translateEntryNotFound(entryID, err)
-	}
-	return o.cipher.OpenSecret(entryID, blob)
 }
 
 func translateEntryNotFound(entryID id.UUID, err error) error {

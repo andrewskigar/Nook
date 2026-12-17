@@ -237,8 +237,11 @@ func TestNookAndVaultSession_NilAndCancelledContextGuards(t *testing.T) {
 	if err := nilSess.Close(); err != nil {
 		t.Fatalf("nil Close should succeed, got %v", err)
 	}
-	if _, err := nilSess.ResolveActiveEntry(t.Context(), "x"); err == nil {
-		t.Fatal("expected error on nil session ResolveActiveEntry")
+	if _, err := nilSess.AddEntry(t.Context(), app.AddEntryInput{Title: "x"}); err == nil {
+		t.Fatal("expected error on nil session AddEntry")
+	}
+	if _, err := nilSess.UpdateEntry(t.Context(), app.UpdateEntryInput{Selector: "x", Title: new("y")}); err == nil {
+		t.Fatal("expected error on nil session UpdateEntry")
 	}
 	if _, err := nilSess.GetEntry(t.Context(), app.GetEntryInput{Selector: "x"}); err == nil {
 		t.Fatal("expected error on nil session GetEntry")

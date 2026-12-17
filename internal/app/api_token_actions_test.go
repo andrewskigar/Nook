@@ -76,8 +76,8 @@ func TestAPITokenActions_AddGetRotateExpiryClearingFiveHistoryCapAndSQLiteOpacit
 	// Cross-kind update guard: applying Login update to an API Token fails with ErrKindMismatch.
 	badNotes := "wrong-kind"
 	if _, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{
-		Selector: "GitHub CI PAT",
-		Secret:   &app.UpdateLoginInput{Notes: &badNotes},
+		Selector:      "GitHub CI PAT",
+		RequestSecret: supply(&app.UpdateLoginInput{Notes: &badNotes}),
 	}); !errors.Is(err, entry.ErrKindMismatch) {
 		t.Fatalf("expected ErrKindMismatch, got %v", err)
 	}
@@ -86,11 +86,11 @@ func TestAPITokenActions_AddGetRotateExpiryClearingFiveHistoryCapAndSQLiteOpacit
 	h.clock.now = t0.Add(1 * time.Hour)
 	if _, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{
 		Selector: "GitHub CI PAT",
-		Secret: app.SecretChange{
+		RequestSecret: supply(app.SecretChange{
 			Change: secret.APITokenChange{
 				NewToken: secret.NewString("ghp_secret_token_1"),
 			},
-		},
+		}),
 	}); err != nil {
 		t.Fatalf("rotation 1 failed: %v", err)
 	}
@@ -118,8 +118,8 @@ func TestAPITokenActions_AddGetRotateExpiryClearingFiveHistoryCapAndSQLiteOpacit
 			upd.ExpiresAt = &futureExp
 		}
 		if _, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{
-			Selector: "GitHub CI PAT",
-			Secret:   app.SecretChange{Change: upd},
+			Selector:      "GitHub CI PAT",
+			RequestSecret: supply(app.SecretChange{Change: upd}),
 		}); err != nil {
 			t.Fatalf("rotation %d failed: %v", i, err)
 		}

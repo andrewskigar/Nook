@@ -165,9 +165,12 @@ func TestVaultSession_PanicDuringMutatingActionDoesNotBlockClose(t *testing.T) {
 				Secret: &app.AddSecureNoteInput{Content: secret.NewString("note")},
 			})
 		},
-		"ArchiveEntry":  func(s *app.VaultSession) { _, _ = s.ArchiveEntry(ctx, target) },
-		"TrashEntry":    func(s *app.VaultSession) { _, _ = s.TrashEntry(ctx, target) },
-		"RestoreEntry":  func(s *app.VaultSession) { _, _ = s.RestoreEntry(ctx, target) },
+		"ArchiveEntry": func(s *app.VaultSession) { _, _ = s.ArchiveEntry(ctx, target) },
+		"TrashEntry":   func(s *app.VaultSession) { _, _ = s.TrashEntry(ctx, target) },
+		"RestoreEntry": func(s *app.VaultSession) { _, _ = s.RestoreEntry(ctx, target) },
+		"UpdateEntry": func(s *app.VaultSession) {
+			_, _ = s.UpdateEntry(ctx, app.UpdateEntryInput{Selector: "x", Title: new("y")})
+		},
 		"PurgeEntries":  func(s *app.VaultSession) { _, _ = s.PurgeEntries(ctx, app.PurgeEntriesInput{Selector: "x"}) },
 		"RemoveKeySlot": func(s *app.VaultSession) { _, _ = s.RemoveKeySlot(ctx, app.RemoveKeySlotInput{Selector: "x"}) },
 	} {
@@ -294,6 +297,29 @@ func TestMutatingActions_SessionClosedWhileAskingChangesNothing(t *testing.T) {
 		}
 		if all, err := h.unlock(t).ListEntries(ctx, entry.Filter{AllStatuses: true}); err != nil || len(all) != 0 {
 			t.Fatalf("expected no Entry added, got %d (err=%v)", len(all), err)
+		}
+	})
+
+	t.Run("UpdateEntry during Secret prompt", func(t *testing.T) {
+		ctx := t.Context()
+		h := newEntryTestHarness(t, time.Date(2026, 12, 17, 11, 30, 0, 0, time.UTC))
+		sess := h.unlock(t)
+		addLogin(t, sess, "GitHub")
+		raw := []byte("pw-late")
+		_, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{
+			Selector: "GitHub",
+			Title:    new("Renamed"),
+			RequestSecret: func(context.Context, entry.Metadata) (app.UpdateSecretInput, error) {
+				closeWhileAsking(t, sess)
+				return newPassword(raw), nil
+			},
+		})
+		if !errors.Is(err, app.ErrSessionClosed) {
+			t.Fatalf("err = %v, want ErrSessionClosed", err)
+		}
+		requireWiped(t, raw)
+		if metas, err := h.unlock(t).ListEntries(ctx, entry.Filter{}); err != nil || len(metas) != 1 || metas[0].Title != "GitHub" {
+			t.Fatalf("expected the Entry unchanged, got %+v (err=%v)", metas, err)
 		}
 	})
 
