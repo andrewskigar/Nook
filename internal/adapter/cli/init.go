@@ -10,7 +10,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/andrewskigar/nook/internal/app"
-	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
@@ -66,7 +65,6 @@ func newInitCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				return err
 			}
 			defer masterPw.Zero()
-			shortMasterPw := vault.IsShortMasterPassword(masterPw)
 
 			out, err := deps.App.InitVault(cmd.Context(), app.InitVaultInput{
 				Path:           vaultPath,
@@ -78,7 +76,7 @@ func newInitCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if shortMasterPw {
+			if out.ShortMasterPassword {
 				warnShortMasterPassword(cmd.ErrOrStderr())
 			}
 
@@ -128,17 +126,9 @@ func newInitCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	return cmd
 }
 
-func acquireNewMasterPassword(ctx context.Context, deps Dependencies, stdin io.Reader, fromStdin bool) (*secret.Bytes, error) {
+func acquireNewMasterPassword(ctx context.Context, deps Dependencies, stdin io.Reader, fromStdin bool) (vault.MasterPassword, error) {
 	if fromStdin {
-		pw, err := readSecretLine(stdin)
-		if err != nil {
-			return nil, err
-		}
-		if err := vault.ValidateMasterPassword(pw); err != nil {
-			pw.Zero()
-			return nil, err
-		}
-		return pw, nil
+		return readMasterPassword(stdin)
 	}
 	return promptConfirmedMasterPassword(ctx, deps.Prompter, "Enter Master Password: ", "Confirm Master Password: ")
 }

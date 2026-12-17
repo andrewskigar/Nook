@@ -11,6 +11,7 @@ import (
 	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/vault/vaulttest"
 )
 
 func fastTestArgon2() vault.Argon2Params {
@@ -35,7 +36,7 @@ func TestEnvelope_WrapAndUnwrapMasterPasswordSlotRoundTrip(t *testing.T) {
 	}
 	defer vaultKey.Zero()
 
-	masterPw := secret.NewString("correct-horse-battery-staple")
+	masterPw := vaulttest.MasterPassword("correct-horse-battery-staple")
 	defer masterPw.Zero()
 
 	slot, err := env.WrapMasterPasswordSlot(header, vaultKey, masterPw, "Master Password", now)
@@ -65,7 +66,7 @@ func TestEnvelope_RejectsWrongPasswordCiphertextTamperingAndAADMismatch(t *testi
 	header, _ := vault.NewHeader(now, rand.Reader)
 	vaultKey, _ := vault.NewVaultKey(rand.Reader)
 	defer vaultKey.Zero()
-	masterPw := secret.NewString("my-strong-master-password")
+	masterPw := vaulttest.MasterPassword("my-strong-master-password")
 	defer masterPw.Zero()
 
 	slot, err := env.WrapMasterPasswordSlot(header, vaultKey, masterPw, "Master Password", now)
@@ -73,7 +74,7 @@ func TestEnvelope_RejectsWrongPasswordCiphertextTamperingAndAADMismatch(t *testi
 		t.Fatalf("wrap slot: %v", err)
 	}
 
-	wrongPw := secret.NewString("wrong-master-password")
+	wrongPw := vaulttest.MasterPassword("wrong-master-password")
 	defer wrongPw.Zero()
 	if _, err := env.UnwrapMasterPasswordSlot(header, slot, wrongPw); !errors.Is(err, crypto.ErrAuthenticationFailed) {
 		t.Fatalf("expected ErrAuthenticationFailed for wrong password, got %v", err)

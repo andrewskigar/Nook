@@ -11,8 +11,8 @@ import (
 	"github.com/andrewskigar/nook/internal/adapter/crypto"
 	"github.com/andrewskigar/nook/internal/adapter/sqlite"
 	"github.com/andrewskigar/nook/internal/app"
-	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/vault/vaulttest"
 )
 
 type fixedClock struct {
@@ -42,7 +42,7 @@ func TestInitVault_CreatesEncryptedVaultAndZeroesMasterPassword(t *testing.T) {
 
 	vaultPath := filepath.Join(t.TempDir(), "sub", "vault.nook")
 	rawPasswordBuf := []byte("correct-horse-battery-staple")
-	masterPw := secret.TakeBytes(rawPasswordBuf)
+	masterPw := vaulttest.TakeMasterPassword(rawPasswordBuf)
 
 	out, err := nook.InitVault(t.Context(), app.InitVaultInput{
 		Path:           vaultPath,
@@ -73,7 +73,7 @@ func TestInitVault_CreatesEncryptedVaultAndZeroesMasterPassword(t *testing.T) {
 		t.Fatalf("persisted metadata did not match output: header=%+v slots=%+v", header, slots)
 	}
 
-	verifyPw := secret.NewString("correct-horse-battery-staple")
+	verifyPw := vaulttest.MasterPassword("correct-horse-battery-staple")
 	defer verifyPw.Zero()
 	unwrappedKey, err := env.UnwrapMasterPasswordSlot(header, slots[0], verifyPw)
 	if err != nil {
@@ -92,7 +92,7 @@ func TestInitVault_RejectsEmptyPasswordBeforeCreatingFileAndRefusesOverwrite(t *
 	vaultPath := filepath.Join(t.TempDir(), "vault.nook")
 	_, err := nook.InitVault(t.Context(), app.InitVaultInput{
 		Path:           vaultPath,
-		MasterPassword: secret.NewString(""),
+		MasterPassword: vault.MasterPassword{},
 	})
 	if !errors.Is(err, vault.ErrEmptyMasterPassword) {
 		t.Fatalf("expected ErrEmptyMasterPassword, got %v", err)
@@ -103,7 +103,7 @@ func TestInitVault_RejectsEmptyPasswordBeforeCreatingFileAndRefusesOverwrite(t *
 
 	firstOut, err := nook.InitVault(t.Context(), app.InitVaultInput{
 		Path:           vaultPath,
-		MasterPassword: secret.NewString("first-password"),
+		MasterPassword: vaulttest.MasterPassword("first-password"),
 	})
 	if err != nil {
 		t.Fatalf("first InitVault failed: %v", err)
@@ -111,7 +111,7 @@ func TestInitVault_RejectsEmptyPasswordBeforeCreatingFileAndRefusesOverwrite(t *
 
 	_, err = nook.InitVault(t.Context(), app.InitVaultInput{
 		Path:           vaultPath,
-		MasterPassword: secret.NewString("second-password"),
+		MasterPassword: vaulttest.MasterPassword("second-password"),
 	})
 	if !errors.Is(err, vault.ErrVaultAlreadyExists) {
 		t.Fatalf("expected ErrVaultAlreadyExists on second InitVault, got %v", err)

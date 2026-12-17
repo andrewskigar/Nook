@@ -17,6 +17,7 @@ import (
 	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/vault/vaulttest"
 )
 
 // panickingStore opens real sessions that panic on reads, standing in for a bug below an action. Secret and Key Slot
@@ -78,7 +79,7 @@ func assertPanicLeavesVaultUsable(t *testing.T, h entryTestHarness, nook *app.No
 	t.Helper()
 	sess, err := nook.UnlockVault(t.Context(), app.UnlockVaultInput{
 		Path:       h.vaultPath,
-		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-secret-123")},
+		Credential: app.MasterPasswordCredential{Password: vaulttest.MasterPassword("master-secret-123")},
 	})
 	if err != nil {
 		t.Fatalf("UnlockVault: %v", err)
@@ -329,7 +330,7 @@ func TestMutatingActions_SessionClosedWhileAskingChangesNothing(t *testing.T) {
 		nook := app.New(app.Config{Store: h.store, Crypto: h.env, Passkeys: passkeys, Clock: h.clock})
 		if _, err := nook.AddPasskeySlot(ctx, app.AddPasskeySlotInput{
 			Path:       h.vaultPath,
-			Credential: app.MasterPasswordCredential{Password: secret.NewString("master-secret-123")},
+			Credential: app.MasterPasswordCredential{Password: vaulttest.MasterPassword("master-secret-123")},
 			Label:      "Spare",
 		}); err != nil {
 			t.Fatalf("AddPasskeySlot: %v", err)

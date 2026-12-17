@@ -8,14 +8,13 @@ import (
 	"time"
 
 	"github.com/andrewskigar/nook/internal/domain/id"
-	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
 // InitVaultInput holds the target Vault path, Master Password, and optional Passkey enrollment parameters.
 type InitVaultInput struct {
 	Path           string
-	MasterPassword *secret.Bytes
+	MasterPassword vault.MasterPassword
 	SlotLabel      string
 	EnrollPasskey  bool
 	PasskeyLabel   string
@@ -28,9 +27,11 @@ type InitVaultOutput struct {
 	PasskeySlotID *id.UUID
 	Path          string
 	CreatedAt     time.Time
+	// ShortMasterPassword advises that the Master Password is shorter than recommended.
+	ShortMasterPassword bool
 }
 
-// InitVault validates the Master Password, verifies no Vault already exists at Path before running KDF
+// InitVault verifies no Vault already exists at Path before running KDF
 // or hardware Passkey enrollment, generates and wraps a fresh 256-bit Vault Key, and persists the new Vault.
 func (n *Nook) InitVault(ctx context.Context, in InitVaultInput) (InitVaultOutput, error) {
 	defer in.MasterPassword.Zero()
@@ -41,9 +42,6 @@ func (n *Nook) InitVault(ctx context.Context, in InitVaultInput) (InitVaultOutpu
 	path := strings.TrimSpace(in.Path)
 	if path == "" {
 		return InitVaultOutput{}, errors.New("vault path is required")
-	}
-	if err := vault.ValidateMasterPassword(in.MasterPassword); err != nil {
-		return InitVaultOutput{}, err
 	}
 
 	// Refuse an existing Vault path up front so --with-passkey never strands an orphaned credential on an authenticator.
@@ -88,10 +86,11 @@ func (n *Nook) InitVault(ctx context.Context, in InitVaultInput) (InitVaultOutpu
 	}
 
 	return InitVaultOutput{
-		VaultID:       header.ID,
-		KeySlotID:     pwSlot.ID,
-		PasskeySlotID: passkeySlotID,
-		Path:          path,
-		CreatedAt:     header.CreatedAt,
+		VaultID:             header.ID,
+		KeySlotID:           pwSlot.ID,
+		PasskeySlotID:       passkeySlotID,
+		Path:                path,
+		CreatedAt:           header.CreatedAt,
+		ShortMasterPassword: in.MasterPassword.IsShort(),
 	}, nil
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/vault/vaulttest"
 )
 
 func TestStore_CreatesWALVaultWithSchemaVersionAndPersistsHeaderAndKeySlot(t *testing.T) {
@@ -37,7 +38,7 @@ func TestStore_CreatesWALVaultWithSchemaVersionAndPersistsHeaderAndKeySlot(t *te
 		t.Fatalf("new vault key: %v", err)
 	}
 	defer vaultKey.Zero()
-	masterPw := secret.NewString("correct-horse-battery-staple")
+	masterPw := vaulttest.MasterPassword("correct-horse-battery-staple")
 	defer masterPw.Zero()
 
 	slot, err := env.WrapMasterPasswordSlot(header, vaultKey, masterPw, "Master Password", now)
@@ -145,7 +146,7 @@ func TestStoreAndSession_AddReplaceListAndRemoveKeySlotsWithLockoutGuard(t *test
 	vaultKey, _ := vault.NewVaultKey(rand.Reader)
 	defer vaultKey.Zero()
 
-	pw1 := secret.NewString("master-pw-1")
+	pw1 := vaulttest.MasterPassword("master-pw-1")
 	defer pw1.Zero()
 	slot1, err := env.WrapMasterPasswordSlot(header, vaultKey, pw1, "Master Password", now)
 	if err != nil {
@@ -169,7 +170,7 @@ func TestStoreAndSession_AddReplaceListAndRemoveKeySlotsWithLockoutGuard(t *test
 	}
 
 	// Replace Master Password slot with a new password; verify old slot is replaced cleanly.
-	pw2 := secret.NewString("master-pw-2")
+	pw2 := vaulttest.MasterPassword("master-pw-2")
 	defer pw2.Zero()
 	rotatedSlot, err := env.WrapMasterPasswordSlot(header, vaultKey, pw2, "Master Password", now.Add(time.Minute))
 	if err != nil {
@@ -180,7 +181,7 @@ func TestStoreAndSession_AddReplaceListAndRemoveKeySlotsWithLockoutGuard(t *test
 	}
 
 	// Add a second backup slot, verify Session.ListKeySlots returns both, then remove the backup slot.
-	pwBackup := secret.NewString("backup-pw")
+	pwBackup := vaulttest.MasterPassword("backup-pw")
 	defer pwBackup.Zero()
 	backupSlot, err := env.WrapMasterPasswordSlot(header, vaultKey, pwBackup, "Backup Slot", now.Add(2*time.Minute))
 	if err != nil {
@@ -221,7 +222,7 @@ func TestStore_PersistsPasskeySlotAndPreservesItDuringPasswordRotation(t *testin
 	vaultKey, _ := vault.NewVaultKey(rand.Reader)
 	defer vaultKey.Zero()
 
-	pwSlot, err := env.WrapMasterPasswordSlot(header, vaultKey, secret.NewString("pw-1"), "Master Password", now)
+	pwSlot, err := env.WrapMasterPasswordSlot(header, vaultKey, vaulttest.MasterPassword("pw-1"), "Master Password", now)
 	if err != nil {
 		t.Fatalf("wrap pwSlot: %v", err)
 	}
@@ -249,7 +250,7 @@ func TestStore_PersistsPasskeySlotAndPreservesItDuringPasswordRotation(t *testin
 	}
 
 	// Rotating Master Password must leave the Passkey KeySlot intact!
-	rotatedPwSlot, _ := env.WrapMasterPasswordSlot(header, vaultKey, secret.NewString("pw-2"), "Master Password", now.Add(time.Minute))
+	rotatedPwSlot, _ := env.WrapMasterPasswordSlot(header, vaultKey, vaulttest.MasterPassword("pw-2"), "Master Password", now.Add(time.Minute))
 	if err := store.ReplaceMasterPasswordSlot(ctx, vaultPath, rotatedPwSlot); err != nil {
 		t.Fatalf("ReplaceMasterPasswordSlot: %v", err)
 	}

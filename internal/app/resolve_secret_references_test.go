@@ -17,6 +17,7 @@ import (
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/vault/vaulttest"
 )
 
 func TestResolveSecretReferences_ActiveDedupExpiryAndInactiveRejection(t *testing.T) {
@@ -193,7 +194,7 @@ func TestExportSSHKey_DefaultFilenamesAndValidationGuards(t *testing.T) {
 	noWriterNook := app.New(app.Config{Store: h.store, Crypto: h.env, Clock: h.clock})
 	noWriterSess, err := noWriterNook.UnlockVault(ctx, app.UnlockVaultInput{
 		Path:       h.vaultPath,
-		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-secret-123")},
+		Credential: app.MasterPasswordCredential{Password: vaulttest.MasterPassword("master-secret-123")},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -226,10 +227,10 @@ func TestNookAndVaultSession_NilAndCancelledContextGuards(t *testing.T) {
 	}
 
 	unconfigured := app.New(app.Config{})
-	if _, err := unconfigured.InitVault(t.Context(), app.InitVaultInput{Path: "v.nook", MasterPassword: secret.NewString("pw")}); err == nil {
+	if _, err := unconfigured.InitVault(t.Context(), app.InitVaultInput{Path: "v.nook", MasterPassword: vaulttest.MasterPassword("pw")}); err == nil {
 		t.Fatal("expected error on unconfigured InitVault")
 	}
-	if _, err := unconfigured.UnlockVault(t.Context(), app.UnlockVaultInput{Path: "v.nook", Credential: app.MasterPasswordCredential{Password: secret.NewString("pw")}}); err == nil {
+	if _, err := unconfigured.UnlockVault(t.Context(), app.UnlockVaultInput{Path: "v.nook", Credential: app.MasterPasswordCredential{Password: vaulttest.MasterPassword("pw")}}); err == nil {
 		t.Fatal("expected error on unconfigured UnlockVault")
 	}
 

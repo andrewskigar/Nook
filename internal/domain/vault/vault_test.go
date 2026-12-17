@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/andrewskigar/nook/internal/domain/id"
-	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
@@ -39,27 +38,6 @@ func TestNewVaultKeyAndHeaderAndMasterPasswordValidation(t *testing.T) {
 	defer vk.Zero()
 	if vk.Len() != vault.VaultKeyLength {
 		t.Fatalf("expected %d-byte Vault Key, got %d", vault.VaultKeyLength, vk.Len())
-	}
-
-	if err := vault.ValidateMasterPassword(nil); !errors.Is(err, vault.ErrEmptyMasterPassword) {
-		t.Fatalf("expected ErrEmptyMasterPassword for nil password, got %v", err)
-	}
-	empty := secret.NewString("")
-	if err := vault.ValidateMasterPassword(empty); !errors.Is(err, vault.ErrEmptyMasterPassword) {
-		t.Fatalf("expected ErrEmptyMasterPassword for empty password, got %v", err)
-	}
-	valid := secret.NewString("correct-horse-battery-staple")
-	defer valid.Zero()
-	if err := vault.ValidateMasterPassword(valid); err != nil {
-		t.Fatalf("expected valid master password, got %v", err)
-	}
-	if vault.IsShortMasterPassword(valid) {
-		t.Fatal("expected 28-char master password not to be flagged as short")
-	}
-	short := secret.NewString("short-pw")
-	defer short.Zero()
-	if !vault.IsShortMasterPassword(short) {
-		t.Fatal("expected 8-char master password to be flagged as short")
 	}
 }
 

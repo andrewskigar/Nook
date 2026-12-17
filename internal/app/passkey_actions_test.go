@@ -16,6 +16,7 @@ import (
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/vault/vaulttest"
 )
 
 type fakePasskeyProvider struct {
@@ -86,7 +87,7 @@ func TestPasskeyActions_InitWithPasskeyMultiPasskeySelectionRevocationLockoutAnd
 	// 1. InitVault with --with-passkey creates both Master Password KeySlot and initial Passkey KeySlot!
 	initOut, err := nook.InitVault(ctx, app.InitVaultInput{
 		Path:           vaultPath,
-		MasterPassword: secret.NewString("master-pw-1"),
+		MasterPassword: vaulttest.MasterPassword("master-pw-1"),
 		EnrollPasskey:  true,
 		PasskeyLabel:   "Windows Hello",
 	})
@@ -100,7 +101,7 @@ func TestPasskeyActions_InitWithPasskeyMultiPasskeySelectionRevocationLockoutAnd
 	// Add an Entry while unlocked via Master Password.
 	pwSess, err := nook.UnlockVault(ctx, app.UnlockVaultInput{
 		Path:       vaultPath,
-		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-pw-1")},
+		Credential: app.MasterPasswordCredential{Password: vaulttest.MasterPassword("master-pw-1")},
 	})
 	if err != nil {
 		t.Fatalf("UnlockVault via Master Password: %v", err)
@@ -196,7 +197,7 @@ func TestPasskeyActions_InitWithPasskeyMultiPasskeySelectionRevocationLockoutAnd
 	beforeEnrollCount := passkeys.counter
 	if _, err := nook.InitVault(ctx, app.InitVaultInput{
 		Path:           vaultPath,
-		MasterPassword: secret.NewString("master-pw-dup"),
+		MasterPassword: vaulttest.MasterPassword("master-pw-dup"),
 		EnrollPasskey:  true,
 		PasskeyLabel:   "Should Not Enroll",
 	}); !errors.Is(err, vault.ErrVaultAlreadyExists) {

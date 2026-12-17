@@ -14,6 +14,7 @@ import (
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/vault/vaulttest"
 )
 
 func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *testing.T) {
@@ -36,7 +37,7 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 	vaultPath := filepath.Join(t.TempDir(), "vault.nook")
 	initOut, err := nook.InitVault(ctx, app.InitVaultInput{
 		Path:           vaultPath,
-		MasterPassword: secret.NewString("old-master-pw"),
+		MasterPassword: vaulttest.MasterPassword("old-master-pw"),
 	})
 	if err != nil {
 		t.Fatalf("InitVault: %v", err)
@@ -45,7 +46,7 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 	// Seed an Entry before rotating the Master Password.
 	sess1, err := nook.UnlockVault(ctx, app.UnlockVaultInput{
 		Path:       vaultPath,
-		Credential: app.MasterPasswordCredential{Password: secret.NewString("old-master-pw")},
+		Credential: app.MasterPasswordCredential{Password: vaulttest.MasterPassword("old-master-pw")},
 	})
 	if err != nil {
 		t.Fatalf("UnlockVault 1: %v", err)
@@ -89,8 +90,8 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 	// 2. Wrong current password fails ChangeMasterPassword cleanly.
 	if _, err := nook.ChangeMasterPassword(ctx, app.ChangeMasterPasswordInput{
 		Path:              vaultPath,
-		Credential:        app.MasterPasswordCredential{Password: secret.NewString("wrong-current-pw")},
-		NewMasterPassword: secret.NewString("new-master-pw"),
+		Credential:        app.MasterPasswordCredential{Password: vaulttest.MasterPassword("wrong-current-pw")},
+		NewMasterPassword: vaulttest.MasterPassword("new-master-pw"),
 	}); !errors.Is(err, app.ErrInvalidUnlockCredential) {
 		t.Fatalf("expected ErrInvalidUnlockCredential on wrong current password, got %v", err)
 	}
@@ -101,8 +102,8 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 	rawNew := []byte("new-master-pw")
 	rotOut, err := nook.ChangeMasterPassword(ctx, app.ChangeMasterPasswordInput{
 		Path:              vaultPath,
-		Credential:        app.MasterPasswordCredential{Password: secret.TakeBytes(rawCur)},
-		NewMasterPassword: secret.TakeBytes(rawNew),
+		Credential:        app.MasterPasswordCredential{Password: vaulttest.TakeMasterPassword(rawCur)},
+		NewMasterPassword: vaulttest.TakeMasterPassword(rawNew),
 	})
 	if err != nil {
 		t.Fatalf("ChangeMasterPassword failed: %v", err)
@@ -117,14 +118,14 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 			t.Fatalf("expected NewMasterPassword byte %d zeroed, got %d", i, b)
 		}
 	}
-	if rotOut.ID == initOut.KeySlotID {
+	if rotOut.KeySlot.ID == initOut.KeySlotID {
 		t.Fatal("expected rotated Master Password KeySlot to receive a fresh SlotID and salt")
 	}
 
 	// Old Master Password must immediately fail!
 	if _, err := nook.UnlockVault(ctx, app.UnlockVaultInput{
 		Path:       vaultPath,
-		Credential: app.MasterPasswordCredential{Password: secret.NewString("old-master-pw")},
+		Credential: app.MasterPasswordCredential{Password: vaulttest.MasterPassword("old-master-pw")},
 	}); !errors.Is(err, app.ErrInvalidUnlockCredential) {
 		t.Fatalf("expected old Master Password rejected after rotation, got %v", err)
 	}
@@ -141,7 +142,7 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 	// New Master Password unlocks and decrypts the pre-existing Entry cleanly!
 	sess2, err := nook.UnlockVault(ctx, app.UnlockVaultInput{
 		Path:       vaultPath,
-		Credential: app.MasterPasswordCredential{Password: secret.NewString("new-master-pw")},
+		Credential: app.MasterPasswordCredential{Password: vaulttest.MasterPassword("new-master-pw")},
 	})
 	if err != nil {
 		t.Fatalf("UnlockVault with new password failed: %v", err)
@@ -159,8 +160,8 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 
 	// 4. Add a second KeySlot, test RemoveKeySlot abort + revocation, then verify lockout guard re-engages on last slot.
 	header, curSlots, _ := store.ReadVaultMetadata(ctx, vaultPath)
-	vk, _ := env.UnwrapMasterPasswordSlot(header, curSlots[0], secret.NewString("new-master-pw"))
-	secondSlot, _ := env.WrapMasterPasswordSlot(header, vk, secret.NewString("backup-recovery-pw"), "Emergency Backup", clk.now.Add(time.Minute))
+	vk, _ := env.UnwrapMasterPasswordSlot(header, curSlots[0], vaulttest.MasterPassword("new-master-pw"))
+	secondSlot, _ := env.WrapMasterPasswordSlot(header, vk, vaulttest.MasterPassword("backup-recovery-pw"), "Emergency Backup", clk.now.Add(time.Minute))
 	vk.Zero()
 	if err := store.AddKeySlot(ctx, vaultPath, secondSlot); err != nil {
 		t.Fatalf("seed second slot: %v", err)
@@ -185,12 +186,12 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 	// Revoked backup slot can no longer unlock the Vault, and remaining slot is once again protected by ErrLastKeySlot.
 	if _, err := nook.UnlockVault(ctx, app.UnlockVaultInput{
 		Path:       vaultPath,
-		Credential: app.MasterPasswordCredential{Password: secret.NewString("backup-recovery-pw")},
+		Credential: app.MasterPasswordCredential{Password: vaulttest.MasterPassword("backup-recovery-pw")},
 	}); !errors.Is(err, app.ErrInvalidUnlockCredential) {
 		t.Fatalf("expected revoked KeySlot credential rejected, got %v", err)
 	}
 	if _, err := sess2.RemoveKeySlot(ctx, app.RemoveKeySlotInput{
-		Selector: rotOut.ShortID(),
+		Selector: rotOut.KeySlot.ShortID(),
 	}); !errors.Is(err, vault.ErrLastKeySlot) {
 		t.Fatalf("expected ErrLastKeySlot re-engaged on sole remaining slot, got %v", err)
 	}

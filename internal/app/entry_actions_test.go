@@ -15,6 +15,7 @@ import (
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/vault/vaulttest"
 )
 
 type entryTestHarness struct {
@@ -45,7 +46,7 @@ func newEntryTestHarness(t *testing.T, now time.Time) entryTestHarness {
 	vaultPath := filepath.Join(t.TempDir(), "vault.nook")
 	if _, err := nook.InitVault(t.Context(), app.InitVaultInput{
 		Path:           vaultPath,
-		MasterPassword: secret.NewString("master-secret-123"),
+		MasterPassword: vaulttest.MasterPassword("master-secret-123"),
 	}); err != nil {
 		t.Fatalf("InitVault failed: %v", err)
 	}
@@ -63,7 +64,7 @@ func (h entryTestHarness) unlock(t *testing.T) *app.VaultSession {
 	t.Helper()
 	sess, err := h.nook.UnlockVault(t.Context(), app.UnlockVaultInput{
 		Path:       h.vaultPath,
-		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-secret-123")},
+		Credential: app.MasterPasswordCredential{Password: vaulttest.MasterPassword("master-secret-123")},
 	})
 	if err != nil {
 		t.Fatalf("UnlockVault failed: %v", err)
@@ -90,7 +91,7 @@ func TestUnlockAddAndGetEntry_RoundTripInlineGenerationAndWrongPasswordRejection
 	// Wrong Master Password must fail cleanly with ErrInvalidUnlockCredential.
 	if _, err := h.nook.UnlockVault(ctx, app.UnlockVaultInput{
 		Path:       h.vaultPath,
-		Credential: app.MasterPasswordCredential{Password: secret.NewString("wrong-password")},
+		Credential: app.MasterPasswordCredential{Password: vaulttest.MasterPassword("wrong-password")},
 	}); !errors.Is(err, app.ErrInvalidUnlockCredential) {
 		t.Fatalf("expected ErrInvalidUnlockCredential, got %v", err)
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/vault/vaulttest"
 )
 
 // authFixture is a Vault enrolled with a Master Password Key Slot ("master-pw-1") and one Passkey Key Slot ("Windows Hello").
@@ -45,7 +46,7 @@ func newAuthFixture(t *testing.T) *authFixture {
 	})
 	if _, err := f.nook.InitVault(t.Context(), app.InitVaultInput{
 		Path:           f.path,
-		MasterPassword: secret.NewString("master-pw-1"),
+		MasterPassword: vaulttest.MasterPassword("master-pw-1"),
 		EnrollPasskey:  true,
 		PasskeyLabel:   "Windows Hello",
 	}); err != nil {
@@ -59,7 +60,7 @@ func TestUnlockVault_MasterPasswordOpensVaultAndRejectsWrongOrEmptyPasswords(t *
 
 	sess, err := f.nook.UnlockVault(t.Context(), app.UnlockVaultInput{
 		Path:       f.path,
-		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-pw-1")},
+		Credential: app.MasterPasswordCredential{Password: vaulttest.MasterPassword("master-pw-1")},
 	})
 	if err != nil {
 		t.Fatalf("UnlockVault with correct Master Password: %v", err)
@@ -76,7 +77,7 @@ func TestUnlockVault_MasterPasswordOpensVaultAndRejectsWrongOrEmptyPasswords(t *
 
 	_, err = f.nook.UnlockVault(t.Context(), app.UnlockVaultInput{
 		Path:       f.path,
-		Credential: app.MasterPasswordCredential{Password: secret.NewString("wrong-pw")},
+		Credential: app.MasterPasswordCredential{Password: vaulttest.MasterPassword("wrong-pw")},
 	})
 	if !errors.Is(err, app.ErrInvalidUnlockCredential) {
 		t.Fatalf("wrong Master Password: err = %v, want ErrInvalidUnlockCredential", err)
@@ -96,7 +97,7 @@ func TestUnlockVault_PasskeyRecoversSameVaultKeyAsMasterPassword(t *testing.T) {
 
 	byPassword, err := f.nook.UnlockVault(t.Context(), app.UnlockVaultInput{
 		Path:       f.path,
-		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-pw-1")},
+		Credential: app.MasterPasswordCredential{Password: vaulttest.MasterPassword("master-pw-1")},
 	})
 	if err != nil {
 		t.Fatalf("UnlockVault with Master Password: %v", err)
@@ -132,7 +133,7 @@ func TestUnlockVault_PasskeySelectionAndFailures(t *testing.T) {
 	f := newAuthFixture(t)
 	if _, err := f.nook.AddPasskeySlot(t.Context(), app.AddPasskeySlotInput{
 		Path:       f.path,
-		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-pw-1")},
+		Credential: app.MasterPasswordCredential{Password: vaulttest.MasterPassword("master-pw-1")},
 		Label:      "YubiKey 5C",
 	}); err != nil {
 		t.Fatalf("enroll second Passkey: %v", err)
@@ -221,7 +222,7 @@ func TestUnlockVault_CredentialWithNoKeySlotOfItsKind(t *testing.T) {
 
 	_, err = f.nook.UnlockVault(t.Context(), app.UnlockVaultInput{
 		Path:       f.path,
-		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-pw-1")},
+		Credential: app.MasterPasswordCredential{Password: vaulttest.MasterPassword("master-pw-1")},
 	})
 	if !errors.Is(err, app.ErrInvalidUnlockCredential) {
 		t.Fatalf("err = %v, want ErrInvalidUnlockCredential", err)
@@ -248,8 +249,8 @@ func TestChangeMasterPassword_ViaPasskeyKeepsTheReplacedMasterPasswordSlotLabel(
 
 	if _, err := f.nook.ChangeMasterPassword(t.Context(), app.ChangeMasterPasswordInput{
 		Path:              f.path,
-		Credential:        app.MasterPasswordCredential{Password: secret.NewString("master-pw-1")},
-		NewMasterPassword: secret.NewString("master-pw-2"),
+		Credential:        app.MasterPasswordCredential{Password: vaulttest.MasterPassword("master-pw-1")},
+		NewMasterPassword: vaulttest.MasterPassword("master-pw-2"),
 		Label:             "Work laptop",
 	}); err != nil {
 		t.Fatalf("rotate with Master Password and a label: %v", err)
@@ -258,12 +259,52 @@ func TestChangeMasterPassword_ViaPasskeyKeepsTheReplacedMasterPasswordSlotLabel(
 	out, err := f.nook.ChangeMasterPassword(t.Context(), app.ChangeMasterPasswordInput{
 		Path:              f.path,
 		Credential:        app.PasskeyCredential{},
-		NewMasterPassword: secret.NewString("master-pw-3"),
+		NewMasterPassword: vaulttest.MasterPassword("master-pw-3"),
 	})
 	if err != nil {
 		t.Fatalf("rotate with Passkey and no label: %v", err)
 	}
-	if out.Label != "Work laptop" {
-		t.Fatalf("rotated slot label = %q, want the replaced slot's label %q", out.Label, "Work laptop")
+	if out.KeySlot.Label != "Work laptop" {
+		t.Fatalf("rotated slot label = %q, want the replaced slot's label %q", out.KeySlot.Label, "Work laptop")
 	}
+}
+
+func TestInitVaultAndChangeMasterPassword_AdviseWhenMasterPasswordIsShort(t *testing.T) {
+	for password, wantShort := range map[string]bool{"short-pw": true, "long-enough-password": false} {
+		nook, _, _ := newTestNook(time.Date(2026, 12, 17, 15, 0, 0, 0, time.UTC))
+		path := filepath.Join(t.TempDir(), "v.nook")
+		created, err := nook.InitVault(t.Context(), app.InitVaultInput{Path: path, MasterPassword: vaulttest.MasterPassword(password)})
+		if err != nil || created.ShortMasterPassword != wantShort {
+			t.Errorf("InitVault(%q): short = %v, err = %v, want %v", password, created.ShortMasterPassword, err, wantShort)
+		}
+		changed, err := nook.ChangeMasterPassword(t.Context(), app.ChangeMasterPasswordInput{
+			Path:              path,
+			Credential:        app.MasterPasswordCredential{Password: vaulttest.MasterPassword(password)},
+			NewMasterPassword: vaulttest.MasterPassword(password),
+		})
+		if err != nil || changed.ShortMasterPassword != wantShort {
+			t.Errorf("ChangeMasterPassword(%q): short = %v, err = %v, want %v", password, changed.ShortMasterPassword, err, wantShort)
+		}
+	}
+}
+
+func TestChangeMasterPassword_WipedNewPasswordLeavesTheVaultUnchanged(t *testing.T) {
+	f := newAuthFixture(t)
+	wiped := vaulttest.MasterPassword("master-pw-2")
+	wiped.Zero()
+	if _, err := f.nook.ChangeMasterPassword(t.Context(), app.ChangeMasterPasswordInput{
+		Path:              f.path,
+		Credential:        app.PasskeyCredential{},
+		NewMasterPassword: wiped,
+	}); !errors.Is(err, vault.ErrEmptyMasterPassword) {
+		t.Fatalf("err = %v, want ErrEmptyMasterPassword", err)
+	}
+	sess, err := f.nook.UnlockVault(t.Context(), app.UnlockVaultInput{
+		Path:       f.path,
+		Credential: app.MasterPasswordCredential{Password: vaulttest.MasterPassword("master-pw-1")},
+	})
+	if err != nil {
+		t.Fatalf("the old Master Password must still work: %v", err)
+	}
+	_ = sess.Close()
 }
