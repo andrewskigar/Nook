@@ -104,8 +104,8 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 	}
 	badNotes := "login-notes"
 	if _, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{
-		Selector: "Vault Recovery Codes",
-		Secret:   &app.UpdateLoginInput{Notes: &badNotes},
+		Selector:      "Vault Recovery Codes",
+		RequestSecret: supply(&app.UpdateLoginInput{Notes: &badNotes}),
 	}); !errors.Is(err, entry.ErrKindMismatch) {
 		t.Fatalf("expected ErrKindMismatch when applying Login update to SecureNote, got %v", err)
 	}
@@ -117,11 +117,11 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 	if _, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{
 		Selector: added.ShortID(),
 		Title:    &newTitle,
-		Secret: app.SecretChange{
+		RequestSecret: supply(app.SecretChange{
 			Change: secret.SecureNoteChange{
 				NewContent: secret.TakeBytes(rawReplaced),
 			},
-		},
+		}),
 	}); err != nil {
 		t.Fatalf("UpdateEntry SecureNote failed: %v", err)
 	}

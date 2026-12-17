@@ -43,7 +43,7 @@ flowchart TB
 
     subgraph App["internal/app (Application Module)"]
         Nook["app.Nook (GeneratePassword, InitVault, UnlockVault, AddPasskeySlot, ChangeMasterPassword, ResolveVaultPath)"]
-        Session["*app.VaultSession (AddEntry, GetEntry, ListEntries, ResolveActiveEntry, UpdateEntry, ArchiveEntry, TrashEntry, RestoreEntry, PurgeEntries, ListKeySlots, RemoveKeySlot, ExportSSHKey, ResolveSecretReferences, Close)"]
+        Session["*app.VaultSession (AddEntry, GetEntry, ListEntries, UpdateEntry, ArchiveEntry, TrashEntry, RestoreEntry, PurgeEntries, ListKeySlots, RemoveKeySlot, ExportSSHKey, ResolveSecretReferences, Close)"]
         Sources["Credential sources (ExplicitPassword / GeneratedPassword, GenerateSSHKey / ImportSSHKey; sealed per-kind Add & Update Secret inputs + SecretChange)"]
         Ports["Consumer-Defined Ports (VaultStore, SessionStore, VaultCrypto, EntryCipher, SSHKeyCodec, PasskeyProvider, IdentityFileWriter, Clock)"]
     end
@@ -346,11 +346,11 @@ Two test suites pin output byte-for-byte against checked-in files, so format dri
 
 ## Extending Nook
 
-- **Adding a Web Service or Desktop GUI**: Construct the same `*app.Nook` module wired in `cmd/nook/main.go`, reuse `app.ResolveVaultPath` for the canonical OS Vault location, and mount an HTTP/gRPC or GUI (e.g., Wails/Fyne) driving adapter under `internal/adapter/`. Long-lived processes can hold an unlocked `*app.VaultSession` in memory with an idle auto-lock timer calling `session.Close()` to wipe HKDF subkeys.
+- **Adding a Web Service or Desktop GUI**: Construct the same `*app.Nook` module wired in `cmd/nook/main.go`, reuse `app.ResolveVaultPath` for the canonical OS Vault location, and mount an HTTP/gRPC or GUI (e.g., Wails/Fyne) driving adapter under `internal/adapter/`. Long-lived processes can hold an unlocked `*app.VaultSession` in memory with an idle auto-lock timer calling `session.Close()` to wipe HKDF subkeys, even while an action waits on the user: actions ask through callbacks on their input (`UpdateEntryInput.RequestSecret`, `PurgeEntriesInput.Confirm`, `RemoveKeySlotInput.Confirm`, `ImportSSHKey.RequestPassphrase`) and never hold the session lock while asking.
 - **Adding Additional Secret Kinds**: No SQLite table migration or `Entry` aggregate restructuring is required. Each step lives with the kind:
   1. In `internal/domain/secret`, add the `Kind` constant (and accept it in `Kind.IsValid` and `Kind.DisplayName`) and a type implementing `secret.Value` (`Kind()`, `Validate()`, `Zero()`, and `Fields(at)` returning its `FieldSet` and Primary Field), plus a `secret.Change` type that owns its update rules.
   2. In `internal/adapter/entrycodec/secret_shapes.go`, add its explicit storage shape (encode and strict decode), then pin it: add an input to `formatFixtureSecrets` in `internal/adapter/crypto/entry_cipher_format_test.go` and record its fixture with `-record-entry-format`.
-  3. In `internal/app`, add its `AddSecretInput` implementation (and a custom `UpdateSecretInput` only if updating requires an external port; pure-domain `secret.Change` values plug directly into `app.SecretChange`); in `internal/adapter/cli/secret_input.go`, add its flag rules and acquisition branch. `nook get` renders the new kind from its `FieldSet` with no further changes.
+  3. In `internal/app`, add its `AddSecretInput` implementation (and a custom `UpdateSecretInput` only if updating requires an external port; pure-domain `secret.Change` values plug directly into `app.SecretChange`, which the `RequestSecret` callback returns); in `internal/adapter/cli/secret_input.go`, add its flag rules and acquisition branch. `nook get` renders the new kind from its `FieldSet` with no further changes.
 
 ## Documentation
 

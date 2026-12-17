@@ -172,10 +172,10 @@ func TestVaultSession_UpdateDoesNotResurrectPurgedOrClobberArchivedEntry(t *test
 	}
 
 	if _, err := sess1.UpdateEntry(ctx, app.UpdateEntryInput{
-		EntryID: added.ID,
-		Secret: &app.UpdateLoginInput{
+		Selector: added.ID.String(),
+		RequestSecret: supply(&app.UpdateLoginInput{
 			NewPassword: app.ExplicitPassword{Value: secret.NewString("pw-resurrect")},
-		},
+		}),
 	}); !errors.Is(err, entry.ErrEntryNotFound) {
 		t.Fatalf("UpdateEntry secret on purged ID: err = %v, want ErrEntryNotFound", err)
 	}
@@ -205,8 +205,8 @@ func TestVaultSession_UpdateDoesNotResurrectPurgedOrClobberArchivedEntry(t *test
 	encPEM := pem.EncodeToMemory(encBlock)
 
 	_, err = sess1.UpdateEntry(ctx, app.UpdateEntryInput{
-		EntryID: sshAdded.ID,
-		Secret: &app.UpdateSSHKeyInput{
+		Selector: sshAdded.ID.String(),
+		RequestSecret: supply(&app.UpdateSSHKeyInput{
 			NewKey: app.ImportSSHKey{
 				PrivateKey: secret.NewBytes(encPEM),
 				RequestPassphrase: func() (*secret.Bytes, error) {
@@ -216,7 +216,7 @@ func TestVaultSession_UpdateDoesNotResurrectPurgedOrClobberArchivedEntry(t *test
 					return secret.NewString("key-pass"), nil
 				},
 			},
-		},
+		}),
 	})
 	if !errors.Is(err, entry.ErrEntryNotActive) {
 		t.Fatalf("UpdateEntry after concurrent Archive: err = %v, want ErrEntryNotActive", err)
@@ -248,10 +248,10 @@ func TestVaultSession_ConcurrentPasswordRotationsPreserveHistory(t *testing.T) {
 	runRotations := func(s *app.VaultSession, prefix string) {
 		for i := range rotationsPerSession {
 			_, rotErr := s.UpdateEntry(ctx, app.UpdateEntryInput{
-				EntryID: added.ID,
-				Secret: &app.UpdateLoginInput{
+				Selector: added.ID.String(),
+				RequestSecret: supply(&app.UpdateLoginInput{
 					NewPassword: app.ExplicitPassword{Value: secret.NewString(fmt.Sprintf("%s-%d", prefix, i))},
-				},
+				}),
 			})
 			if rotErr != nil {
 				errCh <- rotErr

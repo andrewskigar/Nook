@@ -79,11 +79,10 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			}
 
 			return withVaultSession(cmd.Context(), deps, rootOpts, cmd.InOrStdin(), plan.masterFromStdin, func(sess *app.VaultSession) error {
-				secretIn, cleanup, err := plan.acquireAddSecret(cmd.Context(), kind, cmd.InOrStdin(), deps.Prompter)
+				secretIn, err := plan.acquireAddSecret(cmd.Context(), kind, cmd.InOrStdin(), deps.Prompter)
 				if err != nil {
 					return err
 				}
-				defer cleanup()
 
 				meta, err := sess.AddEntry(cmd.Context(), app.AddEntryInput{
 					Title:      title,

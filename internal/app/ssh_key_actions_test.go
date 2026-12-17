@@ -227,12 +227,12 @@ func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteO
 	rawWrongPass := []byte("wrong-pass")
 	if _, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{
 		Selector: "GitHub Deploy Key",
-		Secret: &app.UpdateSSHKeyInput{
+		RequestSecret: supply(&app.UpdateSSHKeyInput{
 			NewKey: app.ImportSSHKey{
 				PrivateKey: secret.NewBytes(ecdsaPEM),
 				Passphrase: secret.TakeBytes(rawWrongPass),
 			},
-		},
+		}),
 	}); !errors.Is(err, secret.ErrInvalidSSHPassphrase) {
 		t.Fatalf("expected ErrInvalidSSHPassphrase on replacement with wrong passphrase, got %v", err)
 	}
@@ -252,17 +252,17 @@ func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteO
 
 	updatedNotes := "rotated to new cluster"
 	if _, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{
-		Selector: "GitHub Deploy Key",
-		Secret:   &app.UpdateSSHKeyInput{Notes: &updatedNotes},
+		Selector:      "GitHub Deploy Key",
+		RequestSecret: supply(&app.UpdateSSHKeyInput{Notes: &updatedNotes}),
 	}); err != nil {
 		t.Fatalf("Notes-only SSHKey update failed: %v", err)
 	}
 
 	if _, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{
 		Selector: "GitHub Deploy Key",
-		Secret: &app.UpdateSSHKeyInput{
+		RequestSecret: supply(&app.UpdateSSHKeyInput{
 			NewKey: app.GenerateSSHKey{Comment: "deploy-v2"},
-		},
+		}),
 	}); err != nil {
 		t.Fatalf("Regenerate SSHKey update failed: %v", err)
 	}
@@ -285,8 +285,8 @@ func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteO
 		t.Fatalf("add login: %v", err)
 	}
 	if _, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{
-		Selector: "Regular Login",
-		Secret:   &app.UpdateSSHKeyInput{NewKey: app.GenerateSSHKey{}},
+		Selector:      "Regular Login",
+		RequestSecret: supply(&app.UpdateSSHKeyInput{NewKey: app.GenerateSSHKey{}}),
 	}); !errors.Is(err, entry.ErrKindMismatch) {
 		t.Fatalf("expected ErrKindMismatch applying SSHKey update to Login, got %v", err)
 	}

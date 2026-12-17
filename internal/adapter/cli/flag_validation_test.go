@@ -30,6 +30,7 @@ func TestCLI_StrictFlagValidationAndFailFastPreUnlock(t *testing.T) {
 		"get -n without --field":                      {"get", "Recovery", "-n"},
 		"get -n with --field and --clip":              {"get", "Recovery", "--field", "content", "--clip", "-n"},
 		"add empty --from-file":                       {"add", "N", "--kind", "secure-note", "--from-file", ""},
+		"update without any change":                   {"update", "Recovery"},
 		"update whitespace --from-file":               {"update", "Recovery", "--from-file", "   "},
 		"ssh export whitespace explicit path":         {"ssh", "export", "Recovery", "   "},
 	}
@@ -80,5 +81,42 @@ func TestCLI_StrictFlagValidationAndFailFastPreUnlock(t *testing.T) {
 	}
 	if prompted {
 		t.Fatal("update secure-note -u --prompt-secret should fail before prompting for replacement secret")
+	}
+}
+
+func TestUpdateCommand_ReportsProblemsBeforePromptingForSecret(t *testing.T) {
+	ctx := t.Context()
+	h := newCLIVaultHarness(t, "master-pass")
+	var out, errOut bytes.Buffer
+	for _, args := range [][]string{
+		{"add", "GitHub", "--master-password-stdin", "--secret-stdin"},
+		{"add", "Retired", "--master-password-stdin", "--secret-stdin"},
+		{"archive", "Retired", "--master-password-stdin"},
+	} {
+		if err := cli.Execute(ctx, args, h.deps("master-pass\npw-1\n", &out, &errOut, nil, nil)); err != nil {
+			t.Fatalf("seed %v: %v", args, err)
+		}
+	}
+
+	for name, tc := range map[string]struct {
+		args []string
+		want error
+	}{
+		"missing Entry":           {[]string{"update", "Nope"}, entry.ErrEntryNotFound},
+		"Archived Entry":          {[]string{"update", "Retired"}, entry.ErrEntryNotActive},
+		"empty Title":             {[]string{"update", "GitHub", "--title", " "}, entry.ErrEmptyTitle},
+		"option for another Kind": {[]string{"update", "GitHub", "--scope", "repo"}, entry.ErrKindMismatch},
+	} {
+		t.Run(name, func(t *testing.T) {
+			prompted := false
+			guard := &callbackPrompter{onPrompt: func() { prompted = true }}
+			err := cli.Execute(ctx, append(tc.args, "--prompt-secret", "--master-password-stdin"), h.deps("master-pass\n", &out, &errOut, guard, nil))
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			if prompted {
+				t.Fatal("prompted for a Secret before reporting the problem")
+			}
+		})
 	}
 }
