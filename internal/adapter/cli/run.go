@@ -3,7 +3,6 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"os/exec"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -141,50 +140,32 @@ func newRunCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				}
 			}
 
-			child := exec.CommandContext(cmd.Context(), args[0], args[1:]...)
-			child.Cancel = func() error {
-				return cancelChildProcess(child)
+			var mask [][]byte
+			if !flags.noMasking {
+				mask = sensitivePatterns
 			}
-			child.WaitDelay = 5 * time.Second
-			child.Env = env.slice()
-			child.Stdin = cmd.InOrStdin()
-
-			var (
-				outMasker *secretMasker
-				errMasker *secretMasker
-			)
-			if !flags.noMasking && len(sensitivePatterns) > 0 {
-				outMasker = newSecretMasker(cmd.OutOrStdout(), sensitivePatterns)
-				errMasker = newSecretMasker(cmd.ErrOrStderr(), sensitivePatterns)
-				child.Stdout = outMasker
-				child.Stderr = errMasker
-			} else {
-				child.Stdout = cmd.OutOrStdout()
-				child.Stderr = cmd.ErrOrStderr()
+			if deps.Launcher == nil {
+				return errors.New("process launcher is not configured")
 			}
-			// newSecretMasker copies patterns into its automaton, so drop this extra copy before running the child.
-			wipePatterns()
-
-			runErr := child.Run()
-
-			var closeErr error
-			if outMasker != nil {
-				closeErr = errors.Join(closeErr, outMasker.Close())
+			exit, err := deps.Launcher.Launch(cmd.Context(), app.ChildProcess{
+				Command: args[0],
+				Args:    args[1:],
+				Env:     env.slice(),
+				Stdin:   cmd.InOrStdin(),
+				Stdout:  cmd.OutOrStdout(),
+				Stderr:  cmd.ErrOrStderr(),
+				Mask:    mask,
+			})
+			if err != nil {
+				return err
 			}
-			if errMasker != nil {
-				closeErr = errors.Join(closeErr, errMasker.Close())
+			if exit.FlushErr != nil {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Warning: flush masked child output: %v\n", exit.FlushErr)
 			}
-
-			if runErr != nil {
-				if exitErr, ok := errors.AsType[*exec.ExitError](runErr); ok {
-					if closeErr != nil {
-						_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Warning: flush masked child output: %v\n", closeErr)
-					}
-					return &ExitCodeError{Code: childExitCode(exitErr)}
-				}
-				return errors.Join(runErr, closeErr)
+			if exit.Code != 0 {
+				return &ExitCodeError{Code: exit.Code}
 			}
-			return closeErr
+			return nil
 		},
 	}
 

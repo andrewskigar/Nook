@@ -39,7 +39,7 @@ linters:
       - path: _test\.go
         linters:
           - gosec
-      - path: internal/adapter/(cli/run|clipboard/clipboard_other)\.go
+      - path: internal/adapter/(childprocess/launcher|clipboard/clipboard_other)\.go
         linters:
           - gosec
         text: "G204"
