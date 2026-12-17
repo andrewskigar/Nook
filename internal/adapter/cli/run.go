@@ -1,15 +1,13 @@
 package cli
 
 import (
-	"errors"
+	"context"
 	"fmt"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/andrewskigar/nook/internal/app"
-	"github.com/andrewskigar/nook/internal/domain/entry"
-	"github.com/andrewskigar/nook/internal/domain/id"
 )
 
 // ExitCodeError signals that a subprocess launched by `nook run` exited with a non-zero status code.
@@ -51,119 +49,42 @@ func newRunCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
   API_TOKEN="nook://GitHub CI" nook run --no-masking -- gh status`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			env := newEnvMap(deps.Environ())
-
-			for _, path := range flags.envFiles {
-				pairs, err := loadEnvFile(path)
-				if err != nil {
-					return err
-				}
-				for _, p := range pairs {
-					env.set(p.key, p.value)
-				}
+			env, err := mergeEnv(deps.Environ(), flags.envFiles, flags.env)
+			if err != nil {
+				return err
 			}
-
-			for _, raw := range flags.env {
-				pair, err := parseInlineEnv(raw)
-				if err != nil {
-					return err
-				}
-				env.set(pair.key, pair.value)
+			unlock, wipe, err := runUnlock(cmd, deps, rootOpts, flags.fromStdin(), env.hasSecretReference())
+			if err != nil {
+				return err
 			}
+			defer wipe()
 
-			var bindings []app.SecretReferenceBinding
-			for _, k := range env.order {
-				v := env.values[k]
-				if !entry.IsSecretReference(v) {
-					continue
-				}
-				ref, err := entry.ParseSecretReference(v)
-				if err != nil {
-					return fmt.Errorf("env %s: %w", k, err)
-				}
-				bindings = append(bindings, app.SecretReferenceBinding{
-					Name:      k,
-					Reference: ref,
-				})
-			}
-
-			var sensitivePatterns [][]byte
-			wipePatterns := func() {
-				for i := range sensitivePatterns {
-					clear(sensitivePatterns[i])
-				}
-				sensitivePatterns = nil
-			}
-			defer wipePatterns()
-
-			masterFromStdin := flags.fromStdin()
-			if len(bindings) > 0 {
-				sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, cmd.InOrStdin(), masterFromStdin)
-				if err != nil {
-					return err
-				}
-
-				resolved, err := sess.ResolveSecretReferences(cmd.Context(), app.ResolveSecretReferencesInput{Bindings: bindings})
-				// Close VaultSession immediately before spawning the child so no Vault Key remains in memory.
-				_ = sess.Close()
-				if err != nil {
-					return err
-				}
-
-				warnedExpired := make(map[id.UUID]bool)
-				for _, b := range resolved.Bindings {
-					if b.Expired && b.ExpiresAt != nil && !warnedExpired[b.EntryID] {
-						warnedExpired[b.EntryID] = true
-						_, _ = fmt.Fprintf(
-							cmd.ErrOrStderr(),
-							"Warning: API Token %q expired on %s.\n",
-							b.EntryTitle,
-							b.ExpiresAt.UTC().Format(time.RFC3339),
-						)
-					}
-					env.set(b.Name, b.Value.UnsafeString())
-					if b.Sensitive && b.Value.Len() > 0 {
-						sensitivePatterns = append(sensitivePatterns, b.Value.CloneBytes())
-					}
-				}
-				resolved.Zero()
-			} else if masterFromStdin {
-				// Even when Vault unlock is skipped, consume and wipe line 1 of stdin so a piped Master Password
-				// never leaks into the child process's stdin.
-				if _, _, err := resolveUnlockPreference(rootOpts, deps.Getenv, true); err != nil {
-					return err
-				}
-				discarded, err := readSecretLine(cmd.InOrStdin())
-				discarded.Zero()
-				if err != nil {
-					return err
-				}
-			}
-
-			var mask [][]byte
-			if !flags.noMasking {
-				mask = sensitivePatterns
-			}
-			if deps.Launcher == nil {
-				return errors.New("process launcher is not configured")
-			}
-			exit, err := deps.Launcher.Launch(cmd.Context(), app.ChildProcess{
-				Command: args[0],
-				Args:    args[1:],
-				Env:     env.slice(),
-				Stdin:   cmd.InOrStdin(),
-				Stdout:  cmd.OutOrStdout(),
-				Stderr:  cmd.ErrOrStderr(),
-				Mask:    mask,
+			out, err := deps.App.RunCommand(cmd.Context(), app.RunCommandInput{
+				Command:        args[0],
+				Args:           args[1:],
+				Env:            env.vars(),
+				Stdin:          cmd.InOrStdin(),
+				Stdout:         cmd.OutOrStdout(),
+				Stderr:         cmd.ErrOrStderr(),
+				DisableMasking: flags.noMasking,
+				Unlock:         unlock,
+				OnExpiredToken: func(tok app.ExpiredToken) {
+					_, _ = fmt.Fprintf(
+						cmd.ErrOrStderr(),
+						"Warning: API Token %q expired on %s.\n",
+						tok.Title,
+						tok.ExpiresAt.UTC().Format(time.RFC3339),
+					)
+				},
 			})
 			if err != nil {
 				return err
 			}
-			if exit.FlushErr != nil {
-				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Warning: flush masked child output: %v\n", exit.FlushErr)
+			if out.FlushErr != nil {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Warning: flush masked child output: %v\n", out.FlushErr)
 			}
-			if exit.Code != 0 {
-				return &ExitCodeError{Code: exit.Code}
+			if out.ExitCode != 0 {
+				return &ExitCodeError{Code: out.ExitCode}
 			}
 			return nil
 		},
@@ -177,4 +98,58 @@ func newRunCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	flags.bind(f)
 
 	return cmd
+}
+
+// mergeEnv layers environment sources in precedence order: inherited, then each dotenv file, then each inline binding.
+func mergeEnv(inherited, envFiles, inline []string) (*envMap, error) {
+	env := newEnvMap(inherited)
+	for _, path := range envFiles {
+		pairs, err := loadEnvFile(path)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range pairs {
+			env.set(p.key, p.value)
+		}
+	}
+	for _, raw := range inline {
+		pair, err := parseInlineEnv(raw)
+		if err != nil {
+			return nil, err
+		}
+		env.set(pair.key, pair.value)
+	}
+	return env, nil
+}
+
+// runUnlock returns the callback that supplies the Unlock Credential if the environment turns out to need the Vault,
+// and a function that wipes whatever was read for it. A Master Password on stdin is read here, needed or not, so its
+// line never reaches the child; when it is not needed it is wiped at once rather than kept while the child runs.
+func runUnlock(
+	cmd *cobra.Command,
+	deps Dependencies,
+	rootOpts *rootOptions,
+	masterFromStdin bool,
+	needsVault bool,
+) (unlock func(context.Context) (app.UnlockVaultInput, error), wipe func(), err error) {
+	if !masterFromStdin {
+		return func(ctx context.Context) (app.UnlockVaultInput, error) {
+			return resolveUnlockInput(ctx, deps, rootOpts, cmd.InOrStdin(), false)
+		}, func() {}, nil
+	}
+
+	if _, _, err := resolveUnlockPreference(rootOpts, deps.Getenv, true); err != nil {
+		return nil, nil, err
+	}
+	masterPw, err := readSecretLine(cmd.InOrStdin())
+	if err != nil {
+		return nil, nil, err
+	}
+	if !needsVault {
+		masterPw.Zero()
+	}
+	return func(context.Context) (app.UnlockVaultInput, error) {
+		vaultPath, err := resolveVaultPath(deps, rootOpts.vaultPath)
+		return app.UnlockVaultInput{Path: vaultPath, Credential: app.MasterPasswordCredential{Password: masterPw}}, err
+	}, masterPw.Zero, nil
 }

@@ -8,6 +8,9 @@ import (
 	"os"
 	"runtime"
 	"strings"
+
+	"github.com/andrewskigar/nook/internal/app"
+	"github.com/andrewskigar/nook/internal/domain/entry"
 )
 
 const (
@@ -75,10 +78,19 @@ func (m *envMap) set(key, value string) {
 	m.values[key] = value
 }
 
-func (m *envMap) slice() []string {
-	out := make([]string, 0, len(m.order))
+func (m *envMap) hasSecretReference() bool {
+	for _, v := range m.values {
+		if entry.IsSecretReference(v) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *envMap) vars() []app.EnvVar {
+	out := make([]app.EnvVar, 0, len(m.order))
 	for _, k := range m.order {
-		out = append(out, k+"="+m.values[k])
+		out = append(out, app.EnvVar{Name: k, Value: m.values[k]})
 	}
 	return out
 }

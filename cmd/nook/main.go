@@ -49,6 +49,7 @@ func run() int {
 		SSHKeys:       crypto.NewSSHKeyCodec(rand.Reader),
 		Passkeys:      passkey.NewOSProvider(),
 		IdentityFiles: identityfile.NewWriter(),
+		Processes:     childprocess.NewLauncher(),
 		Entropy:       rand.Reader,
 		Clock:         clock,
 	})
@@ -57,7 +58,6 @@ func run() int {
 		App:         nook,
 		Clipboard:   clipboard.NewOS(),
 		Prompter:    cli.NewTerminalPrompter(os.Stdin, os.Stderr),
-		Launcher:    childprocess.NewLauncher(),
 		Clock:       clock,
 		Getenv:      os.Getenv,
 		Environ:     os.Environ,

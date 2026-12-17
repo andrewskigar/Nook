@@ -23,7 +23,6 @@ type Dependencies struct {
 	App       *app.Nook
 	Clipboard Clipboard
 	Prompter  SecretPrompter
-	Launcher  app.ProcessLauncher
 	Clock     app.Clock
 	// Sleep waits for d or until ctx is cancelled; defaults to time.NewTimer.
 	Sleep  func(ctx context.Context, d time.Duration) error

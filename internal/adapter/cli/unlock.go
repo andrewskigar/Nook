@@ -86,20 +86,30 @@ func unlockVaultSession(
 		return nil, errors.New("nook application is not configured")
 	}
 
+	in, err := resolveUnlockInput(ctx, deps, rootOpts, stdinReader, masterFromStdin)
+	if err != nil {
+		return nil, err
+	}
+	return deps.App.UnlockVault(ctx, in)
+}
+
+// resolveUnlockInput finds the Vault path, then asks for the Unlock Credential. The receiving action zeroes it.
+func resolveUnlockInput(
+	ctx context.Context,
+	deps Dependencies,
+	rootOpts *rootOptions,
+	stdinReader io.Reader,
+	masterFromStdin bool,
+) (app.UnlockVaultInput, error) {
 	vaultPath, err := resolveVaultPath(deps, rootOpts.vaultPath)
 	if err != nil {
-		return nil, err
+		return app.UnlockVaultInput{}, err
 	}
-
 	cred, err := resolveUnlockCredential(ctx, deps, rootOpts, stdinReader, masterFromStdin)
 	if err != nil {
-		return nil, err
+		return app.UnlockVaultInput{}, err
 	}
-
-	return deps.App.UnlockVault(ctx, app.UnlockVaultInput{
-		Path:       vaultPath,
-		Credential: cred,
-	})
+	return app.UnlockVaultInput{Path: vaultPath, Credential: cred}, nil
 }
 
 // resolveUnlockCredential returns the Unlock Credential the user chose: a Passkey (via --passkey, --passkey-slot or
