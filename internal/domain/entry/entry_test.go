@@ -340,3 +340,25 @@ func TestSecureNoteEntry_ForbidsUsernameAndPrimaryURLAndUpdatesContentInPlace(t 
 		t.Fatalf("unexpected updated SecureNote content: %q", got)
 	}
 }
+
+func TestValidateDetails_ReportsWhatConstructionWouldReject(t *testing.T) {
+	for name, tc := range map[string]struct {
+		kind                 secret.Kind
+		title, username, url string
+		want                 error
+	}{
+		"login":                       {secret.KindLogin, "GitHub", "octocat", "https://github.com", nil},
+		"secure note":                 {secret.KindSecureNote, "Codes", "", "", nil},
+		"secure note, blank username": {secret.KindSecureNote, "Codes", "  ", "", nil},
+		"secure note with username":   {secret.KindSecureNote, "Codes", "octocat", "", entry.ErrSecureNoteDisallowsCredentialMetadata},
+		"secure note with URL":        {secret.KindSecureNote, "Codes", "", "https://x", entry.ErrSecureNoteDisallowsCredentialMetadata},
+		"blank title":                 {secret.KindLogin, "  ", "", "", entry.ErrEmptyTitle},
+		"unknown kind":                {"wifi", "Home", "", "", secret.ErrUnsupportedKind},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := entry.ValidateDetails(tc.kind, tc.title, tc.username, tc.url); !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}

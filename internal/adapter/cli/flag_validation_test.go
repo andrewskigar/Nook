@@ -31,6 +31,7 @@ func TestCLI_StrictFlagValidationAndFailFastPreUnlock(t *testing.T) {
 		"get whitespace --field":                      {"get", "Recovery", "--field", "   "},
 		"get -n without --field":                      {"get", "Recovery", "-n"},
 		"get -n with --field and --clip":              {"get", "Recovery", "--field", "content", "--clip", "-n"},
+		"add blank title":                             {"add", "  "},
 		"add empty --from-file":                       {"add", "N", "--kind", "secure-note", "--from-file", ""},
 		"update without any change":                   {"update", "Recovery"},
 		"update whitespace --from-file":               {"update", "Recovery", "--from-file", "   "},

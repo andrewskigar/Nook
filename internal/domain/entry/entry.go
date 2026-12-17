@@ -94,19 +94,31 @@ func (m Metadata) lookupField(fields secret.FieldSet, name string) (secret.Field
 	return fields.Lookup(name)
 }
 
+// ValidateDetails checks what a user says about an Entry. Constructing an Entry enforces it, and a caller may use it to
+// report a mistake before asking for a Secret or unlocking a Vault.
+func ValidateDetails(kind secret.Kind, title, username, primaryURL string) error {
+	if strings.TrimSpace(title) == "" {
+		return ErrEmptyTitle
+	}
+	if !kind.IsValid() {
+		return fmt.Errorf("%w: %q", secret.ErrUnsupportedKind, kind)
+	}
+	if !allowsCredentialMetadata(kind) && (strings.TrimSpace(username) != "" || strings.TrimSpace(primaryURL) != "") {
+		return ErrSecureNoteDisallowsCredentialMetadata
+	}
+	return nil
+}
+
+// allowsCredentialMetadata reports whether Entries of kind may have a username and primary URL.
+func allowsCredentialMetadata(kind secret.Kind) bool { return kind != secret.KindSecureNote }
+
 // Validate checks domain invariants on Entry Metadata.
 func (m Metadata) Validate() error {
 	if m.ID.IsZero() {
 		return errors.New("entry ID is required")
 	}
-	if strings.TrimSpace(m.Title) == "" {
-		return ErrEmptyTitle
-	}
-	if !m.Kind.IsValid() {
-		return fmt.Errorf("%w: %q", secret.ErrUnsupportedKind, m.Kind)
-	}
-	if m.Kind == secret.KindSecureNote && (strings.TrimSpace(m.Username) != "" || strings.TrimSpace(m.PrimaryURL) != "") {
-		return ErrSecureNoteDisallowsCredentialMetadata
+	if err := ValidateDetails(m.Kind, m.Title, m.Username, m.PrimaryURL); err != nil {
+		return err
 	}
 	switch m.Status {
 	case StatusActive, StatusArchived, StatusTrashed:
@@ -238,8 +250,8 @@ func (m *Metadata) Update(p MetadataUpdateParams) error {
 	if err := m.EnsureActive(); err != nil {
 		return err
 	}
-	// Setting these fields at all, even to empty, is not meaningful for a Secure Note.
-	if m.Kind == secret.KindSecureNote && (p.Username != nil || p.PrimaryURL != nil) {
+	// Setting these fields at all, even to empty, is not meaningful for a Kind that cannot have them.
+	if !allowsCredentialMetadata(m.Kind) && (p.Username != nil || p.PrimaryURL != nil) {
 		return ErrSecureNoteDisallowsCredentialMetadata
 	}
 
