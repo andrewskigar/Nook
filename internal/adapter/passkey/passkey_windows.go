@@ -10,8 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/secret"
@@ -20,6 +23,7 @@ import (
 
 const (
 	minWebAuthnPRFAPIVersion = 6
+	maxPasskeyPRFOutputBytes = 128
 
 	webAuthnRPEntityVersion             = 1
 	webAuthnUserEntityVersion           = 1
@@ -41,15 +45,17 @@ const (
 )
 
 var (
-	webauthnDLL                   = syscall.NewLazyDLL("webauthn.dll")
+	webauthnDLL                   = windows.NewLazySystemDLL("webauthn.dll")
 	procGetAPIVersionNumber       = webauthnDLL.NewProc("WebAuthNGetApiVersionNumber")
+	procGetCancellationID         = webauthnDLL.NewProc("WebAuthNGetCancellationId")
+	procCancelCurrentOperation    = webauthnDLL.NewProc("WebAuthNCancelCurrentOperation")
 	procMakeCredential            = webauthnDLL.NewProc("WebAuthNAuthenticatorMakeCredential")
 	procGetAssertion              = webauthnDLL.NewProc("WebAuthNAuthenticatorGetAssertion")
 	procFreeCredentialAttestation = webauthnDLL.NewProc("WebAuthNFreeCredentialAttestation")
 	procFreeAssertion             = webauthnDLL.NewProc("WebAuthNFreeAssertion")
 
-	user32DLL               = syscall.NewLazyDLL("user32.dll")
-	kernel32DLL             = syscall.NewLazyDLL("kernel32.dll")
+	user32DLL               = windows.NewLazySystemDLL("user32.dll")
+	kernel32DLL             = windows.NewLazySystemDLL("kernel32.dll")
 	procGetForegroundWindow = user32DLL.NewProc("GetForegroundWindow")
 	procGetDesktopWindow    = user32DLL.NewProc("GetDesktopWindow")
 	procGetConsoleWindow    = kernel32DLL.NewProc("GetConsoleWindow")
@@ -245,14 +251,15 @@ func enrollOS(ctx context.Context, req app.PasskeyRegistration) (app.PasskeyEnro
 	if apiVer < minWebAuthnPRFAPIVersion {
 		return app.PasskeyEnrollment{}, fmt.Errorf("%w: Windows webauthn.dll API v%d (requires >= v6)", ErrPRFNotSupported, apiVer)
 	}
-	if len(req.Salt) != vault.PasskeySaltLength {
+	rpID := strings.TrimSpace(req.RPID)
+	if rpID == "" || len(rpID) > vault.MaxPasskeyRPIDLength || len(req.Salt) != vault.PasskeySaltLength {
 		return app.PasskeyEnrollment{}, vault.ErrInvalidPasskeyParams
 	}
 	if len(req.UserID) == 0 {
 		return app.PasskeyEnrollment{}, errors.New("passkey user ID is required")
 	}
 
-	rpIDUTF16, err := syscall.UTF16PtrFromString(req.RPID)
+	rpIDUTF16, err := syscall.UTF16PtrFromString(rpID)
 	if err != nil {
 		return app.PasskeyEnrollment{}, err
 	}
@@ -272,7 +279,7 @@ func enrollOS(ctx context.Context, req app.PasskeyRegistration) (app.PasskeyEnro
 	hashAlgUTF16, _ := syscall.UTF16PtrFromString("SHA-256")
 	hmacIdentUTF16, _ := syscall.UTF16PtrFromString("hmac-secret")
 
-	clientJSON, err := buildClientDataJSON("webauthn.create", req.RPID)
+	clientJSON, err := buildClientDataJSON("webauthn.create", rpID)
 	if err != nil {
 		return app.PasskeyEnrollment{}, err
 	}
@@ -322,6 +329,9 @@ func enrollOS(ctx context.Context, req app.PasskeyRegistration) (app.PasskeyEnro
 	if apiVer >= webAuthnMakeCredOptionsVersion8 {
 		optsVersion = webAuthnMakeCredOptionsVersion8
 	}
+	cancelID, stopCancel := startWebAuthnCancellation(ctx)
+	defer stopCancel()
+
 	opts := webAuthnMakeCredentialOptions{
 		dwVersion:                         optsVersion,
 		dwTimeoutMilliseconds:             webAuthnDefaultTimeoutMilliseconds,
@@ -331,6 +341,9 @@ func enrollOS(ctx context.Context, req app.PasskeyRegistration) (app.PasskeyEnro
 		dwUserVerificationRequirement:     webAuthnUserVerificationRequired,
 		dwAttestationConveyancePreference: webAuthnAttestationConveyanceNone,
 		bEnablePrf:                        1,
+	}
+	if cancelID != nil {
+		opts.pCancellationID = (*byte)(unsafe.Pointer(cancelID))
 	}
 	if optsVersion >= webAuthnMakeCredOptionsVersion8 {
 		opts.pPRFGlobalEval = &saltStruct
@@ -364,9 +377,10 @@ func enrollOS(ctx context.Context, req app.PasskeyRegistration) (app.PasskeyEnro
 	runtime.KeepAlive(credTypeUTF16)
 	runtime.KeepAlive(hashAlgUTF16)
 	runtime.KeepAlive(hmacIdentUTF16)
+	runtime.KeepAlive(cancelID)
 
 	if int32(hr) < 0 {
-		return app.PasskeyEnrollment{}, formatWebAuthnError("WebAuthNAuthenticatorMakeCredential", hr)
+		return app.PasskeyEnrollment{}, formatWebAuthnError(ctx, "WebAuthNAuthenticatorMakeCredential", hr)
 	}
 	if attestation == nil {
 		return app.PasskeyEnrollment{}, errors.New("WebAuthNAuthenticatorMakeCredential returned nil attestation")
@@ -375,8 +389,8 @@ func enrollOS(ctx context.Context, req app.PasskeyRegistration) (app.PasskeyEnro
 		_, _, _ = procFreeCredentialAttestation.Call(uintptr(unsafe.Pointer(attestation)))
 	}()
 
-	if attestation.cbCredentialID == 0 || attestation.pbCredentialID == nil {
-		return app.PasskeyEnrollment{}, errors.New("authenticator returned empty credential ID")
+	if attestation.cbCredentialID == 0 || attestation.pbCredentialID == nil || attestation.cbCredentialID > vault.MaxPasskeyCredentialIDLength {
+		return app.PasskeyEnrollment{}, fmt.Errorf("%w: invalid authenticator credential ID length %d", vault.ErrInvalidPasskeyParams, attestation.cbCredentialID)
 	}
 	credID := make([]byte, attestation.cbCredentialID)
 	copy(credID, unsafe.Slice(attestation.pbCredentialID, attestation.cbCredentialID))
@@ -386,18 +400,23 @@ func enrollOS(ctx context.Context, req app.PasskeyRegistration) (app.PasskeyEnro
 	}
 
 	// API v8+ may already return the evaluated PRF secret directly on attestation.pHmacSecret!
-	if attestation.dwVersion >= 7 && attestation.pHmacSecret != nil && attestation.pHmacSecret.cbFirst >= vault.PasskeySaltLength && attestation.pHmacSecret.pbFirst != nil {
-		prfBuf := make([]byte, attestation.pHmacSecret.cbFirst)
-		copy(prfBuf, unsafe.Slice(attestation.pHmacSecret.pbFirst, attestation.pHmacSecret.cbFirst))
-		return app.PasskeyEnrollment{
-			CredentialID: credID,
-			PRFSecret:    secret.TakeBytes(prfBuf),
-		}, nil
+	if attestation.dwVersion >= 7 && attestation.pHmacSecret != nil && attestation.pHmacSecret.pbFirst != nil {
+		if attestation.pHmacSecret.cbFirst > maxPasskeyPRFOutputBytes {
+			return app.PasskeyEnrollment{}, fmt.Errorf("%w: authenticator PRF output length %d exceeds limit", ErrPRFNotSupported, attestation.pHmacSecret.cbFirst)
+		}
+		if attestation.pHmacSecret.cbFirst >= vault.PasskeySaltLength {
+			prfBuf := make([]byte, attestation.pHmacSecret.cbFirst)
+			copy(prfBuf, unsafe.Slice(attestation.pHmacSecret.pbFirst, attestation.pHmacSecret.cbFirst))
+			return app.PasskeyEnrollment{
+				CredentialID: credID,
+				PRFSecret:    secret.TakeBytes(prfBuf),
+			}, nil
+		}
 	}
 
 	// Otherwise evaluate the initial salt via GetAssertion.
 	prfSecret, err := assertPRFOS(ctx, app.PasskeyAssertion{
-		RPID:         req.RPID,
+		RPID:         rpID,
 		CredentialID: credID,
 		Salt:         req.Salt,
 	})
@@ -410,23 +429,26 @@ func enrollOS(ctx context.Context, req app.PasskeyRegistration) (app.PasskeyEnro
 	}, nil
 }
 
-func assertPRFOS(_ context.Context, req app.PasskeyAssertion) (*secret.Bytes, error) {
+func assertPRFOS(ctx context.Context, req app.PasskeyAssertion) (*secret.Bytes, error) {
 	apiVer := apiVersionOS()
 	if apiVer < minWebAuthnPRFAPIVersion {
 		return nil, fmt.Errorf("%w: Windows webauthn.dll API v%d (requires >= v6)", ErrPRFNotSupported, apiVer)
 	}
-	if len(req.CredentialID) == 0 || len(req.Salt) != vault.PasskeySaltLength {
+	rpID := strings.TrimSpace(req.RPID)
+	if rpID == "" || len(rpID) > vault.MaxPasskeyRPIDLength ||
+		len(req.CredentialID) == 0 || len(req.CredentialID) > vault.MaxPasskeyCredentialIDLength ||
+		len(req.Salt) != vault.PasskeySaltLength {
 		return nil, vault.ErrInvalidPasskeyParams
 	}
 
-	rpIDUTF16, err := syscall.UTF16PtrFromString(req.RPID)
+	rpIDUTF16, err := syscall.UTF16PtrFromString(rpID)
 	if err != nil {
 		return nil, err
 	}
 	credTypeUTF16, _ := syscall.UTF16PtrFromString("public-key")
 	hashAlgUTF16, _ := syscall.UTF16PtrFromString("SHA-256")
 
-	clientJSON, err := buildClientDataJSON("webauthn.get", req.RPID)
+	clientJSON, err := buildClientDataJSON("webauthn.get", rpID)
 	if err != nil {
 		return nil, err
 	}
@@ -457,6 +479,9 @@ func assertPRFOS(_ context.Context, req app.PasskeyAssertion) (*secret.Bytes, er
 		pGlobalHmacSalt: &saltStruct,
 	}
 
+	cancelID, stopCancel := startWebAuthnCancellation(ctx)
+	defer stopCancel()
+
 	opts := webAuthnGetAssertionOptions{
 		dwVersion:                     webAuthnGetAssertionOptionsVersion6,
 		dwTimeoutMilliseconds:         webAuthnDefaultTimeoutMilliseconds,
@@ -464,6 +489,9 @@ func assertPRFOS(_ context.Context, req app.PasskeyAssertion) (*secret.Bytes, er
 		dwUserVerificationRequirement: webAuthnUserVerificationRequired,
 		pAllowCredentialList:          &allowList,
 		pHmacSecretSaltValues:         &saltValues,
+	}
+	if cancelID != nil {
+		opts.pCancellationID = (*byte)(unsafe.Pointer(cancelID))
 	}
 
 	var assertion *webAuthnAssertion
@@ -486,9 +514,10 @@ func assertPRFOS(_ context.Context, req app.PasskeyAssertion) (*secret.Bytes, er
 	runtime.KeepAlive(rpIDUTF16)
 	runtime.KeepAlive(credTypeUTF16)
 	runtime.KeepAlive(hashAlgUTF16)
+	runtime.KeepAlive(cancelID)
 
 	if int32(hr) < 0 {
-		return nil, formatWebAuthnError("WebAuthNAuthenticatorGetAssertion", hr)
+		return nil, formatWebAuthnError(ctx, "WebAuthNAuthenticatorGetAssertion", hr)
 	}
 	if assertion == nil {
 		return nil, errors.New("WebAuthNAuthenticatorGetAssertion returned nil assertion")
@@ -497,13 +526,47 @@ func assertPRFOS(_ context.Context, req app.PasskeyAssertion) (*secret.Bytes, er
 		_, _, _ = procFreeAssertion.Call(uintptr(unsafe.Pointer(assertion)))
 	}()
 
-	if assertion.dwVersion < 3 || assertion.pHmacSecret == nil || assertion.pHmacSecret.cbFirst < vault.PasskeySaltLength || assertion.pHmacSecret.pbFirst == nil {
+	if assertion.dwVersion < 3 || assertion.pHmacSecret == nil ||
+		assertion.pHmacSecret.cbFirst < vault.PasskeySaltLength ||
+		assertion.pHmacSecret.cbFirst > maxPasskeyPRFOutputBytes ||
+		assertion.pHmacSecret.pbFirst == nil {
 		return nil, ErrPRFNotSupported
 	}
 
 	prfBuf := make([]byte, assertion.pHmacSecret.cbFirst)
 	copy(prfBuf, unsafe.Slice(assertion.pHmacSecret.pbFirst, assertion.pHmacSecret.cbFirst))
 	return secret.TakeBytes(prfBuf), nil
+}
+
+// startWebAuthnCancellation requests a cancellation GUID from webauthn.dll and cancels the active Win32
+// prompt immediately if ctx is cancelled.
+func startWebAuthnCancellation(ctx context.Context) (*windows.GUID, func()) {
+	if ctx == nil || ctx.Done() == nil {
+		return nil, func() {}
+	}
+	if err := procGetCancellationID.Find(); err != nil {
+		return nil, func() {}
+	}
+	if err := procCancelCurrentOperation.Find(); err != nil {
+		return nil, func() {}
+	}
+
+	var id windows.GUID
+	if hr, _, _ := procGetCancellationID.Call(uintptr(unsafe.Pointer(&id))); int32(hr) < 0 {
+		return nil, func() {}
+	}
+
+	done := make(chan struct{})
+	stopAfter := context.AfterFunc(ctx, func() {
+		defer close(done)
+		_, _, _ = procCancelCurrentOperation.Call(uintptr(unsafe.Pointer(&id)))
+	})
+	return &id, func() {
+		if !stopAfter() {
+			<-done
+		}
+		runtime.KeepAlive(&id)
+	}
 }
 
 func buildClientDataJSON(opType, rpID string) ([]byte, error) {
@@ -536,10 +599,13 @@ func resolveOwnerHWND() uintptr {
 	return hwnd
 }
 
-func formatWebAuthnError(api string, hr uintptr) error {
+func formatWebAuthnError(ctx context.Context, api string, hr uintptr) error {
 	code := uint32(hr)
 	switch code {
 	case 0x800704C7, 0x80090036, 0x800705B4: // ERROR_CANCELLED, NTE_USER_CANCELLED, ERROR_TIMEOUT
+		if ctx != nil && ctx.Err() != nil {
+			return fmt.Errorf("%s cancelled: %w", api, ctx.Err())
+		}
 		return fmt.Errorf("%s cancelled or timed out (HRESULT 0x%08X)", api, code)
 	case 0x80090029, 0x80070032: // NTE_NOT_SUPPORTED, ERROR_NOT_SUPPORTED
 		return fmt.Errorf("%w (%s HRESULT 0x%08X)", ErrPRFNotSupported, api, code)

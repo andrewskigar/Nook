@@ -1,7 +1,6 @@
 package app_test
 
 import (
-	"context"
 	"crypto/rand"
 	"errors"
 	"os"
@@ -45,7 +44,7 @@ func TestInitVault_CreatesEncryptedVaultAndZeroesMasterPassword(t *testing.T) {
 	rawPasswordBuf := []byte("correct-horse-battery-staple")
 	masterPw := secret.TakeBytes(rawPasswordBuf)
 
-	out, err := nook.InitVault(context.Background(), app.InitVaultInput{
+	out, err := nook.InitVault(t.Context(), app.InitVaultInput{
 		Path:           vaultPath,
 		MasterPassword: masterPw,
 	})
@@ -66,7 +65,7 @@ func TestInitVault_CreatesEncryptedVaultAndZeroesMasterPassword(t *testing.T) {
 		t.Fatalf("unexpected InitVaultOutput: %+v", out)
 	}
 
-	header, slots, err := store.ReadVaultMetadata(context.Background(), vaultPath)
+	header, slots, err := store.ReadVaultMetadata(t.Context(), vaultPath)
 	if err != nil {
 		t.Fatalf("ReadVaultMetadata failed: %v", err)
 	}
@@ -91,7 +90,7 @@ func TestInitVault_RejectsEmptyPasswordBeforeCreatingFileAndRefusesOverwrite(t *
 	nook, store, _ := newTestNook(now)
 
 	vaultPath := filepath.Join(t.TempDir(), "vault.nook")
-	_, err := nook.InitVault(context.Background(), app.InitVaultInput{
+	_, err := nook.InitVault(t.Context(), app.InitVaultInput{
 		Path:           vaultPath,
 		MasterPassword: secret.NewString(""),
 	})
@@ -102,7 +101,7 @@ func TestInitVault_RejectsEmptyPasswordBeforeCreatingFileAndRefusesOverwrite(t *
 		t.Fatalf("expected no Vault file created on empty password, got stat err: %v", statErr)
 	}
 
-	firstOut, err := nook.InitVault(context.Background(), app.InitVaultInput{
+	firstOut, err := nook.InitVault(t.Context(), app.InitVaultInput{
 		Path:           vaultPath,
 		MasterPassword: secret.NewString("first-password"),
 	})
@@ -110,7 +109,7 @@ func TestInitVault_RejectsEmptyPasswordBeforeCreatingFileAndRefusesOverwrite(t *
 		t.Fatalf("first InitVault failed: %v", err)
 	}
 
-	_, err = nook.InitVault(context.Background(), app.InitVaultInput{
+	_, err = nook.InitVault(t.Context(), app.InitVaultInput{
 		Path:           vaultPath,
 		MasterPassword: secret.NewString("second-password"),
 	})
@@ -118,7 +117,7 @@ func TestInitVault_RejectsEmptyPasswordBeforeCreatingFileAndRefusesOverwrite(t *
 		t.Fatalf("expected ErrVaultAlreadyExists on second InitVault, got %v", err)
 	}
 
-	header, _, err := store.ReadVaultMetadata(context.Background(), vaultPath)
+	header, _, err := store.ReadVaultMetadata(t.Context(), vaultPath)
 	if err != nil {
 		t.Fatalf("ReadVaultMetadata after rejected overwrite: %v", err)
 	}

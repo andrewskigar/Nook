@@ -102,7 +102,7 @@ func TestEntryCipher_SealsThePinnedPlaintextFormat(t *testing.T) {
 	vaultKey, err := vault.NewVaultKey(rand.Reader)
 	must(t, err)
 	defer vaultKey.Zero()
-	c, err := NewEnvelope(rand.Reader).NewEntryCipher(header, vaultKey)
+	c, err := NewEnvelope(rand.Reader).newEntryCipher(header, vaultKey)
 	must(t, err)
 	defer c.Zero()
 

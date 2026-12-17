@@ -143,6 +143,40 @@ func TestPasswordPolicy_RejectsInvalidPolicyInputs(t *testing.T) {
 		t.Fatalf("expected ErrInvalidWordCount for 33 words, got %v", err)
 	}
 
+	if _, err := secret.NewPassphrasePolicy(secret.PassphrasePolicy{
+		Words:     5,
+		Separator: strings.Repeat("-", secret.MaxPassphraseSeparatorLength+1),
+	}); !errors.Is(err, secret.ErrInvalidSeparator) {
+		t.Fatalf("expected ErrInvalidSeparator for oversized separator, got %v", err)
+	}
+
+	for _, badSep := range []string{"\n", "\r", "-\n-"} {
+		if _, err := secret.NewPassphrasePolicy(secret.PassphrasePolicy{
+			Words:     5,
+			Separator: badSep,
+		}); !errors.Is(err, secret.ErrInvalidSeparator) {
+			t.Fatalf("expected ErrInvalidSeparator for %q, got %v", badSep, err)
+		}
+	}
+
+	multiSepPolicy, err := secret.NewPassphrasePolicy(secret.PassphrasePolicy{
+		Words:         5,
+		Separator:     " -- ",
+		Capitalize:    true,
+		IncludeNumber: true,
+	})
+	if err != nil {
+		t.Fatalf("multi-byte separator policy failed: %v", err)
+	}
+	multiGen, err := multiSepPolicy.Generate(rand.Reader)
+	if err != nil {
+		t.Fatalf("multi-byte separator Generate failed: %v", err)
+	}
+	defer multiGen.Zero()
+	if parts := strings.Split(multiGen.UnsafeString(), " -- "); len(parts) != 5 {
+		t.Fatalf("expected 5 parts separated by \" -- \", got %d (%q)", len(parts), multiGen.UnsafeString())
+	}
+
 	var zeroPolicy secret.PasswordPolicy
 	if _, err := zeroPolicy.Generate(rand.Reader); !errors.Is(err, secret.ErrInvalidPolicyKind) {
 		t.Fatalf("expected ErrInvalidPolicyKind on zero-value PasswordPolicy, got %v", err)

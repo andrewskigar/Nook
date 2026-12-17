@@ -1,8 +1,9 @@
-//go:build !windows
+//go:build !windows && !unix
 
 package ownerfs
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 )
@@ -21,6 +22,23 @@ func CreateFile(path string) (*os.File, error) {
 	if err := f.Chmod(privateFileMode); err != nil {
 		_ = f.Close()
 		_ = os.Remove(path)
+		return nil, err
+	}
+	return f, nil
+}
+
+// CreateFileInRoot exclusively creates name inside root with mode 0600, pinned via f.Chmod.
+func CreateFileInRoot(root *os.Root, name string) (*os.File, error) {
+	if root == nil {
+		return nil, errors.New("root directory is required")
+	}
+	f, err := root.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, privateFileMode)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.Chmod(privateFileMode); err != nil {
+		_ = f.Close()
+		_ = root.Remove(name)
 		return nil, err
 	}
 	return f, nil

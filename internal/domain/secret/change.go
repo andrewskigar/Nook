@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// ErrKindMismatch reports a Secret change aimed at a Secret of a different Kind.
-var ErrKindMismatch = errors.New("update fields do not match entry secret kind")
+// ErrKindMismatch reports an operation or Secret change aimed at a Secret of an incompatible Kind.
+var ErrKindMismatch = errors.New("entry secret kind mismatch")
 
 // Change is a kind-tagged modification of one Secret: exactly one of LoginChange, SecureNoteChange, APITokenChange,
 // or SSHKeyChange. A Change owns its buffers until Apply hands them to the Secret.

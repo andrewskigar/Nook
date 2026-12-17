@@ -45,21 +45,18 @@ type EntryCipher struct {
 // Compile-time check that Envelope satisfies app.VaultCrypto.
 var _ app.VaultCrypto = (*Envelope)(nil)
 
-// OpenEntryCipher derives HKDF-separated Metadata and Secret subkeys and returns them behind app.EntryCipher.
+// OpenEntryCipher derives distinct 256-bit HKDF-SHA256 Metadata and Secret subkeys from vaultKey
+// and returns them behind app.EntryCipher.
 func (e *Envelope) OpenEntryCipher(header vault.Header, vaultKey *secret.Bytes) (app.EntryCipher, error) {
-	return e.NewEntryCipher(header, vaultKey)
+	return e.newEntryCipher(header, vaultKey)
 }
 
-// NewEntryCipher derives distinct 256-bit HKDF-SHA256 Metadata and Secret subkeys from vaultKey.
-func (e *Envelope) NewEntryCipher(header vault.Header, vaultKey *secret.Bytes) (*EntryCipher, error) {
-	if e.entropy == nil {
+func (e *Envelope) newEntryCipher(header vault.Header, vaultKey *secret.Bytes) (*EntryCipher, error) {
+	if e == nil || e.entropy == nil {
 		return nil, errors.New("entropy source is required")
 	}
-	if header.ID.IsZero() {
-		return nil, errors.New("vault header ID is required")
-	}
-	if header.FormatVersion != vault.CurrentFormatVersion {
-		return nil, fmt.Errorf("unsupported vault format version: %d", header.FormatVersion)
+	if err := header.Validate(); err != nil {
+		return nil, err
 	}
 	if vaultKey == nil || vaultKey.Len() != vault.VaultKeyLength {
 		return nil, vault.ErrInvalidVaultKey

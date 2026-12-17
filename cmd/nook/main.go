@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"syscall"
 
 	"github.com/andrewskigar/nook/internal/adapter/cli"
 	"github.com/andrewskigar/nook/internal/adapter/clipboard"
@@ -37,13 +38,14 @@ func main() {
 }
 
 func run() int {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	clock := app.SystemClock{}
 	nook := app.New(app.Config{
 		Store:         sqlite.NewStore(),
 		Crypto:        crypto.NewEnvelope(rand.Reader),
+		SSHKeys:       crypto.NewSSHKeyCodec(rand.Reader),
 		Passkeys:      passkey.NewOSProvider(),
 		IdentityFiles: identityfile.NewWriter(),
 		Entropy:       rand.Reader,

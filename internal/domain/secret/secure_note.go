@@ -92,8 +92,8 @@ func (c SecureNoteChange) applyTo(v Value, _ time.Time) error {
 }
 
 // Fields lists the Secure Note's single Secret Field, its content, which is the Primary Field.
-func (n *SecureNote) Fields(time.Time) SecretFields {
-	return SecretFields{
+func (n *SecureNote) Fields(time.Time) FieldSet {
+	return FieldSet{
 		Fields:  []Field{sensitiveField("content", "Content", n.Content)},
 		Primary: "content",
 	}

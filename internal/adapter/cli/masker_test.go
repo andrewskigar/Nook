@@ -119,3 +119,91 @@ func TestSecretMasker_EmptyPatternsEmptyWriteAndWriterError(t *testing.T) {
 		t.Fatal("expected writer error from Close when flushing buffered prefix")
 	}
 }
+
+func TestSecretMasker_OverlappingTailsNoGlobalStallAndNoDuplicateOnPartialWriteError(t *testing.T) {
+	// 1. Overlapping distinct secrets ("foo123" + "123secret_token") must collapse into one redaction
+	// without leaking "secret_token", both in single-shot and byte-by-byte streaming.
+	for _, byteByByte := range []bool{false, true} {
+		var dst bytes.Buffer
+		m := newSecretMasker(&dst, [][]byte{[]byte("foo123"), []byte("123secret_token")})
+		input := "pre foo123secret_token post"
+		if byteByByte {
+			for i := range len(input) {
+				if _, err := m.Write([]byte{input[i]}); err != nil {
+					t.Fatalf("byte %d: %v", i, err)
+				}
+			}
+		} else {
+			if _, err := m.Write([]byte(input)); err != nil {
+				t.Fatalf("Write: %v", err)
+			}
+		}
+		if err := m.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if got := dst.String(); got != "pre [REDACTED] post" {
+			t.Fatalf("byteByByte=%v: got %q, want %q", byteByByte, got, "pre [REDACTED] post")
+		}
+	}
+
+	// 2. Three-way overlapping chain split across chunks collapses into one redaction.
+	var dst bytes.Buffer
+	m := newSecretMasker(&dst, [][]byte{[]byte("abcd"), []byte("cdef"), []byte("efgh")})
+	_, _ = m.Write([]byte("Xabcd"))
+	_, _ = m.Write([]byte("ef"))
+	_, _ = m.Write([]byte("ghY"))
+	_ = m.Close()
+	if got := dst.String(); got != "X[REDACTED]Y" {
+		t.Fatalf("3-way chain got %q, want %q", got, "X[REDACTED]Y")
+	}
+
+	// 3. Adjacent non-overlapping secrets stay two redactions.
+	dst.Reset()
+	m = newSecretMasker(&dst, [][]byte{[]byte("aaa"), []byte("bbb")})
+	_, _ = m.Write([]byte("aaabbb"))
+	_ = m.Close()
+	if got := dst.String(); got != "[REDACTED][REDACTED]" {
+		t.Fatalf("adjacent secrets got %q, want %q", got, "[REDACTED][REDACTED]")
+	}
+
+	// 4. Short match flushes immediately even when an unrelated 3 KiB secret is registered (no global maxPatLen stall).
+	dst.Reset()
+	largeSecret := bytes.Repeat([]byte("K"), 3072)
+	m = newSecretMasker(&dst, [][]byte{[]byte("foo"), largeSecret})
+	if _, err := m.Write([]byte("pre foo post\n")); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if got := dst.String(); got != "pre [REDACTED] post\n" {
+		t.Fatalf("expected immediate flush before Close despite 3 KiB secret, got %q", got)
+	}
+	_ = m.Close()
+
+	// 5. Partial writer failure (2nd Write fails) must never duplicate the already-emitted prefix on Close.
+	fw := &failNthWriter{failOn: 2, err: bytes.ErrTooLarge}
+	m = newSecretMasker(fw, [][]byte{[]byte("secret")})
+	if _, err := m.Write([]byte("pre secret post")); err == nil {
+		t.Fatal("expected error on 2nd dst.Write")
+	}
+	_ = m.Close()
+	if got := fw.buf.String(); got != "pre [REDACTED] post" {
+		t.Fatalf("after retry on Close, got %q, want %q (no duplicate 'pre ')", got, "pre [REDACTED] post")
+	}
+	if m.nodes != nil || m.buf != nil {
+		t.Fatal("expected Close to wipe and release automaton nodes and buffer")
+	}
+}
+
+type failNthWriter struct {
+	calls  int
+	failOn int
+	err    error
+	buf    bytes.Buffer
+}
+
+func (w *failNthWriter) Write(p []byte) (int, error) {
+	w.calls++
+	if w.calls == w.failOn {
+		return 0, w.err
+	}
+	return w.buf.Write(p)
+}

@@ -348,8 +348,8 @@ func TestRunCommand_InlineEnvFilesPrecedenceMaskingActiveOnlyAndExitCode(t *test
 	out.Reset()
 	errOut.Reset()
 	err := cli.Execute(context.Background(), exitArgs, h.deps("", &out, &errOut, nil, nil))
-	var exitErr *cli.ExitCodeError
-	if !errors.As(err, &exitErr) || exitErr.Code != 42 {
+	exitErr, ok := errors.AsType[*cli.ExitCodeError](err)
+	if !ok || exitErr.Code != 42 {
 		t.Fatalf("expected ExitCodeError{Code: 42}, got %v", err)
 	}
 
@@ -397,5 +397,33 @@ func TestRunCommand_InlineEnvFilesPrecedenceMaskingActiveOnlyAndExitCode(t *test
 	}
 	if out.String() != "payload-line-1\npayload-line-2\n" {
 		t.Fatalf("expected child to receive remaining stdin after master password line, got %q", out.String())
+	}
+
+	// 10. With zero nook:// bindings, --master-password-stdin still consumes and wipes line 1
+	// so the Master Password never leaks into the child's stdin.
+	zeroRefStdinArgs := append([]string{
+		"--vault", filepath.Join(tmpDir, "does-not-exist.nook"), "run",
+		"-e", helperSentinelEnv + "=1",
+		"--master-password-stdin",
+		"--",
+	}, helperCmd("echo-stdin")...)
+	out.Reset()
+	errOut.Reset()
+	if err := cli.Execute(t.Context(), zeroRefStdinArgs, h.deps("secret-master-line\nchild-only-input\n", &out, &errOut, nil, nil)); err != nil {
+		t.Fatalf("zero-ref run with --master-password-stdin failed: %v", err)
+	}
+	if strings.Contains(out.String(), "secret-master-line") || out.String() != "child-only-input\n" {
+		t.Fatalf("expected Master Password line consumed and excluded from child stdin, got %q", out.String())
+	}
+
+	// Combining --passkey with --master-password-stdin is rejected even with zero nook:// bindings.
+	conflictZeroArgs := append([]string{
+		"--passkey", "run",
+		"-e", helperSentinelEnv + "=1",
+		"--master-password-stdin",
+		"--",
+	}, helperCmd("exit", "0")...)
+	if err := cli.Execute(t.Context(), conflictZeroArgs, h.deps("pw\n", &out, &errOut, nil, nil)); err == nil {
+		t.Fatal("expected error combining --passkey and --master-password-stdin even with zero bindings")
 	}
 }

@@ -1,26 +1,39 @@
 package cli
 
 import (
-	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"runtime"
+	"strings"
+	"sync"
+	"time"
 
 	"golang.org/x/term"
 
 	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
+const (
+	maxSecretLineBytes      = 64 * 1024
+	maxConfirmLineBytes     = 4 * 1024
+	maxMultiLineSecretBytes = 1024 * 1024
+
+	promptCancelGracePeriod = 50 * time.Millisecond
+)
+
+var errSecretInputTooLarge = errors.New("input exceeds maximum allowed size")
+
 // SecretPrompter reads sensitive input interactively with terminal echo disabled.
 type SecretPrompter interface {
-	PromptSecret(prompt string) (*secret.Bytes, error)
+	PromptSecret(ctx context.Context, prompt string) (*secret.Bytes, error)
 }
 
 // MultiLineSecretPrompter reads multi-line sensitive input interactively until EOF.
 type MultiLineSecretPrompter interface {
-	PromptMultiLineSecret(prompt string) (*secret.Bytes, error)
+	PromptMultiLineSecret(ctx context.Context, prompt string) (*secret.Bytes, error)
 }
 
 // TerminalPrompter reads echo-disabled secrets from an interactive OS terminal file descriptor.
@@ -34,69 +47,150 @@ func NewTerminalPrompter(in *os.File, errOut io.Writer) *TerminalPrompter {
 	return &TerminalPrompter{in: in, errOut: errOut}
 }
 
-// PromptSecret prints prompt to stderr and reads hidden input without terminal echo.
-func (p *TerminalPrompter) PromptSecret(prompt string) (*secret.Bytes, error) {
+// PromptSecret prints prompt to stderr and reads hidden input without terminal echo,
+// interrupting the read and restoring terminal state if ctx is cancelled.
+func (p *TerminalPrompter) PromptSecret(ctx context.Context, prompt string) (*secret.Bytes, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	tty, closeTTY, err := p.resolveTerminalFile()
 	if err != nil {
 		return nil, err
 	}
-	defer closeTTY()
 
 	if p.errOut != nil && prompt != "" {
 		if _, err := fmt.Fprint(p.errOut, prompt); err != nil {
+			closeTTY()
 			return nil, err
 		}
 	}
-	raw, err := term.ReadPassword(int(tty.Fd()))
-	if p.errOut != nil {
-		_, _ = fmt.Fprintln(p.errOut)
-	}
-	if err != nil {
-		clear(raw)
-		return nil, fmt.Errorf("read hidden terminal input: %w", err)
-	}
-	return secret.TakeBytes(raw), nil
+
+	cancelRead, restoreTerm := prepareTerminalInterrupt(tty)
+	return runCancelableTerminalRead(ctx, p.errOut, cancelRead, restoreTerm, closeTTY, func() (*secret.Bytes, error) {
+		raw, err := term.ReadPassword(int(tty.Fd()))
+		if err != nil {
+			wipeBytes(raw)
+			return nil, fmt.Errorf("read hidden terminal input: %w", err)
+		}
+		if len(raw) > maxSecretLineBytes {
+			wipeBytes(raw)
+			return nil, fmt.Errorf("read hidden terminal input: %w (limit %d bytes)", errSecretInputTooLarge, maxSecretLineBytes)
+		}
+		return secret.TakeBytes(raw), nil
+	})
 }
 
 // PromptMultiLineSecret prints prompt to stderr and reads multi-line input from the interactive terminal
-// with echo disabled until EOF so pasted Secure Notes and SSH private keys stay out of terminal scrollback.
-func (p *TerminalPrompter) PromptMultiLineSecret(prompt string) (*secret.Bytes, error) {
+// with echo disabled until EOF (capped at 1 MiB) so pasted Secure Notes and SSH private keys stay out
+// of terminal scrollback, restoring terminal echo cleanly even if ctx is cancelled.
+func (p *TerminalPrompter) PromptMultiLineSecret(ctx context.Context, prompt string) (*secret.Bytes, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	tty, closeTTY, err := p.resolveTerminalFile()
 	if err != nil {
 		return nil, err
 	}
-	defer closeTTY()
 
 	if p.errOut != nil && prompt != "" {
 		if _, err := fmt.Fprint(p.errOut, prompt); err != nil {
+			closeTTY()
 			return nil, err
 		}
 	}
+
+	cancelRead, restoreTerm := prepareTerminalInterrupt(tty)
 	restoreEcho, err := disableTerminalEcho(tty.Fd())
 	if err != nil {
+		closeTTY()
 		return nil, fmt.Errorf("disable terminal echo: %w", err)
 	}
-	defer restoreEcho()
+	var restoreOnce sync.Once
+	restore := func() {
+		restoreOnce.Do(func() {
+			restoreEcho()
+			restoreTerm()
+		})
+	}
 
-	raw, err := io.ReadAll(tty)
-	if p.errOut != nil {
-		_, _ = fmt.Fprintln(p.errOut)
-	}
-	if err != nil {
-		clear(raw)
-		return nil, fmt.Errorf("read multi-line terminal input: %w", err)
-	}
-	return takeTrimmedTrailingNewline(raw), nil
+	return runCancelableTerminalRead(ctx, p.errOut, cancelRead, restore, closeTTY, func() (*secret.Bytes, error) {
+		return readBoundedSecret(tty, maxMultiLineSecretBytes, "multi-line terminal input")
+	})
 }
 
-func promptMultiLineSecret(p SecretPrompter, prompt string) (*secret.Bytes, error) {
+type termReadResult struct {
+	val *secret.Bytes
+	err error
+}
+
+func runCancelableTerminalRead(
+	ctx context.Context,
+	errOut io.Writer,
+	cancelRead func(),
+	restore func(),
+	closeTTY func(),
+	readFn func() (*secret.Bytes, error),
+) (*secret.Bytes, error) {
+	if err := ctx.Err(); err != nil {
+		restore()
+		closeTTY()
+		return nil, err
+	}
+
+	stopCancel := context.AfterFunc(ctx, cancelRead)
+	defer stopCancel()
+
+	ch := make(chan termReadResult, 1)
+	go func() {
+		val, err := readFn()
+		ch <- termReadResult{val: val, err: err}
+	}()
+
+	select {
+	case res := <-ch:
+		restore()
+		closeTTY()
+		if errOut != nil {
+			_, _ = fmt.Fprintln(errOut)
+		}
+		if err := ctx.Err(); err != nil {
+			res.val.Zero()
+			return nil, err
+		}
+		if res.err != nil {
+			res.val.Zero()
+			return nil, res.err
+		}
+		return res.val, nil
+
+	case <-ctx.Done():
+		cancelRead()
+		t := time.NewTimer(promptCancelGracePeriod)
+		select {
+		case res := <-ch:
+			t.Stop()
+			res.val.Zero()
+			restore()
+			closeTTY()
+		case <-t.C:
+			// Restore terminal echo immediately even if the OS tty read does not honor deadlines.
+			restore()
+		}
+		if errOut != nil {
+			_, _ = fmt.Fprintln(errOut)
+		}
+		return nil, ctx.Err()
+	}
+}
+
+func promptMultiLineSecret(ctx context.Context, p SecretPrompter, prompt string) (*secret.Bytes, error) {
 	if p == nil {
 		return nil, errors.New("interactive secret prompter is not configured; use --from-file or --secret-stdin")
 	}
 	if mlp, ok := p.(MultiLineSecretPrompter); ok {
-		return mlp.PromptMultiLineSecret(prompt)
+		return mlp.PromptMultiLineSecret(ctx, prompt)
 	}
-	return p.PromptSecret(prompt)
+	return p.PromptSecret(ctx, prompt)
 }
 
 func (p *TerminalPrompter) resolveTerminalFile() (*os.File, func(), error) {
@@ -116,69 +210,211 @@ func (p *TerminalPrompter) resolveTerminalFile() (*os.File, func(), error) {
 		_ = f.Close()
 	}
 
-	return nil, nil, errors.New("standard input is not an interactive terminal; use --password-stdin")
+	return nil, nil, errors.New("standard input is not an interactive terminal; use --password-stdin or --master-password-stdin")
 }
 
-// readSecretLine reads a single line from r (stripping only trailing \r?\n) into a zeroing secret.Bytes.
+// readSecretLine reads a single line directly from r without buffering ahead past '\n',
+// stripping one trailing \r?\n into a zeroing secret.Bytes capped at maxSecretLineBytes.
 func readSecretLine(r io.Reader) (*secret.Bytes, error) {
 	if r == nil {
 		return nil, errors.New("standard input is not available")
 	}
-	if br, ok := r.(*bufio.Reader); ok {
-		return readSecretLineBuffered(br)
+
+	var (
+		buf        []byte
+		one        [1]byte
+		emptyReads int
+	)
+	defer clear(one[:])
+
+	for {
+		n, err := r.Read(one[:])
+		if n > 0 {
+			emptyReads = 0
+			buf = appendSecretByte(buf, one[0])
+			if one[0] == '\n' {
+				break
+			}
+			if len(buf) > maxSecretLineBytes+2 {
+				wipeBytes(buf)
+				return nil, fmt.Errorf("read secret from stdin: %w (limit %d bytes)", errSecretInputTooLarge, maxSecretLineBytes)
+			}
+		} else if err == nil {
+			emptyReads++
+			if emptyReads > 100 {
+				wipeBytes(buf)
+				return nil, fmt.Errorf("read secret from stdin: %w", io.ErrNoProgress)
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			wipeBytes(buf)
+			return nil, fmt.Errorf("read secret from stdin: %w", err)
+		}
 	}
-	return readSecretLineBuffered(bufio.NewReader(r))
+
+	trimmedLen := trimmedTrailingNewlineLen(buf)
+	if trimmedLen > maxSecretLineBytes {
+		wipeBytes(buf)
+		return nil, fmt.Errorf("read secret from stdin: %w (limit %d bytes)", errSecretInputTooLarge, maxSecretLineBytes)
+	}
+	return takeTrimmedTrailingNewline(buf), nil
 }
 
-func readSecretLineBuffered(br *bufio.Reader) (*secret.Bytes, error) {
-	line, err := br.ReadBytes('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		clear(line)
-		return nil, fmt.Errorf("read secret from stdin: %w", err)
-	}
-
-	trimmedLen := len(line)
-	if trimmedLen > 0 && line[trimmedLen-1] == '\n' {
-		trimmedLen--
-	}
-	if trimmedLen > 0 && line[trimmedLen-1] == '\r' {
-		trimmedLen--
-	}
-
-	// Wipe any trailing newline bytes in the slice capacity before shrinking.
-	clear(line[trimmedLen:])
-	return secret.TakeBytes(line[:trimmedLen]), nil
-}
-
-func readSecretUntilEOFBuffered(br *bufio.Reader) (*secret.Bytes, error) {
-	if br == nil {
-		return nil, errors.New("standard input is not available")
-	}
-	raw, err := io.ReadAll(br)
-	if err != nil {
-		clear(raw)
-		return nil, fmt.Errorf("read multi-line secret from stdin: %w", err)
-	}
-	return takeTrimmedTrailingNewline(raw), nil
+func readSecretUntilEOF(r io.Reader) (*secret.Bytes, error) {
+	return readBoundedSecret(r, maxMultiLineSecretBytes, "multi-line secret from stdin")
 }
 
 func readSecretFile(path string) (*secret.Bytes, error) {
-	raw, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
-		clear(raw)
 		return nil, fmt.Errorf("read secret file: %w", err)
 	}
-	return takeTrimmedTrailingNewline(raw), nil
+	defer func() {
+		_ = f.Close()
+	}()
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("read secret file: %w", err)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("read secret file: %q is a directory", path)
+	}
+	if info.Mode().IsRegular() && info.Size() > maxMultiLineSecretBytes+2 {
+		return nil, fmt.Errorf("read secret file: %w (limit %d bytes)", errSecretInputTooLarge, maxMultiLineSecretBytes)
+	}
+	return readBoundedSecret(f, maxMultiLineSecretBytes, "secret file")
+}
+
+func readBoundedSecret(r io.Reader, limit int, what string) (*secret.Bytes, error) {
+	if r == nil {
+		return nil, errors.New("standard input is not available")
+	}
+
+	var (
+		buf        []byte
+		chunk      [4096]byte
+		emptyReads int
+	)
+	defer clear(chunk[:])
+
+	for {
+		n, err := r.Read(chunk[:])
+		if n > 0 {
+			emptyReads = 0
+			if len(buf)+n > limit+2 {
+				wipeBytes(buf)
+				return nil, fmt.Errorf("read %s: %w (limit %d bytes)", what, errSecretInputTooLarge, limit)
+			}
+			buf = appendSecretChunk(buf, chunk[:n])
+		} else if err == nil {
+			emptyReads++
+			if emptyReads > 100 {
+				wipeBytes(buf)
+				return nil, fmt.Errorf("read %s: %w", what, io.ErrNoProgress)
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			wipeBytes(buf)
+			return nil, fmt.Errorf("read %s: %w", what, err)
+		}
+	}
+
+	if trimmedTrailingNewlineLen(buf) > limit {
+		wipeBytes(buf)
+		return nil, fmt.Errorf("read %s: %w (limit %d bytes)", what, errSecretInputTooLarge, limit)
+	}
+	return takeTrimmedTrailingNewline(buf), nil
+}
+
+// promptYesNo prints prompt to errOut and reads a bounded confirmation line directly from r without read-ahead.
+func promptYesNo(errOut io.Writer, r io.Reader, prompt string) (bool, error) {
+	if errOut != nil {
+		if _, err := fmt.Fprint(errOut, prompt); err != nil {
+			return false, err
+		}
+	}
+	if r == nil {
+		return false, errors.New("standard input is not available")
+	}
+
+	var (
+		buf        []byte
+		one        [1]byte
+		emptyReads int
+	)
+	for {
+		n, err := r.Read(one[:])
+		if n > 0 {
+			emptyReads = 0
+			buf = append(buf, one[0])
+			if one[0] == '\n' {
+				break
+			}
+			if len(buf) > maxConfirmLineBytes {
+				return false, fmt.Errorf("read confirmation: %w (limit %d bytes)", errSecretInputTooLarge, maxConfirmLineBytes)
+			}
+		} else if err == nil {
+			emptyReads++
+			if emptyReads > 100 {
+				return false, fmt.Errorf("read confirmation: %w", io.ErrNoProgress)
+			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return false, err
+		}
+	}
+	ans := strings.ToLower(strings.TrimSpace(string(buf)))
+	return ans == "y" || ans == "yes", nil
+}
+
+func appendSecretByte(buf []byte, b byte) []byte {
+	if len(buf) == cap(buf) {
+		nextCap := max(128, cap(buf)*2)
+		next := make([]byte, len(buf), nextCap)
+		copy(next, buf)
+		wipeBytes(buf)
+		buf = next
+	}
+	return append(buf, b)
+}
+
+func appendSecretChunk(buf, chunk []byte) []byte {
+	need := len(buf) + len(chunk)
+	if need > cap(buf) {
+		nextCap := max(need, cap(buf)*2, 256)
+		next := make([]byte, len(buf), nextCap)
+		copy(next, buf)
+		wipeBytes(buf)
+		buf = next
+	}
+	return append(buf, chunk...)
+}
+
+func trimmedTrailingNewlineLen(raw []byte) int {
+	n := len(raw)
+	if n > 0 && raw[n-1] == '\n' {
+		n--
+	}
+	if n > 0 && raw[n-1] == '\r' {
+		n--
+	}
+	return n
 }
 
 func takeTrimmedTrailingNewline(raw []byte) *secret.Bytes {
-	trimmedLen := len(raw)
-	if trimmedLen > 0 && raw[trimmedLen-1] == '\n' {
-		trimmedLen--
+	trimmedLen := trimmedTrailingNewlineLen(raw)
+	if raw != nil {
+		clear(raw[trimmedLen:cap(raw)])
 	}
-	if trimmedLen > 0 && raw[trimmedLen-1] == '\r' {
-		trimmedLen--
-	}
-	clear(raw[trimmedLen:])
 	return secret.TakeBytes(raw[:trimmedLen])
 }

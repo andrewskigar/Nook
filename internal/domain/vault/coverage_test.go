@@ -94,6 +94,34 @@ func TestVault_KeyAndHeaderEntropyErrorsAndSlotValidation(t *testing.T) {
 			},
 			want: vault.ErrInvalidKeySlot,
 		},
+		"blank label": {
+			slot: vault.KeySlot{
+				ID: slotID, VaultID: header.ID, Kind: vault.SlotKindMasterPassword, Label: "   ",
+				Argon2: &validArgon, WrappedKey: []byte("w"), CreatedAt: now,
+			},
+			want: vault.ErrInvalidKeySlot,
+		},
+		"oversized wrapped key": {
+			slot: vault.KeySlot{
+				ID: slotID, VaultID: header.ID, Kind: vault.SlotKindMasterPassword, Label: "pw",
+				Argon2: &validArgon, WrappedKey: make([]byte, vault.MaxWrappedKeyLength+1), CreatedAt: now,
+			},
+			want: vault.ErrInvalidKeySlot,
+		},
+		"master password slot contaminated with passkey params": {
+			slot: vault.KeySlot{
+				ID: slotID, VaultID: header.ID, Kind: vault.SlotKindMasterPassword, Label: "pw",
+				Argon2: &validArgon, Passkey: &validPK, WrappedKey: []byte("w"), CreatedAt: now,
+			},
+			want: vault.ErrInvalidKeySlot,
+		},
+		"passkey slot contaminated with argon2 params": {
+			slot: vault.KeySlot{
+				ID: slotID, VaultID: header.ID, Kind: vault.SlotKindPasskey, Label: "pk",
+				Argon2: &validArgon, Passkey: &validPK, WrappedKey: []byte("w"), CreatedAt: now,
+			},
+			want: vault.ErrInvalidKeySlot,
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -104,9 +132,9 @@ func TestVault_KeyAndHeaderEntropyErrorsAndSlotValidation(t *testing.T) {
 	}
 
 	// AmbiguousKeySlotError formatting.
-	slot, err := vault.NewPasskeySlotWithID(slotID, header.ID, "YubiKey", validPK, []byte("wrapped"), now)
+	slot, err := vault.NewPasskeySlot(slotID, header.ID, "YubiKey", validPK, []byte("wrapped"), now)
 	if err != nil {
-		t.Fatalf("NewPasskeySlotWithID: %v", err)
+		t.Fatalf("NewPasskeySlot: %v", err)
 	}
 	amb := &vault.AmbiguousKeySlotError{
 		Selector: "passkey",

@@ -19,6 +19,8 @@ var (
 // OSProvider implements app.PasskeyProvider using native zero-cgo OS WebAuthn / FIDO2 APIs where supported.
 type OSProvider struct{}
 
+var _ app.PasskeyProvider = (*OSProvider)(nil)
+
 // NewOSProvider returns a concrete OS-backed PasskeyProvider adapter.
 func NewOSProvider() *OSProvider {
 	return &OSProvider{}
@@ -38,9 +40,4 @@ func (p *OSProvider) AssertPRF(ctx context.Context, req app.PasskeyAssertion) (*
 		return nil, err
 	}
 	return assertPRFOS(ctx, req)
-}
-
-// APIVersion reports the underlying OS WebAuthn API version (0 on unsupported platforms).
-func APIVersion() uint32 {
-	return apiVersionOS()
 }

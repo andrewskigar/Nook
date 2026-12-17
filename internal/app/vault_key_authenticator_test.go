@@ -263,7 +263,7 @@ func TestChangeMasterPassword_ViaPasskeyKeepsTheReplacedMasterPasswordSlotLabel(
 	if err != nil {
 		t.Fatalf("rotate with Passkey and no label: %v", err)
 	}
-	if out.KeySlot.Label != "Work laptop" {
-		t.Fatalf("rotated slot label = %q, want the replaced slot's label %q", out.KeySlot.Label, "Work laptop")
+	if out.Label != "Work laptop" {
+		t.Fatalf("rotated slot label = %q, want the replaced slot's label %q", out.Label, "Work laptop")
 	}
 }

@@ -1,6 +1,7 @@
 package sqlite_test
 
 import (
+	"bytes"
 	"crypto/rand"
 	"database/sql"
 	"errors"
@@ -11,28 +12,22 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/andrewskigar/nook/internal/adapter/crypto"
 	"github.com/andrewskigar/nook/internal/adapter/sqlite"
-	"github.com/andrewskigar/nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/id"
-	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
-func TestStoreAndSession_LoadMetadataCorruptVaultsAndClosedGuards(t *testing.T) {
+func TestStoreAndSession_CorruptVaultsAndClosedGuards(t *testing.T) {
 	ctx := t.Context()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	store := sqlite.NewStore()
-	env := crypto.NewEnvelope(rand.Reader, crypto.WithArgon2Params(vault.Argon2Params{
-		MemoryKiB:   vault.MinArgon2MemoryKiB,
-		Iterations:  1,
-		Parallelism: 1,
-	}))
 
 	header, _ := vault.NewHeader(now, rand.Reader)
-	vk, _ := vault.NewVaultKey(rand.Reader)
-	defer vk.Zero()
-	slot, err := env.WrapMasterPasswordSlot(header, vk, secret.NewString("pw"), "Master", now)
+	params := vault.DefaultArgon2Params()
+	params.Salt = bytes.Repeat([]byte{0x22}, vault.DefaultSaltLength)
+	slotID, _ := id.NewV7(now, rand.Reader)
+	slot, err := vault.NewMasterPasswordSlot(slotID, header.ID, "Master", params, []byte("wrapped"), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,92 +43,78 @@ func TestStoreAndSession_LoadMetadataCorruptVaultsAndClosedGuards(t *testing.T) 
 		t.Fatal("expected error for empty slots")
 	}
 
-	// OpenSession guards: nil cipher, missing vault, bad schema version, corrupt SQLite file.
+	// OpenSession guards: missing vault, corrupt SQLite file.
 	missingPath := filepath.Join(t.TempDir(), "missing.nook")
-	if _, err := store.OpenSession(ctx, missingPath, nil); err == nil {
-		t.Fatal("expected error for nil cipher")
-	}
-	cipher, err := env.OpenEntryCipher(header, vk)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.OpenSession(ctx, missingPath, cipher); !errors.Is(err, sqlite.ErrVaultNotFound) {
+	if _, err := store.OpenSession(ctx, missingPath); !errors.Is(err, sqlite.ErrVaultNotFound) {
 		t.Fatalf("missing vault: err = %v, want ErrVaultNotFound", err)
 	}
 
-	// Corrupt SQLite file (not a database).
 	corruptPath := filepath.Join(t.TempDir(), "corrupt.nook")
 	if err := os.WriteFile(corruptPath, []byte("definitely not sqlite"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cipher2, _ := env.OpenEntryCipher(header, vk)
-	if _, err := store.OpenSession(ctx, corruptPath, cipher2); err == nil {
+	if _, err := store.OpenSession(ctx, corruptPath); err == nil {
 		t.Fatal("expected error opening corrupt vault file")
 	}
 
-	// Create a valid Vault, then test LoadMetadata, SaveMetadata missing ID, DeleteEntries empty, and closed session.
+	// Create a valid Vault, verify LoadMetadataCiphertext, empty delete, and closed-session guards.
 	vaultPath := filepath.Join(t.TempDir(), "valid.nook")
 	if err := store.CreateVault(ctx, vaultPath, header, []vault.KeySlot{slot}); err != nil {
 		t.Fatalf("CreateVault: %v", err)
 	}
-	cipher3, _ := env.OpenEntryCipher(header, vk)
-	sess, err := store.OpenSession(ctx, vaultPath, cipher3)
+	sess, err := store.OpenSession(ctx, vaultPath)
 	if err != nil {
 		t.Fatalf("OpenSession: %v", err)
 	}
 
 	eid, _ := id.NewV7(now, rand.Reader)
-	login, _ := secret.NewLogin(secret.NewString("secret-pw"), "")
-	ent, err := entry.New(entry.NewParams{
-		ID: eid, Title: "GitHub", Username: "octo", Secret: login, Now: now,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ent.Zero()
-
-	if err := sess.SaveEntry(ctx, ent); err != nil {
-		t.Fatalf("SaveEntry: %v", err)
+	if err := sess.InEntryWriteTx(ctx, func(tx app.EntryWriteTx) error {
+		return tx.InsertEntryCiphertexts(ctx, eid, []byte("meta-blob"), []byte("secret-blob"))
+	}); err != nil {
+		t.Fatalf("InsertEntryCiphertexts: %v", err)
 	}
 
-	loadedMeta, err := sess.LoadMetadata(ctx, eid)
-	if err != nil || loadedMeta.ID != eid || loadedMeta.Title != "GitHub" {
-		t.Fatalf("LoadMetadata = %+v, %v", loadedMeta, err)
+	loadedMeta, err := sess.LoadMetadataCiphertext(ctx, eid)
+	if err != nil || !bytes.Equal(loadedMeta, []byte("meta-blob")) {
+		t.Fatalf("LoadMetadataCiphertext = %q, %v", loadedMeta, err)
 	}
 
 	unknownID, _ := id.NewV7(now.Add(time.Second), rand.Reader)
-	if _, err := sess.LoadMetadata(ctx, unknownID); !errors.Is(err, entry.ErrEntryNotFound) {
-		t.Fatalf("LoadMetadata unknown: err = %v, want ErrEntryNotFound", err)
+	if _, err := sess.LoadMetadataCiphertext(ctx, unknownID); !errors.Is(err, app.ErrCiphertextNotFound) {
+		t.Fatalf("LoadMetadataCiphertext unknown: err = %v, want ErrCiphertextNotFound", err)
 	}
-	badMeta := ent.Metadata
-	badMeta.ID = unknownID
-	if err := sess.SaveMetadata(ctx, badMeta); !errors.Is(err, entry.ErrEntryNotFound) {
-		t.Fatalf("SaveMetadata unknown: err = %v, want ErrEntryNotFound", err)
+	if err := sess.InEntryWriteTx(ctx, func(tx app.EntryWriteTx) error {
+		return tx.DeleteEntryCiphertexts(ctx, nil)
+	}); err != nil {
+		t.Fatalf("DeleteEntryCiphertexts empty: %v", err)
 	}
-	if err := sess.DeleteEntries(ctx, nil); err != nil {
-		t.Fatalf("DeleteEntries empty: %v", err)
+	if err := sess.InEntryWriteTx(ctx, nil); err == nil {
+		t.Fatal("expected error for nil InEntryWriteTx callback")
 	}
 
-	// Closed session rejects every operation with ErrSessionClosed.
+	// Closed session rejects every operation with app.ErrSessionClosed.
 	if err := sess.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
 	if err := sess.Close(); err != nil {
 		t.Fatalf("second Close should be idempotent, got %v", err)
 	}
-	if _, err := sess.LoadMetadata(ctx, eid); !errors.Is(err, sqlite.ErrSessionClosed) {
-		t.Fatalf("LoadMetadata after Close: err = %v, want ErrSessionClosed", err)
+	if _, err := sess.ListMetadataCiphertexts(ctx); !errors.Is(err, app.ErrSessionClosed) {
+		t.Fatalf("ListMetadataCiphertexts after Close: err = %v, want ErrSessionClosed", err)
 	}
-	if err := sess.SaveMetadata(ctx, ent.Metadata); !errors.Is(err, sqlite.ErrSessionClosed) {
-		t.Fatalf("SaveMetadata after Close: err = %v, want ErrSessionClosed", err)
+	if _, err := sess.LoadMetadataCiphertext(ctx, eid); !errors.Is(err, app.ErrSessionClosed) {
+		t.Fatalf("LoadMetadataCiphertext after Close: err = %v, want ErrSessionClosed", err)
 	}
-	if err := sess.DeleteEntries(ctx, []id.UUID{eid}); !errors.Is(err, sqlite.ErrSessionClosed) {
-		t.Fatalf("DeleteEntries after Close: err = %v, want ErrSessionClosed", err)
+	if _, err := sess.LoadSecretCiphertext(ctx, eid); !errors.Is(err, app.ErrSessionClosed) {
+		t.Fatalf("LoadSecretCiphertext after Close: err = %v, want ErrSessionClosed", err)
 	}
-	if _, err := sess.ListKeySlots(ctx); !errors.Is(err, sqlite.ErrSessionClosed) {
+	if err := sess.InEntryWriteTx(ctx, func(app.EntryWriteTx) error { return nil }); !errors.Is(err, app.ErrSessionClosed) {
+		t.Fatalf("InEntryWriteTx after Close: err = %v, want ErrSessionClosed", err)
+	}
+	if _, err := sess.ListKeySlots(ctx); !errors.Is(err, app.ErrSessionClosed) {
 		t.Fatalf("ListKeySlots after Close: err = %v, want ErrSessionClosed", err)
 	}
-	if err := sess.RemoveKeySlot(ctx, slot.ID); !errors.Is(err, sqlite.ErrSessionClosed) {
+	if err := sess.RemoveKeySlot(ctx, slot.ID); !errors.Is(err, app.ErrSessionClosed) {
 		t.Fatalf("RemoveKeySlot after Close: err = %v, want ErrSessionClosed", err)
 	}
 
@@ -148,8 +129,7 @@ func TestStoreAndSession_LoadMetadataCorruptVaultsAndClosedGuards(t *testing.T) 
 	}
 	_ = rawDB.Close()
 
-	cipher4, _ := env.OpenEntryCipher(header, vk)
-	if _, err := store.OpenSession(ctx, vaultPath, cipher4); !errors.Is(err, sqlite.ErrUnsupportedVersion) {
+	if _, err := store.OpenSession(ctx, vaultPath); !errors.Is(err, sqlite.ErrUnsupportedVersion) {
 		t.Fatalf("unsupported schema version: err = %v, want ErrUnsupportedVersion", err)
 	}
 }

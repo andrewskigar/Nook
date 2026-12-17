@@ -1,9 +1,7 @@
 package cli
 
 import (
-	"bufio"
-	"crypto/subtle"
-	"encoding/json"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -61,8 +59,13 @@ func newKeyCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	return keyCmd
 }
 
+type keyListFlags struct {
+	unlockFlags
+	asJSON bool
+}
+
 func newKeyListCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
-	var flags transitionFlags
+	var flags keyListFlags
 
 	cmd := &cobra.Command{
 		Use:   "list",
@@ -76,43 +79,36 @@ func newKeyListCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command 
   nook --passkey key list --json`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			stdinBuf := bufio.NewReader(deps.In)
-			sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, stdinBuf, flags.passwordStdin || flags.masterPasswordStdin)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = sess.Close() }()
-
-			slots, err := sess.ListKeySlots(cmd.Context())
-			if err != nil {
-				return err
-			}
-
-			if flags.asJSON {
-				rows := make([]keySlotSummaryJSON, 0, len(slots))
-				for _, s := range slots {
-					rows = append(rows, toKeySlotSummaryJSON(s))
+			return withVaultSession(cmd.Context(), deps, rootOpts, cmd.InOrStdin(), flags.fromStdin(), func(sess *app.VaultSession) error {
+				slots, err := sess.ListKeySlots(cmd.Context())
+				if err != nil {
+					return err
 				}
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(rows)
-			}
 
-			return writeKeySlotsTable(cmd.OutOrStdout(), slots)
+				if flags.asJSON {
+					rows := make([]keySlotSummaryJSON, 0, len(slots))
+					for _, s := range slots {
+						rows = append(rows, toKeySlotSummaryJSON(s))
+					}
+					return writeJSON(cmd.OutOrStdout(), rows)
+				}
+
+				return writeKeySlotsTable(cmd.OutOrStdout(), slots)
+			})
 		},
 	}
 
 	f := cmd.Flags()
 	f.BoolVar(&flags.asJSON, "json", false, "Emit Key Slot summaries as a JSON array")
-	f.BoolVar(&flags.passwordStdin, "password-stdin", false, "Read Master Password from standard input")
-	f.BoolVar(&flags.masterPasswordStdin, "master-password-stdin", false, "Read Master Password from standard input")
+	flags.bind(f)
 
 	return cmd
 }
 
 type addPasskeyFlags struct {
-	label               string
-	asJSON              bool
-	passwordStdin       bool
-	masterPasswordStdin bool
+	unlockFlags
+	label  string
+	asJSON bool
 }
 
 func newKeyAddPasskeyCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
@@ -134,17 +130,17 @@ func newKeyAddPasskeyCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Co
 				return errors.New("nook application is not configured")
 			}
 
-			vaultPath, err := resolveVaultPath(rootOpts.vaultPath, deps.Getenv)
+			vaultPath, err := resolveVaultPath(deps, rootOpts.vaultPath)
 			if err != nil {
 				return err
 			}
 
-			cred, err := resolveUnlockCredential(deps, rootOpts, deps.In, flags.passwordStdin || flags.masterPasswordStdin)
+			cred, err := resolveUnlockCredential(cmd.Context(), deps, rootOpts, cmd.InOrStdin(), flags.fromStdin())
 			if err != nil {
 				return err
 			}
 
-			out, err := deps.App.AddPasskeySlot(cmd.Context(), app.AddPasskeySlotInput{
+			slot, err := deps.App.AddPasskeySlot(cmd.Context(), app.AddPasskeySlotInput{
 				Path:       vaultPath,
 				Credential: cred,
 				Label:      flags.label,
@@ -154,14 +150,14 @@ func newKeyAddPasskeyCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Co
 			}
 
 			if flags.asJSON {
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(toKeySlotSummaryJSON(out.KeySlot))
+				return writeJSON(cmd.OutOrStdout(), toKeySlotSummaryJSON(slot))
 			}
 
 			_, err = fmt.Fprintf(
 				cmd.OutOrStdout(),
 				"Enrolled Passkey Key Slot %q (ID: %s)\n",
-				out.KeySlot.Label,
-				out.KeySlot.ShortID(),
+				slot.Label,
+				slot.ShortID(),
 			)
 			return err
 		},
@@ -170,8 +166,7 @@ func newKeyAddPasskeyCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Co
 	f := cmd.Flags()
 	f.StringVar(&flags.label, "label", vault.DefaultPasskeySlotLabel, "Human-readable label for the Passkey Key Slot")
 	f.BoolVar(&flags.asJSON, "json", false, "Emit enrolled Key Slot summary as structured JSON")
-	f.BoolVar(&flags.passwordStdin, "password-stdin", false, "Read Master Password from standard input")
-	f.BoolVar(&flags.masterPasswordStdin, "master-password-stdin", false, "Read Master Password from standard input")
+	flags.bind(f)
 
 	return cmd
 }
@@ -206,7 +201,7 @@ func newKeyChangePasswordCommand(deps Dependencies, rootOpts *rootOptions) *cobr
 				return errors.New("nook application is not configured")
 			}
 
-			vaultPath, err := resolveVaultPath(rootOpts.vaultPath, deps.Getenv)
+			vaultPath, err := resolveVaultPath(deps, rootOpts.vaultPath)
 			if err != nil {
 				return err
 			}
@@ -223,10 +218,10 @@ func newKeyChangePasswordCommand(deps Dependencies, rootOpts *rootOptions) *cobr
 			)
 			if usePasskey {
 				cred = app.PasskeyCredential{Selector: passkeySelector}
-				newPw, err = acquireNewMasterPassword(deps, flags.passwordStdin)
+				newPw, err = acquireNewMasterPassword(cmd.Context(), deps, cmd.InOrStdin(), flags.passwordStdin)
 			} else {
 				var currentPw *secret.Bytes
-				currentPw, newPw, err = acquireRotatedMasterPasswords(deps, flags.passwordStdin)
+				currentPw, newPw, err = acquireRotatedMasterPasswords(cmd.Context(), deps, cmd.InOrStdin(), flags.passwordStdin)
 				cred = app.MasterPasswordCredential{Password: currentPw}
 			}
 			if err != nil {
@@ -235,7 +230,7 @@ func newKeyChangePasswordCommand(deps Dependencies, rootOpts *rootOptions) *cobr
 
 			shortNewPw := vault.IsShortMasterPassword(newPw)
 
-			out, err := deps.App.ChangeMasterPassword(cmd.Context(), app.ChangeMasterPasswordInput{
+			slot, err := deps.App.ChangeMasterPassword(cmd.Context(), app.ChangeMasterPasswordInput{
 				Path:              vaultPath,
 				Credential:        cred,
 				NewMasterPassword: newPw,
@@ -245,22 +240,18 @@ func newKeyChangePasswordCommand(deps Dependencies, rootOpts *rootOptions) *cobr
 				return err
 			}
 			if shortNewPw {
-				_, _ = fmt.Fprintf(
-					cmd.ErrOrStderr(),
-					"Warning: Master Password is shorter than %d characters; consider using a longer password or passphrase.\n",
-					vault.RecommendedMinMasterPasswordLength,
-				)
+				warnShortMasterPassword(cmd.ErrOrStderr())
 			}
 
 			if flags.asJSON {
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(toKeySlotSummaryJSON(out.KeySlot))
+				return writeJSON(cmd.OutOrStdout(), toKeySlotSummaryJSON(slot))
 			}
 
 			_, err = fmt.Fprintf(
 				cmd.OutOrStdout(),
 				"Rotated Master Password Key Slot %q (ID: %s)\n",
-				out.KeySlot.Label,
-				out.KeySlot.ShortID(),
+				slot.Label,
+				slot.ShortID(),
 			)
 			return err
 		},
@@ -275,10 +266,9 @@ func newKeyChangePasswordCommand(deps Dependencies, rootOpts *rootOptions) *cobr
 }
 
 type keyRemoveFlags struct {
-	force               bool
-	asJSON              bool
-	passwordStdin       bool
-	masterPasswordStdin bool
+	unlockFlags
+	force  bool
+	asJSON bool
 }
 
 func newKeyRemoveCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
@@ -296,61 +286,54 @@ func newKeyRemoveCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Comman
   nook key remove 0193a6e2-5c00 --force`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			stdinBuf := bufio.NewReader(deps.In)
-			sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, stdinBuf, flags.passwordStdin || flags.masterPasswordStdin)
-			if err != nil {
-				return err
-			}
-			defer func() { _ = sess.Close() }()
-
-			var confirmFn func(target vault.KeySlotSummary) (bool, error)
-			if !flags.force {
-				confirmFn = func(target vault.KeySlotSummary) (bool, error) {
-					prompt := fmt.Sprintf(
-						"Revoke Key Slot %q (%s, kind: %s)? [y/N]: ",
-						target.Label,
-						target.ShortID(),
-						target.Kind,
-					)
-					return promptYesNo(cmd.ErrOrStderr(), stdinBuf, prompt)
+			return withVaultSession(cmd.Context(), deps, rootOpts, cmd.InOrStdin(), flags.fromStdin(), func(sess *app.VaultSession) error {
+				var confirmFn func(target vault.KeySlotSummary) (bool, error)
+				if !flags.force {
+					confirmFn = func(target vault.KeySlotSummary) (bool, error) {
+						prompt := fmt.Sprintf(
+							"Revoke Key Slot %q (%s, kind: %s)? [y/N]: ",
+							target.Label,
+							target.ShortID(),
+							target.Kind,
+						)
+						return promptYesNo(cmd.ErrOrStderr(), cmd.InOrStdin(), prompt)
+					}
 				}
-			}
 
-			out, err := sess.RemoveKeySlot(cmd.Context(), app.RemoveKeySlotInput{
-				Selector: args[0],
-				Confirm:  confirmFn,
-			})
-			if err != nil {
+				removed, err := sess.RemoveKeySlot(cmd.Context(), app.RemoveKeySlotInput{
+					Selector: args[0],
+					Confirm:  confirmFn,
+				})
+				if err != nil {
+					return err
+				}
+
+				if flags.asJSON {
+					return writeJSON(cmd.OutOrStdout(), toKeySlotSummaryJSON(removed))
+				}
+
+				_, err = fmt.Fprintf(
+					cmd.OutOrStdout(),
+					"Revoked Key Slot %q (ID: %s)\n",
+					removed.Label,
+					removed.ShortID(),
+				)
 				return err
-			}
-
-			if flags.asJSON {
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(toKeySlotSummaryJSON(out.Removed))
-			}
-
-			_, err = fmt.Fprintf(
-				cmd.OutOrStdout(),
-				"Revoked Key Slot %q (ID: %s)\n",
-				out.Removed.Label,
-				out.Removed.ShortID(),
-			)
-			return err
+			})
 		},
 	}
 
 	f := cmd.Flags()
 	f.BoolVarP(&flags.force, "force", "f", false, "Skip interactive confirmation prompt")
 	f.BoolVar(&flags.asJSON, "json", false, "Emit revoked Key Slot summary as structured JSON")
-	f.BoolVar(&flags.passwordStdin, "password-stdin", false, "Read Master Password from standard input")
-	f.BoolVar(&flags.masterPasswordStdin, "master-password-stdin", false, "Read Master Password from standard input")
+	flags.bind(f)
 
 	return cmd
 }
 
-func acquireRotatedMasterPasswords(deps Dependencies, fromStdin bool) (*secret.Bytes, *secret.Bytes, error) {
+func acquireRotatedMasterPasswords(ctx context.Context, deps Dependencies, stdin io.Reader, fromStdin bool) (*secret.Bytes, *secret.Bytes, error) {
 	if fromStdin {
-		br := bufio.NewReader(deps.In)
-		cur, err := readSecretLineBuffered(br)
+		cur, err := readSecretLine(stdin)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -358,7 +341,7 @@ func acquireRotatedMasterPasswords(deps Dependencies, fromStdin bool) (*secret.B
 			cur.Zero()
 			return nil, nil, err
 		}
-		next, err := readSecretLineBuffered(br)
+		next, err := readSecretLine(stdin)
 		if err != nil {
 			cur.Zero()
 			return nil, nil, err
@@ -375,7 +358,7 @@ func acquireRotatedMasterPasswords(deps Dependencies, fromStdin bool) (*secret.B
 		return nil, nil, errors.New("interactive secret prompter is not configured; use --password-stdin")
 	}
 
-	cur, err := deps.Prompter.PromptSecret("Enter Current Master Password: ")
+	cur, err := deps.Prompter.PromptSecret(ctx, "Enter Current Master Password: ")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -384,37 +367,11 @@ func acquireRotatedMasterPasswords(deps Dependencies, fromStdin bool) (*secret.B
 		return nil, nil, err
 	}
 
-	next, err := deps.Prompter.PromptSecret("Enter New Master Password: ")
+	next, err := promptConfirmedMasterPassword(ctx, deps.Prompter, "Enter New Master Password: ", "Confirm New Master Password: ")
 	if err != nil {
 		cur.Zero()
 		return nil, nil, err
 	}
-	if err := vault.ValidateMasterPassword(next); err != nil {
-		cur.Zero()
-		next.Zero()
-		return nil, nil, err
-	}
-
-	confirm, err := deps.Prompter.PromptSecret("Confirm New Master Password: ")
-	if err != nil {
-		cur.Zero()
-		next.Zero()
-		return nil, nil, err
-	}
-	defer confirm.Zero()
-
-	b1 := next.CloneBytes()
-	b2 := confirm.CloneBytes()
-	match := subtle.ConstantTimeCompare(b1, b2) == 1
-	clear(b1)
-	clear(b2)
-
-	if !match {
-		cur.Zero()
-		next.Zero()
-		return nil, nil, vault.ErrPasswordMismatch
-	}
-
 	return cur, next, nil
 }
 

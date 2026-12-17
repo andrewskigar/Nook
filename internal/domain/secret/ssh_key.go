@@ -2,6 +2,7 @@ package secret
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -65,11 +66,12 @@ func (m SSHKeyMaterial) Validate() error {
 	if hasBlankBytes(m.PrivateKey) {
 		return ErrEmptySSHPrivateKey
 	}
-	if strings.TrimSpace(m.PublicKey) == "" {
+	pub := strings.TrimSpace(m.PublicKey)
+	if pub == "" || strings.ContainsAny(pub, "\r\n") {
 		return ErrEmptySSHPublicKey
 	}
 	fp := strings.TrimSpace(m.Fingerprint)
-	if !strings.HasPrefix(fp, sshFingerprintPrefix) || len(fp) <= len(sshFingerprintPrefix) {
+	if !strings.HasPrefix(fp, sshFingerprintPrefix) || len(fp) <= len(sshFingerprintPrefix) || strings.ContainsAny(fp, "\r\n") {
 		return ErrInvalidSSHFingerprint
 	}
 	return nil
@@ -79,6 +81,22 @@ func (m SSHKeyMaterial) Validate() error {
 func (m SSHKeyMaterial) Zero() {
 	m.PrivateKey.Zero()
 	m.Passphrase.Zero()
+}
+
+// DefaultIdentityFileName returns the ssh-keygen default identity filename for the algorithm named by the
+// authorized_keys PublicKey line (e.g., "id_ed25519", "id_rsa", "id_ecdsa").
+func (m SSHKeyMaterial) DefaultIdentityFileName() (string, error) {
+	algo, _, _ := strings.Cut(strings.TrimSpace(m.PublicKey), " ")
+	switch {
+	case algo == "ssh-ed25519":
+		return "id_ed25519", nil
+	case algo == "ssh-rsa":
+		return "id_rsa", nil
+	case strings.HasPrefix(algo, "ecdsa-sha2-"):
+		return "id_ecdsa", nil
+	default:
+		return "", fmt.Errorf("no default identity file name for key type %q: pass an explicit path", algo)
+	}
 }
 
 // SSHKey is the Secret variant representing an SSH keypair credential: its SSH Key Material plus notes.
@@ -157,6 +175,10 @@ func (c SSHKeyChange) applyTo(v Value, _ time.Time) error {
 	if !ok {
 		return rejectMismatch(c, v)
 	}
+	if k == nil {
+		c.Zero()
+		return errors.New("ssh key secret is nil")
+	}
 	if c.NewMaterial != nil {
 		if err := k.ReplaceKeyMaterial(*c.NewMaterial); err != nil {
 			return err
@@ -170,8 +192,8 @@ func (c SSHKeyChange) applyTo(v Value, _ time.Time) error {
 
 // Fields lists the SSH Key's Secret Fields. Its public key is the Primary Field, so a single wanted value
 // never defaults to the private key; only the private key and its passphrase are sensitive.
-func (k *SSHKey) Fields(time.Time) SecretFields {
-	return SecretFields{
+func (k *SSHKey) Fields(time.Time) FieldSet {
+	return FieldSet{
 		Fields: []Field{
 			textField("public_key", "Public Key", k.PublicKey),
 			textField("fingerprint", "Fingerprint", k.Fingerprint),

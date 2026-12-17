@@ -1,7 +1,6 @@
 package secret
 
 import (
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"time"
@@ -13,8 +12,7 @@ const MaxRotationHistory = 5
 // ErrInvalidRotationHistory reports a Rotation History that exceeds MaxRotationHistory or contains an empty value.
 var ErrInvalidRotationHistory = errors.New("invalid rotation history")
 
-// ValidateRotationHistory enforces Rotation History bounds and non-empty credential values.
-func ValidateRotationHistory(history []RotationHistoryEntry) error {
+func validateRotationHistory(history []RotationHistoryEntry) error {
 	if len(history) > MaxRotationHistory {
 		return fmt.Errorf("%w: exceeds maximum of %d entries", ErrInvalidRotationHistory, MaxRotationHistory)
 	}
@@ -40,16 +38,15 @@ func (h *RotationHistoryEntry) Zero() {
 	h.Value.Zero()
 }
 
-// ZeroRotationHistory wipes every credential buffer inside a Rotation History slice.
-func ZeroRotationHistory(history []RotationHistoryEntry) {
+func zeroRotationHistory(history []RotationHistoryEntry) {
 	for i := range history {
 		history[i].Zero()
 	}
 }
 
-// RotateCredential compares candidate against current in constant time; when distinct, it prepends current into
+// rotateCredential compares candidate against current in constant time; when distinct, it prepends current into
 // Rotation History (capped at MaxRotationHistory, zeroing evicted entries) and returns rotated=true.
-func RotateCredential(
+func rotateCredential(
 	current *Bytes,
 	history []RotationHistoryEntry,
 	candidate *Bytes,
@@ -61,13 +58,7 @@ func RotateCredential(
 		return current, history, false, emptyErr
 	}
 
-	curBuf := current.CloneBytes()
-	newBuf := candidate.CloneBytes()
-	same := subtle.ConstantTimeCompare(curBuf, newBuf) == 1
-	clear(curBuf)
-	clear(newBuf)
-
-	if same {
+	if current.Equal(candidate) {
 		candidate.Zero()
 		return current, history, false, nil
 	}

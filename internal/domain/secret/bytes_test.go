@@ -44,3 +44,64 @@ func TestBytes_ClonesInputRedactsFormattingAndHandlesNilSafely(t *testing.T) {
 		t.Fatal("expected nil *Bytes to behave safely as empty/zeroed")
 	}
 }
+
+func TestBytes_ZeroWipesFullBackingCapacityOnSubslice(t *testing.T) {
+	backing := []byte("0123456789abcdef")
+	sub := backing[:4]
+	s := secret.TakeBytes(sub)
+
+	s.Zero()
+
+	for i, b := range backing {
+		if b != 0 {
+			t.Fatalf("expected backing byte %d (beyond len %d) to be wiped to 0, got %d", i, len(sub), b)
+		}
+	}
+}
+
+func TestBytes_TakeTransfersOwnershipAndEqualComparesConstantTime(t *testing.T) {
+	raw := []byte("transfer-me")
+	orig := secret.TakeBytes(raw)
+	moved := orig.Take()
+
+	if !orig.IsZeroed() || orig.Len() != 0 {
+		t.Fatalf("expected original Bytes detached after Take, got len=%d", orig.Len())
+	}
+	if moved.UnsafeString() != "transfer-me" {
+		t.Fatalf("expected moved Bytes to retain plaintext, got %q", moved.UnsafeString())
+	}
+	// Zeroing the detached original must not wipe the moved buffer.
+	orig.Zero()
+	if moved.UnsafeString() != "transfer-me" {
+		t.Fatalf("Zero on detached original mutated moved Bytes: %q", moved.UnsafeString())
+	}
+
+	other := secret.NewString("transfer-me")
+	diff := secret.NewString("transfer-no")
+	defer other.Zero()
+	defer diff.Zero()
+
+	if !moved.Equal(other) {
+		t.Fatal("expected Equal to return true for identical secrets")
+	}
+	if moved.Equal(diff) {
+		t.Fatal("expected Equal to return false for different secrets")
+	}
+	var nilBytes *secret.Bytes
+	if !nilBytes.Equal(secret.NewBytes(nil)) || !nilBytes.Equal(nil) {
+		t.Fatal("expected nil and empty Bytes to compare equal")
+	}
+	if moved.Equal(nilBytes) || nilBytes.Equal(moved) {
+		t.Fatal("expected non-empty and nil Bytes to compare unequal")
+	}
+	if nilBytes.Take() != nil {
+		t.Fatal("expected Take on nil Bytes to return nil")
+	}
+
+	moved.Zero()
+	for i, b := range raw {
+		if b != 0 {
+			t.Fatalf("expected Zero on moved Bytes to wipe original backing byte %d, got %d", i, b)
+		}
+	}
+}

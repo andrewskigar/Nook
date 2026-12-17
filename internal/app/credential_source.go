@@ -2,13 +2,14 @@ package app
 
 import (
 	"errors"
+	"io"
 
 	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
 // LoginPasswordSource says where a Login password comes from: exactly one of ExplicitPassword or GeneratedPassword.
 type LoginPasswordSource interface {
-	acquirePassword(entropy EntropySource) (*secret.Bytes, error)
+	acquirePassword(entropy io.Reader) (*secret.Bytes, error)
 	zero()
 }
 
@@ -17,11 +18,11 @@ type ExplicitPassword struct {
 	Value *secret.Bytes
 }
 
-func (p ExplicitPassword) acquirePassword(EntropySource) (*secret.Bytes, error) {
+func (p ExplicitPassword) acquirePassword(io.Reader) (*secret.Bytes, error) {
 	if p.Value == nil || p.Value.Len() == 0 {
 		return nil, secret.ErrEmptyLoginPassword
 	}
-	return secret.TakeBytes(p.Value.CloneBytes()), nil
+	return p.Value.Take(), nil
 }
 
 func (p ExplicitPassword) zero() {
@@ -33,14 +34,14 @@ type GeneratedPassword struct {
 	Policy secret.PasswordPolicy
 }
 
-func (p GeneratedPassword) acquirePassword(entropy EntropySource) (*secret.Bytes, error) {
+func (p GeneratedPassword) acquirePassword(entropy io.Reader) (*secret.Bytes, error) {
 	return p.Policy.Generate(entropy)
 }
 
 func (GeneratedPassword) zero() {}
 
 // acquireLoginPassword turns a source into a caller-owned Login password; a missing source is an empty password.
-func acquireLoginPassword(entropy EntropySource, src LoginPasswordSource) (*secret.Bytes, error) {
+func acquireLoginPassword(entropy io.Reader, src LoginPasswordSource) (*secret.Bytes, error) {
 	if src == nil {
 		return nil, secret.ErrEmptyLoginPassword
 	}
@@ -64,7 +65,7 @@ func (g GenerateSSHKey) acquireSSHKeyMaterial(codec SSHKeyCodec) (secret.SSHKeyM
 	if err != nil {
 		return secret.SSHKeyMaterial{}, err
 	}
-	return secret.NewSSHKeyMaterial(privateKey, cloneSecret(g.Passphrase), publicKey, fingerprint)
+	return secret.NewSSHKeyMaterial(privateKey, g.Passphrase.Take(), publicKey, fingerprint)
 }
 
 func (g GenerateSSHKey) zero() {
@@ -98,7 +99,7 @@ func (i ImportSSHKey) acquireSSHKeyMaterial(codec SSHKeyCodec) (secret.SSHKeyMat
 	if err != nil {
 		return secret.SSHKeyMaterial{}, err
 	}
-	return secret.NewSSHKeyMaterial(cloneSecret(i.PrivateKey), cloneSecret(pass), publicKey, fingerprint)
+	return secret.NewSSHKeyMaterial(i.PrivateKey.Take(), pass.Take(), publicKey, fingerprint)
 }
 
 func (i ImportSSHKey) zero() {
@@ -117,17 +118,9 @@ func acquireSSHKeyMaterial(codec SSHKeyCodec, src SSHKeySource) (secret.SSHKeyMa
 	return src.acquireSSHKeyMaterial(codec)
 }
 
-// cloneSecret copies b into a new caller-owned buffer, or returns nil when b is nil.
-func cloneSecret(b *secret.Bytes) *secret.Bytes {
-	if b == nil {
-		return nil
-	}
-	return secret.TakeBytes(b.CloneBytes())
-}
-
 // acquirers carries the ports a Secret input may need to obtain its credential: entropy for generated passwords
 // and the SSHKeyCodec for SSH Key Material.
 type acquirers struct {
-	entropy  EntropySource
+	entropy  io.Reader
 	sshCodec SSHKeyCodec
 }

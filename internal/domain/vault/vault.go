@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -34,6 +35,7 @@ const (
 	PasskeySaltLength            = 32
 	MaxPasskeyRPIDLength         = 255
 	MaxPasskeyCredentialIDLength = 1024
+	MaxWrappedKeyLength          = 1024
 	DefaultPasskeyRPID           = "nook.local"
 	DefaultPasskeySlotLabel      = "Passkey"
 )
@@ -61,6 +63,17 @@ type Header struct {
 	ID            id.UUID
 	FormatVersion uint32
 	CreatedAt     time.Time
+}
+
+// Validate enforces structural invariants on a Vault Header before KDF or AEAD execution.
+func (h Header) Validate() error {
+	if h.ID.IsZero() {
+		return errors.New("vault header ID is required")
+	}
+	if h.FormatVersion != CurrentFormatVersion {
+		return fmt.Errorf("unsupported vault format version: %d", h.FormatVersion)
+	}
+	return nil
 }
 
 // NewHeader creates a new Vault Header with a fresh UUIDv7 VaultID.
@@ -151,7 +164,7 @@ type PasskeyParams struct {
 // Validate enforces structural requirements and safe length bounds on Passkey Key Slot parameters.
 func (p PasskeyParams) Validate() error {
 	rpID := strings.TrimSpace(p.RPID)
-	if rpID == "" || len(rpID) > MaxPasskeyRPIDLength {
+	if rpID == "" || len(p.RPID) > MaxPasskeyRPIDLength || len(rpID) > MaxPasskeyRPIDLength {
 		return fmt.Errorf("%w: relying party ID must be between 1 and %d bytes", ErrInvalidPasskeyParams, MaxPasskeyRPIDLength)
 	}
 	if len(p.CredentialID) == 0 || len(p.CredentialID) > MaxPasskeyCredentialIDLength {
@@ -175,8 +188,8 @@ type KeySlot struct {
 	CreatedAt  time.Time
 }
 
-// NewMasterPasswordSlotWithID constructs and validates a Master Password Key Slot for a pre-allocated SlotID.
-func NewMasterPasswordSlotWithID(
+// NewMasterPasswordSlot constructs and validates a Master Password Key Slot for slotID.
+func NewMasterPasswordSlot(
 	slotID id.UUID,
 	vaultID id.UUID,
 	label string,
@@ -188,12 +201,7 @@ func NewMasterPasswordSlotWithID(
 	if label == "" {
 		label = DefaultPasswordSlotLabel
 	}
-	saltCopy := make([]byte, len(params.Salt))
-	copy(saltCopy, params.Salt)
-	params.Salt = saltCopy
-
-	wrappedCopy := make([]byte, len(wrappedKey))
-	copy(wrappedCopy, wrappedKey)
+	params.Salt = bytes.Clone(params.Salt)
 
 	slot := KeySlot{
 		ID:         slotID,
@@ -201,7 +209,7 @@ func NewMasterPasswordSlotWithID(
 		Kind:       SlotKindMasterPassword,
 		Label:      label,
 		Argon2:     &params,
-		WrappedKey: wrappedCopy,
+		WrappedKey: bytes.Clone(wrappedKey),
 		CreatedAt:  now.UTC(),
 	}
 	if err := slot.Validate(); err != nil {
@@ -210,8 +218,8 @@ func NewMasterPasswordSlotWithID(
 	return slot, nil
 }
 
-// NewPasskeySlotWithID constructs and validates a Passkey Key Slot for a pre-allocated SlotID.
-func NewPasskeySlotWithID(
+// NewPasskeySlot constructs and validates a Passkey Key Slot for slotID.
+func NewPasskeySlot(
 	slotID id.UUID,
 	vaultID id.UUID,
 	label string,
@@ -224,16 +232,8 @@ func NewPasskeySlotWithID(
 		label = DefaultPasskeySlotLabel
 	}
 	params.RPID = strings.TrimSpace(params.RPID)
-	credCopy := make([]byte, len(params.CredentialID))
-	copy(credCopy, params.CredentialID)
-	params.CredentialID = credCopy
-
-	saltCopy := make([]byte, len(params.Salt))
-	copy(saltCopy, params.Salt)
-	params.Salt = saltCopy
-
-	wrappedCopy := make([]byte, len(wrappedKey))
-	copy(wrappedCopy, wrappedKey)
+	params.CredentialID = bytes.Clone(params.CredentialID)
+	params.Salt = bytes.Clone(params.Salt)
 
 	slot := KeySlot{
 		ID:         slotID,
@@ -241,7 +241,7 @@ func NewPasskeySlotWithID(
 		Kind:       SlotKindPasskey,
 		Label:      label,
 		Passkey:    &params,
-		WrappedKey: wrappedCopy,
+		WrappedKey: bytes.Clone(wrappedKey),
 		CreatedAt:  now.UTC(),
 	}
 	if err := slot.Validate(); err != nil {
@@ -250,23 +250,26 @@ func NewPasskeySlotWithID(
 	return slot, nil
 }
 
-// Validate enforces structural invariants on a KeySlot.
+// Validate enforces structural invariants on a KeySlot, including rejecting cross-kind parameter contamination.
 func (s KeySlot) Validate() error {
 	if s.ID.IsZero() || s.VaultID.IsZero() {
 		return fmt.Errorf("%w: slot ID and vault ID are required", ErrInvalidKeySlot)
 	}
-	if len(s.WrappedKey) == 0 {
-		return fmt.Errorf("%w: wrapped key ciphertext is required", ErrInvalidKeySlot)
+	if strings.TrimSpace(s.Label) == "" {
+		return fmt.Errorf("%w: slot label is required", ErrInvalidKeySlot)
+	}
+	if len(s.WrappedKey) == 0 || len(s.WrappedKey) > MaxWrappedKeyLength {
+		return fmt.Errorf("%w: wrapped key ciphertext must be between 1 and %d bytes", ErrInvalidKeySlot, MaxWrappedKeyLength)
 	}
 	switch s.Kind {
 	case SlotKindMasterPassword:
-		if s.Argon2 == nil {
-			return fmt.Errorf("%w: master password slot requires Argon2id parameters", ErrInvalidKeySlot)
+		if s.Argon2 == nil || s.Passkey != nil {
+			return fmt.Errorf("%w: master password slot requires only Argon2id parameters", ErrInvalidKeySlot)
 		}
 		return s.Argon2.Validate()
 	case SlotKindPasskey:
-		if s.Passkey == nil {
-			return fmt.Errorf("%w: passkey slot requires Passkey parameters", ErrInvalidKeySlot)
+		if s.Passkey == nil || s.Argon2 != nil {
+			return fmt.Errorf("%w: passkey slot requires only Passkey parameters", ErrInvalidKeySlot)
 		}
 		return s.Passkey.Validate()
 	default:

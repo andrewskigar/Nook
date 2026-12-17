@@ -26,7 +26,10 @@ type queuedPrompter struct {
 	prompts []string
 }
 
-func (p *queuedPrompter) PromptSecret(prompt string) (*secret.Bytes, error) {
+func (p *queuedPrompter) PromptSecret(ctx context.Context, prompt string) (*secret.Bytes, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	p.prompts = append(p.prompts, prompt)
 	if len(p.answers) == 0 {
 		return nil, errors.New("no queued prompt answer")
@@ -36,8 +39,8 @@ func (p *queuedPrompter) PromptSecret(prompt string) (*secret.Bytes, error) {
 	return secret.NewString(ans), nil
 }
 
-func (p *queuedPrompter) PromptMultiLineSecret(prompt string) (*secret.Bytes, error) {
-	return p.PromptSecret(prompt)
+func (p *queuedPrompter) PromptMultiLineSecret(ctx context.Context, prompt string) (*secret.Bytes, error) {
+	return p.PromptSecret(ctx, prompt)
 }
 
 func newInitTestDeps(in string, out, errOut *bytes.Buffer, prompter cli.SecretPrompter, envMap map[string]string) (cli.Dependencies, *sqlite.Store, *crypto.Envelope) {

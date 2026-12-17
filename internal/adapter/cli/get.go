@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 )
@@ -19,15 +19,14 @@ import (
 const maskedPasswordPlaceholder = "••••••••"
 
 type getFlags struct {
-	reveal              bool
-	history             bool
-	clip                bool
-	clearAfter          time.Duration
-	field               string
-	asJSON              bool
-	noNewline           bool
-	passwordStdin       bool
-	masterPasswordStdin bool
+	unlockFlags
+	reveal     bool
+	history    bool
+	clip       bool
+	clearAfter time.Duration
+	field      string
+	asJSON     bool
+	noNewline  bool
 }
 
 func newGetCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
@@ -58,88 +57,65 @@ func newGetCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
   nook get "Prod Bastion" --field passphrase --clip --clear-after 15s`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := validateGetModeFlags(flags); err != nil {
+			fieldSet := cmd.Flags().Changed("field")
+			if err := validateGetModeFlags(flags, fieldSet); err != nil {
 				return err
 			}
 			if err := validateClearAfterFlag(cmd.Flags().Changed("clear-after"), flags.clip, flags.clearAfter); err != nil {
 				return err
 			}
 
-			stdinBuf := bufio.NewReader(deps.In)
-			masterFromStdin := flags.passwordStdin || flags.masterPasswordStdin
-
-			sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, stdinBuf, masterFromStdin)
-			if err != nil {
-				return err
-			}
-			sessClosed := false
-			closeSession := func() {
-				if !sessClosed {
-					sessClosed = true
-					_ = sess.Close()
-				}
-			}
-			defer closeSession()
-
-			ent, err := sess.GetEntry(cmd.Context(), args[0])
-			if err != nil {
-				return err
-			}
-			defer ent.Zero()
-
-			fields := ent.Secret.Fields(deps.Clock.Now().UTC())
-			if flags.history && !fields.KeepsHistory {
-				return fmt.Errorf("%w: rotation history is not supported for %q entries", entry.ErrKindMismatch, ent.Metadata.Kind)
-			}
-
-			if flags.clip {
-				if deps.Clipboard == nil {
-					return errors.New("clipboard is not available")
-				}
-				var (
-					label     string
-					val       string
-					sensitive bool
-				)
-				if strings.TrimSpace(flags.field) != "" {
-					label = strings.ToLower(strings.TrimSpace(flags.field))
-					f, ok := ent.Metadata.LookupField(fields, flags.field)
-					if !ok {
-						return fmt.Errorf("unknown Entry field %q for kind %q", flags.field, ent.Metadata.Kind)
-					}
-					val = f.Reveal()
-					sensitive = f.IsSensitive()
-				} else {
-					primary := fields.PrimaryField()
-					label = strings.ReplaceAll(primary.Name, "_", "-")
-					val = primary.Reveal()
-					sensitive = primary.IsSensitive()
-				}
-				entryTitle := ent.Metadata.Title
-				clearFn, err := deps.Clipboard.Write(val, sensitive)
-				ent.Zero()
-				closeSession()
+			return withVaultSession(cmd.Context(), deps, rootOpts, cmd.InOrStdin(), flags.fromStdin(), func(sess *app.VaultSession) error {
+				ent, err := sess.GetEntry(cmd.Context(), args[0])
 				if err != nil {
-					return fmt.Errorf("copy %s to clipboard: %w", label, err)
-				}
-				if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "Copied %s for %q to clipboard.\n", label, entryTitle); err != nil {
 					return err
 				}
-				if flags.clearAfter > 0 {
-					return waitAndClearClipboard(cmd.Context(), cmd.ErrOrStderr(), deps.Sleep, flags.clearAfter, clearFn)
+				defer ent.Zero()
+
+				fields := ent.Secret.Fields(deps.Clock.Now().UTC())
+				if flags.history && !fields.KeepsHistory {
+					return fmt.Errorf("%w: rotation history is not supported for %q entries", entry.ErrKindMismatch, ent.Metadata.Kind)
 				}
-				return nil
-			}
 
-			if flags.field != "" {
-				return writeSingleEntryField(cmd.OutOrStdout(), ent.Metadata, fields, flags.field, flags.noNewline)
-			}
+				if flags.clip {
+					var (
+						label  string
+						target secret.Field
+					)
+					if fieldSet {
+						label = strings.ToLower(strings.TrimSpace(flags.field))
+						f, ok := ent.Metadata.LookupField(fields, flags.field)
+						if !ok {
+							return fmt.Errorf("unknown Entry field %q for kind %q", flags.field, ent.Metadata.Kind)
+						}
+						target = f
+					} else {
+						target = fields.PrimaryField()
+						label = strings.ReplaceAll(target.Name, "_", "-")
+					}
+					return copyToClipboard(cmd.Context(), deps, cmd.ErrOrStderr(), clipboardCopyOptions{
+						Value:         fieldBytes(target),
+						Sensitive:     target.IsSensitive(),
+						ErrSubject:    label,
+						StatusMessage: fmt.Sprintf("Copied %s for %q to clipboard.", label, ent.Metadata.Title),
+						ClearAfter:    flags.clearAfter,
+						AfterWrite: func() {
+							ent.Zero()
+							_ = sess.Close()
+						},
+					})
+				}
 
-			if flags.asJSON {
-				return writeEntryJSON(cmd.OutOrStdout(), ent.Metadata, fields, flags.history)
-			}
+				if fieldSet {
+					return writeSingleEntryField(cmd.OutOrStdout(), ent.Metadata, fields, flags.field, flags.noNewline)
+				}
 
-			return writeHumanEntrySummary(cmd.OutOrStdout(), ent.Metadata, fields, flags.reveal, flags.history)
+				if flags.asJSON {
+					return writeEntryJSON(cmd.OutOrStdout(), ent.Metadata, fields, flags.history)
+				}
+
+				return writeHumanEntrySummary(cmd.OutOrStdout(), ent.Metadata, fields, flags.reveal, flags.history)
+			})
 		},
 	}
 
@@ -150,22 +126,27 @@ func newGetCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	f.DurationVar(&flags.clearAfter, "clear-after", 0, "Clear clipboard after duration if unchanged (requires --clip, e.g. 30s)")
 	f.StringVar(&flags.field, "field", "", "Extract a single field value (combine with --clip to copy that field to the clipboard)")
 	f.BoolVar(&flags.asJSON, "json", false, "Emit the Entry Metadata and Secret as structured JSON")
-	f.BoolVarP(&flags.noNewline, "no-newline", "n", false, "Omit trailing newline when printing --field")
-	f.BoolVar(&flags.passwordStdin, "password-stdin", false, "Read Master Password from standard input")
-	f.BoolVar(&flags.masterPasswordStdin, "master-password-stdin", false, "Read Master Password from standard input")
+	f.BoolVarP(&flags.noNewline, "no-newline", "n", false, "Omit trailing newline when printing --field (requires --field without --clip)")
+	flags.bind(f)
 
 	return cmd
 }
 
-func validateGetModeFlags(flags getFlags) error {
-	if flags.history && (flags.clip || flags.field != "") {
+func validateGetModeFlags(flags getFlags, fieldSet bool) error {
+	if fieldSet && strings.TrimSpace(flags.field) == "" {
+		return errors.New("flag --field cannot be empty")
+	}
+	if flags.noNewline && (!fieldSet || flags.clip) {
+		return errors.New("flag --no-newline requires --field without --clip")
+	}
+	if flags.history && (flags.clip || fieldSet) {
 		return errors.New("flag --history cannot be combined with --clip or --field")
 	}
 	modes := 0
 	if flags.reveal {
 		modes++
 	}
-	if flags.clip || flags.field != "" {
+	if flags.clip || fieldSet {
 		modes++
 	}
 	if flags.asJSON {
@@ -180,29 +161,39 @@ func validateGetModeFlags(flags getFlags) error {
 // entryMetadataLabelWidth fits "Username:" plus one space; every kind's human summary shares at least this label column.
 const entryMetadataLabelWidth = len("Username: ")
 
-func writeSingleEntryField(w io.Writer, meta entry.Metadata, fields secret.SecretFields, field string, noNewline bool) error {
+func fieldBytes(f secret.Field) []byte {
+	if f.Kind == secret.FieldSensitive {
+		return f.Sensitive.CloneBytes()
+	}
+	return []byte(f.Reveal())
+}
+
+func writeSingleEntryField(w io.Writer, meta entry.Metadata, fields secret.FieldSet, field string, noNewline bool) error {
 	f, ok := meta.LookupField(fields, field)
 	if !ok {
 		return fmt.Errorf("unknown Entry field %q for kind %q", field, meta.Kind)
 	}
-	val := f.Reveal()
-	if noNewline {
-		_, err := io.WriteString(w, val)
+	raw := fieldBytes(f)
+	defer wipeBytes(raw)
+	if _, err := w.Write(raw); err != nil {
 		return err
 	}
-	_, err := fmt.Fprintln(w, val)
+	if noNewline {
+		return nil
+	}
+	_, err := w.Write([]byte{'\n'})
 	return err
 }
 
 // writeEntryJSON emits the Entry Metadata object extended with every non-empty Secret Field, keyed by its canonical name.
 // An expiry timestamp is followed by its "expired" mark; Rotation History items key each previous value by the Primary Field's name.
-func writeEntryJSON(w io.Writer, meta entry.Metadata, fields secret.SecretFields, showHistory bool) error {
+func writeEntryJSON(w io.Writer, meta entry.Metadata, fields secret.FieldSet, showHistory bool) error {
 	obj, err := json.Marshal(toEntryMetadataJSON(meta))
 	if err != nil {
 		return err
 	}
 	buf := bytes.NewBuffer(obj[:len(obj)-1]) // reopen the object
-	defer func() { clear(buf.Bytes()) }()
+	defer func() { wipeBytes(buf.Bytes()) }()
 	members := jsonMemberWriter{buf: buf}
 	for _, f := range fields.Fields {
 		if f.IsEmpty() {
@@ -217,8 +208,6 @@ func writeEntryJSON(w io.Writer, meta entry.Metadata, fields secret.SecretFields
 			members.add(f.Name, f.Time.UTC())
 			members.add("expired", f.Expired)
 		case secret.FieldText:
-			members.add(f.Name, f.Text)
-		default:
 			members.add(f.Name, f.Text)
 		}
 	}
@@ -268,6 +257,7 @@ func (m *jsonMemberWriter) add(name string, value any) {
 		m.err = err
 		return
 	}
+	defer wipeBytes(val)
 	if !m.first {
 		m.buf.WriteByte(',')
 	}
@@ -284,7 +274,7 @@ type summaryLine struct {
 
 // writeHumanEntrySummary prints Entry Metadata then every non-empty Secret Field, masking sensitive ones unless reveal is set.
 // A value spanning several lines starts on the line after its label.
-func writeHumanEntrySummary(w io.Writer, meta entry.Metadata, fields secret.SecretFields, reveal, showHistory bool) error {
+func writeHumanEntrySummary(w io.Writer, meta entry.Metadata, fields secret.FieldSet, reveal, showHistory bool) error {
 	lines := []summaryLine{
 		{"ID", meta.ID.String()},
 		{"Title", meta.Title},
@@ -345,9 +335,8 @@ func humanFieldValue(f secret.Field, reveal bool) string {
 		return f.Reveal()
 	case secret.FieldText:
 		return f.Text
-	default:
-		return f.Text
 	}
+	return f.Text
 }
 
 func writeHumanRotationHistory(b *strings.Builder, history []secret.RotationHistoryEntry, reveal bool) {

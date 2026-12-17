@@ -2,7 +2,6 @@ package app_test
 
 import (
 	"bytes"
-	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -21,7 +20,7 @@ type manualClock struct {
 func (c *manualClock) Now() time.Time { return c.now }
 
 func TestUpdateEntry_PartialUpdatesFivePasswordHistoryCapAndActiveOnlyGuard(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	t0 := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 	h := newEntryTestHarness(t, t0)
 	sess := h.unlock(t)
@@ -49,21 +48,19 @@ func TestUpdateEntry_PartialUpdatesFivePasswordHistoryCapAndActiveOnlyGuard(t *t
 
 	// 1. Metadata & Notes update must NOT touch Password or append to Rotation History.
 	h.clock.now = t0.Add(5 * time.Minute)
-	newUser := "andrew@example.com"
-	newNotes := "updated note"
 	updOut, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{
 		Selector: "github",
-		Username: &newUser,
-		Secret:   &app.UpdateLoginInput{Notes: &newNotes},
+		Username: new("andrew@example.com"),
+		Secret:   &app.UpdateLoginInput{Notes: new("updated note")},
 	})
 	if err != nil {
 		t.Fatalf("UpdateEntry metadata/notes failed: %v", err)
 	}
-	if updOut.Metadata.Username != "andrew@example.com" || !updOut.Metadata.UpdatedAt.Equal(h.clock.now) {
-		t.Fatalf("unexpected updated metadata: %+v", updOut.Metadata)
+	if updOut.Username != "andrew@example.com" || !updOut.UpdatedAt.Equal(h.clock.now) {
+		t.Fatalf("unexpected updated metadata: %+v", updOut)
 	}
 
-	got, err := sess.GetEntry(ctx, added.Metadata.ID.String())
+	got, err := sess.GetEntry(ctx, added.ID.String())
 	if err != nil {
 		t.Fatalf("GetEntry after metadata update: %v", err)
 	}
@@ -127,23 +124,22 @@ func TestUpdateEntry_PartialUpdatesFivePasswordHistoryCapAndActiveOnlyGuard(t *t
 	}
 
 	// 4. Non-Active Entry persisted in Vault must reject UpdateEntry and ResolveActiveEntry with ErrEntryNotActive.
-	if _, err := sess.ArchiveEntry(ctx, added.Metadata.ID.String()); err != nil {
+	if _, err := sess.ArchiveEntry(ctx, added.ID.String()); err != nil {
 		t.Fatalf("ArchiveEntry: %v", err)
 	}
-	if _, err := sess.ResolveActiveEntry(ctx, added.Metadata.ID.String()); !errors.Is(err, entry.ErrEntryNotActive) {
+	if _, err := sess.ResolveActiveEntry(ctx, added.ID.String()); !errors.Is(err, entry.ErrEntryNotActive) {
 		t.Fatalf("expected ErrEntryNotActive from ResolveActiveEntry on Archived Entry, got %v", err)
 	}
-	blockedTitle := "Cannot Rename Archived"
 	if _, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{
-		Selector: added.Metadata.ID.String(),
-		Title:    &blockedTitle,
+		Selector: added.ID.String(),
+		Title:    new("Cannot Rename Archived"),
 	}); !errors.Is(err, entry.ErrEntryNotActive) {
 		t.Fatalf("expected ErrEntryNotActive on Archived Entry, got %v", err)
 	}
 }
 
 func TestUpdateEntry_MetadataOnlyUpdatePreservesSecretCiphertextWithoutDecryptingSecret(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	t0 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	h := newEntryTestHarness(t, t0)
 	sess := h.unlock(t)
@@ -166,27 +162,25 @@ func TestUpdateEntry_MetadataOnlyUpdatePreservesSecretCiphertextWithoutDecryptin
 	defer func() { _ = db.Close() }()
 
 	sentinel := []byte{0xDE, 0xAD, 0xBE, 0xEF}
-	if _, err := db.Exec(`UPDATE entries SET secret_ciphertext = ? WHERE id = ?`, sentinel, added.Metadata.ID.String()); err != nil {
+	if _, err := db.Exec(`UPDATE entries SET secret_ciphertext = ? WHERE id = ?`, sentinel, added.ID.String()); err != nil {
 		t.Fatalf("corrupt secret_ciphertext: %v", err)
 	}
 
 	h.clock.now = t0.Add(time.Minute)
-	newTitle := "GitHub Enterprise"
-	tags := []string{"Work", "Dev"}
 	out, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{
 		Selector: "GitHub",
-		Title:    &newTitle,
-		Tags:     &tags,
+		Title:    new("GitHub Enterprise"),
+		Tags:     new([]string{"Work", "Dev"}),
 	})
 	if err != nil {
 		t.Fatalf("metadata-only UpdateEntry failed: %v", err)
 	}
-	if out.Metadata.Title != "GitHub Enterprise" || !out.Metadata.UpdatedAt.Equal(h.clock.now) {
-		t.Fatalf("unexpected updated metadata: %+v", out.Metadata)
+	if out.Title != "GitHub Enterprise" || !out.UpdatedAt.Equal(h.clock.now) {
+		t.Fatalf("unexpected updated metadata: %+v", out)
 	}
 
 	var storedSecret []byte
-	if err := db.QueryRow(`SELECT secret_ciphertext FROM entries WHERE id = ?`, added.Metadata.ID.String()).Scan(&storedSecret); err != nil {
+	if err := db.QueryRow(`SELECT secret_ciphertext FROM entries WHERE id = ?`, added.ID.String()).Scan(&storedSecret); err != nil {
 		t.Fatalf("read secret_ciphertext: %v", err)
 	}
 	if !bytes.Equal(storedSecret, sentinel) {
@@ -195,7 +189,7 @@ func TestUpdateEntry_MetadataOnlyUpdatePreservesSecretCiphertextWithoutDecryptin
 }
 
 func TestUpdateEntry_RejectsMismatchedKindBeforeDecryptingSecretAndZeroesBuffers(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	t0 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	h := newEntryTestHarness(t, t0)
 	sess := h.unlock(t)
@@ -215,7 +209,7 @@ func TestUpdateEntry_RejectsMismatchedKindBeforeDecryptingSecretAndZeroesBuffers
 	}
 	defer func() { _ = db.Close() }()
 
-	if _, err := db.Exec(`UPDATE entries SET secret_ciphertext = X'DEADBEEF' WHERE id = ?`, added.Metadata.ID.String()); err != nil {
+	if _, err := db.Exec(`UPDATE entries SET secret_ciphertext = X'DEADBEEF' WHERE id = ?`, added.ID.String()); err != nil {
 		t.Fatalf("corrupt secret_ciphertext: %v", err)
 	}
 
@@ -237,7 +231,7 @@ func TestUpdateEntry_RejectsMismatchedKindBeforeDecryptingSecretAndZeroesBuffers
 }
 
 func TestUpdateEntry_PreResolvedEntryIDUsesPointReadWithoutRescanningVaultMetadata(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	t0 := time.Date(2026, 12, 8, 12, 30, 0, 0, time.UTC)
 	h := newEntryTestHarness(t, t0)
 	sess := h.unlock(t)
@@ -258,7 +252,7 @@ func TestUpdateEntry_PreResolvedEntryIDUsesPointReadWithoutRescanningVaultMetada
 	}
 
 	resolved, err := sess.ResolveActiveEntry(ctx, "Target")
-	if err != nil || resolved.ID != target.Metadata.ID {
+	if err != nil || resolved.ID != target.ID {
 		t.Fatalf("ResolveActiveEntry: got %+v err=%v", resolved, err)
 	}
 
@@ -270,19 +264,18 @@ func TestUpdateEntry_PreResolvedEntryIDUsesPointReadWithoutRescanningVaultMetada
 	}
 	defer func() { _ = db.Close() }()
 
-	if _, err := db.Exec(`UPDATE entries SET meta_ciphertext = X'DEADBEEF' WHERE id = ?`, other.Metadata.ID.String()); err != nil {
+	if _, err := db.Exec(`UPDATE entries SET meta_ciphertext = X'DEADBEEF' WHERE id = ?`, other.ID.String()); err != nil {
 		t.Fatalf("corrupt other meta_ciphertext: %v", err)
 	}
 
-	newTitle := "Target Renamed"
 	out, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{
 		EntryID: resolved.ID,
-		Title:   &newTitle,
+		Title:   new("Target Renamed"),
 	})
 	if err != nil {
 		t.Fatalf("UpdateEntry with pre-resolved EntryID failed: %v", err)
 	}
-	if out.Metadata.Title != "Target Renamed" {
-		t.Fatalf("expected renamed title, got %q", out.Metadata.Title)
+	if out.Title != "Target Renamed" {
+		t.Fatalf("expected renamed title, got %q", out.Title)
 	}
 }

@@ -15,7 +15,7 @@ import (
 // When sensitive is true, supported platforms exclude the value from OS clipboard history and cloud sync.
 // The returned function clears the clipboard only if its contents have not changed since this write.
 type Clipboard interface {
-	Write(text string, sensitive bool) (clearIfUnchanged func() (bool, error), err error)
+	Write(value []byte, sensitive bool) (clearIfUnchanged func() (bool, error), err error)
 }
 
 // Dependencies wires the Nook application module and I/O seams into the CLI driving adapter.

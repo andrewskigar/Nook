@@ -1,10 +1,10 @@
 package cli
 
 import (
-	"crypto/subtle"
-	"encoding/json"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -52,13 +52,16 @@ func newInitCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			if deps.App == nil {
 				return errors.New("nook application is not configured")
 			}
+			if cmd.Flags().Changed("passkey-label") && !flags.withPasskey {
+				return errors.New("flag --passkey-label requires --with-passkey")
+			}
 
-			vaultPath, err := resolveVaultPath(rootOpts.vaultPath, deps.Getenv)
+			vaultPath, err := resolveVaultPath(deps, rootOpts.vaultPath)
 			if err != nil {
 				return err
 			}
 
-			masterPw, err := acquireNewMasterPassword(deps, flags.passwordStdin)
+			masterPw, err := acquireNewMasterPassword(cmd.Context(), deps, cmd.InOrStdin(), flags.passwordStdin)
 			if err != nil {
 				return err
 			}
@@ -76,11 +79,7 @@ func newInitCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				return err
 			}
 			if shortMasterPw {
-				_, _ = fmt.Fprintf(
-					cmd.ErrOrStderr(),
-					"Warning: Master Password is shorter than %d characters; consider using a longer password or passphrase.\n",
-					vault.RecommendedMinMasterPasswordLength,
-				)
+				warnShortMasterPassword(cmd.ErrOrStderr())
 			}
 
 			var pkIDStr string
@@ -89,7 +88,7 @@ func newInitCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			}
 
 			if flags.asJSON {
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(initJSONOutput{
+				return writeJSON(cmd.OutOrStdout(), initJSONOutput{
 					VaultID:       out.VaultID.String(),
 					KeySlotID:     out.KeySlotID.String(),
 					PasskeySlotID: pkIDStr,
@@ -98,13 +97,13 @@ func newInitCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				})
 			}
 
-			if pkIDStr != "" {
+			if out.PasskeySlotID != nil {
 				_, err = fmt.Fprintf(
 					cmd.OutOrStdout(),
 					"Initialized Nook Vault at %s (Vault ID: %s, Passkey Slot: %s)\n",
 					out.Path,
 					out.VaultID.String(),
-					pkIDStr[:18],
+					out.PasskeySlotID.Short(),
 				)
 				return err
 			}
@@ -123,15 +122,15 @@ func newInitCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	f.BoolVar(&flags.passwordStdin, "password-stdin", false, "Read Master Password from standard input")
 	f.StringVar(&flags.slotLabel, "label", vault.DefaultPasswordSlotLabel, "Label for the initial Master Password Key Slot")
 	f.BoolVar(&flags.withPasskey, "with-passkey", false, "Enroll a Passkey Key Slot immediately after creating the Master Password Key Slot")
-	f.StringVar(&flags.passkeyLabel, "passkey-label", vault.DefaultPasskeySlotLabel, "Label for the initial Passkey Key Slot when using --with-passkey")
+	f.StringVar(&flags.passkeyLabel, "passkey-label", vault.DefaultPasskeySlotLabel, "Label for the initial Passkey Key Slot (requires --with-passkey)")
 	f.BoolVar(&flags.asJSON, "json", false, "Emit initialization metadata as structured JSON")
 
 	return cmd
 }
 
-func acquireNewMasterPassword(deps Dependencies, fromStdin bool) (*secret.Bytes, error) {
+func acquireNewMasterPassword(ctx context.Context, deps Dependencies, stdin io.Reader, fromStdin bool) (*secret.Bytes, error) {
 	if fromStdin {
-		pw, err := readSecretLine(deps.In)
+		pw, err := readSecretLine(stdin)
 		if err != nil {
 			return nil, err
 		}
@@ -141,36 +140,5 @@ func acquireNewMasterPassword(deps Dependencies, fromStdin bool) (*secret.Bytes,
 		}
 		return pw, nil
 	}
-
-	if deps.Prompter == nil {
-		return nil, errors.New("interactive secret prompter is not configured; use --password-stdin")
-	}
-
-	first, err := deps.Prompter.PromptSecret("Enter Master Password: ")
-	if err != nil {
-		return nil, err
-	}
-	if err := vault.ValidateMasterPassword(first); err != nil {
-		first.Zero()
-		return nil, err
-	}
-
-	confirm, err := deps.Prompter.PromptSecret("Confirm Master Password: ")
-	if err != nil {
-		first.Zero()
-		return nil, err
-	}
-	defer confirm.Zero()
-
-	b1 := first.CloneBytes()
-	b2 := confirm.CloneBytes()
-	match := subtle.ConstantTimeCompare(b1, b2) == 1
-	clear(b1)
-	clear(b2)
-
-	if !match {
-		first.Zero()
-		return nil, vault.ErrPasswordMismatch
-	}
-	return first, nil
+	return promptConfirmedMasterPassword(ctx, deps.Prompter, "Enter Master Password: ", "Confirm Master Password: ")
 }

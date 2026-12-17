@@ -2,7 +2,6 @@ package app_test
 
 import (
 	"bytes"
-	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -16,7 +15,7 @@ import (
 )
 
 func TestAPITokenActions_AddGetRotateExpiryClearingFiveHistoryCapAndSQLiteOpacity(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	t0 := time.Date(2026, 12, 8, 16, 0, 0, 0, time.UTC)
 	h := newEntryTestHarness(t, t0)
 	sess := h.unlock(t)
@@ -53,7 +52,7 @@ func TestAPITokenActions_AddGetRotateExpiryClearingFiveHistoryCapAndSQLiteOpacit
 	defer func() { _ = db.Close() }()
 
 	var metaBlob, secretBlob []byte
-	if err := db.QueryRow(`SELECT meta_ciphertext, secret_ciphertext FROM entries WHERE id = ?`, added.Metadata.ID.String()).Scan(&metaBlob, &secretBlob); err != nil {
+	if err := db.QueryRow(`SELECT meta_ciphertext, secret_ciphertext FROM entries WHERE id = ?`, added.ID.String()).Scan(&metaBlob, &secretBlob); err != nil {
 		t.Fatalf("query raw ciphertexts: %v", err)
 	}
 	for _, needle := range []string{"GitHub CI PAT", "ci-runner", "ghp_secret_token_0", "User.Read", "release pipeline"} {
@@ -89,8 +88,10 @@ func TestAPITokenActions_AddGetRotateExpiryClearingFiveHistoryCapAndSQLiteOpacit
 	h.clock.now = t0.Add(1 * time.Hour)
 	if _, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{
 		Selector: "GitHub CI PAT",
-		Secret: &app.UpdateAPITokenInput{
-			NewToken: secret.NewString("ghp_secret_token_1"),
+		Secret: app.SecretChange{
+			Change: secret.APITokenChange{
+				NewToken: secret.NewString("ghp_secret_token_1"),
+			},
 		},
 	}); err != nil {
 		t.Fatalf("rotation 1 failed: %v", err)
@@ -113,7 +114,7 @@ func TestAPITokenActions_AddGetRotateExpiryClearingFiveHistoryCapAndSQLiteOpacit
 	futureExp := t0.Add(30 * 24 * time.Hour)
 	for i := 2; i <= 6; i++ {
 		h.clock.now = t0.Add(time.Duration(i) * time.Hour)
-		upd := &app.UpdateAPITokenInput{
+		upd := secret.APITokenChange{
 			NewToken: secret.NewString(fmt.Sprintf("ghp_secret_token_%d", i)),
 		}
 		if i == 6 {
@@ -121,7 +122,7 @@ func TestAPITokenActions_AddGetRotateExpiryClearingFiveHistoryCapAndSQLiteOpacit
 		}
 		if _, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{
 			Selector: "GitHub CI PAT",
-			Secret:   upd,
+			Secret:   app.SecretChange{Change: upd},
 		}); err != nil {
 			t.Fatalf("rotation %d failed: %v", i, err)
 		}
@@ -149,7 +150,7 @@ func TestAPITokenActions_AddGetRotateExpiryClearingFiveHistoryCapAndSQLiteOpacit
 
 	// ListEntries --kind api-token returns the API Token without decrypting Secrets.
 	entries, err := sess.ListEntries(ctx, entry.Filter{Kind: secret.KindAPIToken})
-	if err != nil || len(entries) != 1 || entries[0].ID != added.Metadata.ID {
+	if err != nil || len(entries) != 1 || entries[0].ID != added.ID {
 		t.Fatalf("expected 1 api-token in ListEntries, got %+v err=%v", entries, err)
 	}
 }

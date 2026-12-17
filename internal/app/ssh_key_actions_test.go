@@ -2,7 +2,6 @@ package app_test
 
 import (
 	"bytes"
-	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -22,7 +21,7 @@ import (
 )
 
 func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteOpacity(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	t0 := time.Date(2026, 12, 8, 18, 0, 0, 0, time.UTC)
 	h := newEntryTestHarness(t, t0)
 	sess := h.unlock(t)
@@ -41,7 +40,7 @@ func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteO
 		t.Fatalf("AddEntry generated unencrypted SSHKey failed: %v", err)
 	}
 
-	gotUnenc, err := sess.GetEntry(ctx, genUnenc.Metadata.ID.String())
+	gotUnenc, err := sess.GetEntry(ctx, genUnenc.ID.String())
 	if err != nil {
 		t.Fatalf("GetEntry generated SSHKey: %v", err)
 	}
@@ -78,7 +77,7 @@ func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteO
 		}
 	}
 
-	gotEnc, err := sess.GetEntry(ctx, genEnc.Metadata.ID.String())
+	gotEnc, err := sess.GetEntry(ctx, genEnc.ID.String())
 	if err != nil {
 		t.Fatalf("GetEntry encrypted SSHKey: %v", err)
 	}
@@ -90,8 +89,9 @@ func TestSSHKeyActions_GenerateEd25519ImportRSAECDSAPassphraseCouplingAndSQLiteO
 		t.Fatalf("expected public key comment 'ops@prod', got %q", sshEnc.PublicKey)
 	}
 	// Verify generated PEM is genuinely encrypted (unencrypted parse must return PassphraseMissingError).
-	var missingErr *ssh.PassphraseMissingError
-	if _, err := ssh.ParseRawPrivateKey([]byte(sshEnc.PrivateKey.UnsafeString())); !errors.As(err, &missingErr) {
+	if _, err := ssh.ParseRawPrivateKey([]byte(sshEnc.PrivateKey.UnsafeString())); err == nil {
+		t.Fatal("expected generated PEM to be passphrase-encrypted, got nil error")
+	} else if _, ok := errors.AsType[*ssh.PassphraseMissingError](err); !ok {
 		t.Fatalf("expected generated PEM to be passphrase-encrypted, got err=%v", err)
 	}
 	gotEnc.Zero()

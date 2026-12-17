@@ -24,9 +24,9 @@ func TestEntryCipher_SplitSubkeysRoundTripAndNoPlaintextLeak(t *testing.T) {
 	vaultKey, _ := vault.NewVaultKey(rand.Reader)
 	defer vaultKey.Zero()
 
-	cipher, err := env.NewEntryCipher(header, vaultKey)
+	cipher, err := env.OpenEntryCipher(header, vaultKey)
 	if err != nil {
-		t.Fatalf("NewEntryCipher failed: %v", err)
+		t.Fatalf("OpenEntryCipher failed: %v", err)
 	}
 	defer cipher.Zero()
 
@@ -100,9 +100,9 @@ func TestEntryCipher_RejectsCrossEntrySwapCrossBlobKindSwapTamperAndPostZeroUse(
 	vaultKey, _ := vault.NewVaultKey(rand.Reader)
 	defer vaultKey.Zero()
 
-	cipher, err := env.NewEntryCipher(header, vaultKey)
+	cipher, err := env.OpenEntryCipher(header, vaultKey)
 	if err != nil {
-		t.Fatalf("NewEntryCipher: %v", err)
+		t.Fatalf("OpenEntryCipher: %v", err)
 	}
 
 	id1, _ := id.NewV7(now, rand.Reader)
@@ -151,9 +151,9 @@ func TestEntryCipher_SSHKeyRehydratesDirectlyWithoutReParsingEncryptedPEMOnRead(
 	vaultKey, _ := vault.NewVaultKey(rand.Reader)
 	defer vaultKey.Zero()
 
-	cipher, err := env.NewEntryCipher(header, vaultKey)
+	cipher, err := env.OpenEntryCipher(header, vaultKey)
 	if err != nil {
-		t.Fatalf("NewEntryCipher: %v", err)
+		t.Fatalf("OpenEntryCipher: %v", err)
 	}
 	defer cipher.Zero()
 
@@ -202,9 +202,9 @@ func TestEntryCipher_ConcurrentAccessAndZero(t *testing.T) {
 	vaultKey, _ := vault.NewVaultKey(rand.Reader)
 	defer vaultKey.Zero()
 
-	cipher, err := env.NewEntryCipher(header, vaultKey)
+	cipher, err := env.OpenEntryCipher(header, vaultKey)
 	if err != nil {
-		t.Fatalf("NewEntryCipher: %v", err)
+		t.Fatalf("OpenEntryCipher: %v", err)
 	}
 
 	eid, _ := id.NewV7(now, rand.Reader)

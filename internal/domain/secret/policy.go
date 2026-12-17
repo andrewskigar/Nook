@@ -17,13 +17,14 @@ const (
 )
 
 const (
-	DefaultCharacterLength     = 24
-	MinCharacterLength         = 8
-	MaxCharacterLength         = 512
-	DefaultPassphraseWords     = 5
-	MinPassphraseWords         = 3
-	MaxPassphraseWords         = 32
-	DefaultPassphraseSeparator = "-"
+	DefaultCharacterLength       = 24
+	MinCharacterLength           = 8
+	MaxCharacterLength           = 512
+	DefaultPassphraseWords       = 5
+	MinPassphraseWords           = 3
+	MaxPassphraseWords           = 32
+	DefaultPassphraseSeparator   = "-"
+	MaxPassphraseSeparatorLength = 16
 
 	upperChars     = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 	lowerChars     = "abcdefghijklmnopqrstuvwxyz"
@@ -37,6 +38,7 @@ var (
 	ErrInvalidPasswordLength = errors.New("password length must be between 8 and 512 characters")
 	ErrNoCharacterClasses    = errors.New("password policy must enable at least one character class")
 	ErrInvalidWordCount      = errors.New("passphrase word count must be between 3 and 32 words")
+	ErrInvalidSeparator      = errors.New("passphrase separator must be at most 16 bytes and contain no newlines")
 	ErrMissingEntropy        = errors.New("entropy source is required")
 )
 
@@ -128,6 +130,9 @@ func (p PasswordPolicy) Validate() error {
 	case PolicyKindPassphrase:
 		if p.Passphrase.Words < MinPassphraseWords || p.Passphrase.Words > MaxPassphraseWords {
 			return fmt.Errorf("%w: got %d", ErrInvalidWordCount, p.Passphrase.Words)
+		}
+		if len(p.Passphrase.Separator) > MaxPassphraseSeparatorLength || strings.ContainsAny(p.Passphrase.Separator, "\r\n") {
+			return ErrInvalidSeparator
 		}
 		return nil
 	default:
@@ -250,7 +255,6 @@ func generateCharacters(cfg CharacterPolicy, entropy io.Reader) (*Bytes, error) 
 
 func generatePassphrase(cfg PassphrasePolicy, entropy io.Reader) (*Bytes, error) {
 	words := effWords()
-	buf := make([]byte, 0, cfg.Words*10+1)
 
 	numWordIdx := -1
 	var numDigit byte
@@ -267,16 +271,27 @@ func generatePassphrase(cfg PassphrasePolicy, entropy io.Reader) (*Bytes, error)
 		numDigit = byte('0' + digit)
 	}
 
+	// Pick all word indices first so buf can be allocated to its exact final byte length
+	// with zero slice reallocations (never abandoning partial Passphrases on the heap).
+	picked := make([]string, cfg.Words)
+	totalLen := (cfg.Words - 1) * len(cfg.Separator)
+	if cfg.IncludeNumber {
+		totalLen++
+	}
 	for i := range cfg.Words {
+		idx, err := uniformIndex(entropy, len(words))
+		if err != nil {
+			return nil, err
+		}
+		picked[i] = words[idx]
+		totalLen += len(picked[i])
+	}
+
+	buf := make([]byte, 0, totalLen)
+	for i, w := range picked {
 		if i > 0 {
 			buf = append(buf, cfg.Separator...)
 		}
-		idx, err := uniformIndex(entropy, len(words))
-		if err != nil {
-			clear(buf)
-			return nil, err
-		}
-		w := words[idx]
 		if cfg.Capitalize && len(w) > 0 {
 			first := w[0]
 			if first >= 'a' && first <= 'z' {
@@ -291,6 +306,7 @@ func generatePassphrase(cfg PassphrasePolicy, entropy io.Reader) (*Bytes, error)
 			buf = append(buf, numDigit)
 		}
 	}
+	clear(picked)
 	return TakeBytes(buf), nil
 }
 

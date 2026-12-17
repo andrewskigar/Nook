@@ -76,8 +76,8 @@ func (f Field) Reveal() string {
 	}
 }
 
-// SecretFields lists a Secret's Secret Fields in display order, as of one moment.
-type SecretFields struct {
+// FieldSet lists a Secret's Secret Fields in display order, as of one moment.
+type FieldSet struct {
 	Fields []Field
 	// Primary names the Primary Field.
 	Primary string
@@ -87,7 +87,7 @@ type SecretFields struct {
 }
 
 // Lookup finds a field by name, ignoring case, surrounding space, and '-' versus '_'.
-func (s SecretFields) Lookup(name string) (Field, bool) {
+func (s FieldSet) Lookup(name string) (Field, bool) {
 	norm := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(name)), "-", "_")
 	if i := slices.IndexFunc(s.Fields, func(f Field) bool { return f.Name == norm }); i >= 0 {
 		return s.Fields[i], true
@@ -96,9 +96,20 @@ func (s SecretFields) Lookup(name string) (Field, bool) {
 }
 
 // PrimaryField returns the Primary Field.
-func (s SecretFields) PrimaryField() Field {
+func (s FieldSet) PrimaryField() Field {
 	f, _ := s.Lookup(s.Primary)
 	return f
+}
+
+// ExpiredAt reports whether any FieldTime in s was already expired when the Secret Fields were snapshot,
+// returning that expiration timestamp alongside true.
+func (s FieldSet) ExpiredAt() (*time.Time, bool) {
+	for _, f := range s.Fields {
+		if f.Kind == FieldTime && f.Expired {
+			return f.Time, true
+		}
+	}
+	return nil, false
 }
 
 func textField(name, label, value string) Field {

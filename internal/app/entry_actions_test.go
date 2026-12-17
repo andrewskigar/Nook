@@ -1,7 +1,6 @@
 package app_test
 
 import (
-	"context"
 	"crypto/rand"
 	"database/sql"
 	"errors"
@@ -38,12 +37,13 @@ func newEntryTestHarness(t *testing.T, now time.Time) entryTestHarness {
 	nook := app.New(app.Config{
 		Store:         store,
 		Crypto:        env,
+		SSHKeys:       crypto.NewSSHKeyCodec(rand.Reader),
 		IdentityFiles: identityfile.NewWriter(),
 		Clock:         clock,
 	})
 
 	vaultPath := filepath.Join(t.TempDir(), "vault.nook")
-	if _, err := nook.InitVault(context.Background(), app.InitVaultInput{
+	if _, err := nook.InitVault(t.Context(), app.InitVaultInput{
 		Path:           vaultPath,
 		MasterPassword: secret.NewString("master-secret-123"),
 	}); err != nil {
@@ -61,7 +61,7 @@ func newEntryTestHarness(t *testing.T, now time.Time) entryTestHarness {
 
 func (h entryTestHarness) unlock(t *testing.T) *app.VaultSession {
 	t.Helper()
-	sess, err := h.nook.UnlockVault(context.Background(), app.UnlockVaultInput{
+	sess, err := h.nook.UnlockVault(t.Context(), app.UnlockVaultInput{
 		Path:       h.vaultPath,
 		Credential: app.MasterPasswordCredential{Password: secret.NewString("master-secret-123")},
 	})
@@ -73,7 +73,7 @@ func (h entryTestHarness) unlock(t *testing.T) *app.VaultSession {
 }
 
 func TestUnlockAddAndGetEntry_RoundTripInlineGenerationAndWrongPasswordRejection(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	now := time.Date(2026, 12, 7, 21, 0, 0, 0, time.UTC)
 	h := newEntryTestHarness(t, now)
 
@@ -129,12 +129,12 @@ func TestUnlockAddAndGetEntry_RoundTripInlineGenerationAndWrongPasswordRejection
 	defer got1.Zero()
 
 	login1 := got1.Secret.(*secret.Login)
-	if got1.Metadata.ID != added1.Metadata.ID || login1.Password.UnsafeString() != "explicit-login-password" || login1.Notes != "personal token backup" {
+	if got1.Metadata.ID != added1.ID || login1.Password.UnsafeString() != "explicit-login-password" || login1.Notes != "personal token backup" {
 		t.Fatalf("unexpected Entry 1: meta=%+v notes=%q", got1.Metadata, login1.Notes)
 	}
 
 	// Retrieve Entry 2 by ShortID prefix.
-	got2, err := sess.GetEntry(ctx, added2.Metadata.ShortID())
+	got2, err := sess.GetEntry(ctx, added2.ShortID())
 	if err != nil {
 		t.Fatalf("GetEntry by ShortID prefix failed: %v", err)
 	}
@@ -147,7 +147,7 @@ func TestUnlockAddAndGetEntry_RoundTripInlineGenerationAndWrongPasswordRejection
 }
 
 func TestGetEntry_DuplicateTitleDisambiguatesWithoutDecryptingSecretsAndDetectsTampering(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	now := time.Date(2026, 12, 7, 21, 30, 0, 0, time.UTC)
 	h := newEntryTestHarness(t, now)
 	sess := h.unlock(t)
@@ -178,44 +178,43 @@ func TestGetEntry_DuplicateTitleDisambiguatesWithoutDecryptingSecretsAndDetectsT
 	}
 	defer func() { _ = db.Close() }()
 
-	if _, err := db.Exec(`UPDATE entries SET secret_ciphertext = X'0011223344' WHERE id = ?`, e2.Metadata.ID.String()); err != nil {
+	if _, err := db.Exec(`UPDATE entries SET secret_ciphertext = X'0011223344' WHERE id = ?`, e2.ID.String()); err != nil {
 		t.Fatalf("corrupt e2 secret_ciphertext: %v", err)
 	}
 
 	_, err = sess.GetEntry(ctx, "GitHub")
-	var ambErr *entry.AmbiguousSelectorError
-	if !errors.As(err, &ambErr) || len(ambErr.Matches) != 2 {
+	if ambErr, ok := errors.AsType[*entry.AmbiguousSelectorError](err); !ok || len(ambErr.Matches) != 2 {
 		t.Fatalf("expected AmbiguousSelectorError with 2 matches without touching Secret ciphertexts, got %v", err)
 	}
 
 	// Explicit lookup of uncorrupted e1 by full ID succeeds.
-	got1, err := sess.GetEntry(ctx, e1.Metadata.ID.String())
+	got1, err := sess.GetEntry(ctx, e1.ID.String())
 	if err != nil {
 		t.Fatalf("GetEntry e1 by ID: %v", err)
 	}
 	got1.Zero()
 
 	// Explicit lookup of corrupted e2 by full ID fails AEAD authentication.
-	if _, err := sess.GetEntry(ctx, e2.Metadata.ID.String()); !errors.Is(err, crypto.ErrAuthenticationFailed) {
+	if _, err := sess.GetEntry(ctx, e2.ID.String()); !errors.Is(err, crypto.ErrAuthenticationFailed) {
 		t.Fatalf("expected ErrAuthenticationFailed for tampered e2 secret_ciphertext, got %v", err)
 	}
 
 	// Swapping e1's secret_ciphertext onto e2's row must ALSO fail AEAD AAD check!
 	_, err = db.Exec(
 		`UPDATE entries SET secret_ciphertext = (SELECT secret_ciphertext FROM entries WHERE id = ?) WHERE id = ?`,
-		e1.Metadata.ID.String(),
-		e2.Metadata.ID.String(),
+		e1.ID.String(),
+		e2.ID.String(),
 	)
 	if err != nil {
 		t.Fatalf("swap secret_ciphertext across rows: %v", err)
 	}
-	if _, err := sess.GetEntry(ctx, e2.Metadata.ID.String()); !errors.Is(err, crypto.ErrAuthenticationFailed) {
+	if _, err := sess.GetEntry(ctx, e2.ID.String()); !errors.Is(err, crypto.ErrAuthenticationFailed) {
 		t.Fatalf("expected ErrAuthenticationFailed when secret_ciphertext is swapped across Entry IDs, got %v", err)
 	}
 }
 
 func TestAddEntry_RejectedEntryWipesSecretInputBuffers(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	h := newEntryTestHarness(t, now)
 	sess := h.unlock(t)
@@ -233,7 +232,7 @@ func TestAddEntry_RejectedEntryWipesSecretInputBuffers(t *testing.T) {
 		}
 	}
 
-	if _, err := sess.AddEntry(ctx, app.AddEntryInput{Title: "No Secret"}); !errors.Is(err, secret.ErrEmptyLoginPassword) {
-		t.Fatalf("expected an input without a Secret to default to a Login and fail with ErrEmptyLoginPassword, got %v", err)
+	if _, err := sess.AddEntry(ctx, app.AddEntryInput{Title: "No Secret"}); !errors.Is(err, entry.ErrMissingSecret) {
+		t.Fatalf("expected an input without a Secret to fail with ErrMissingSecret, got %v", err)
 	}
 }

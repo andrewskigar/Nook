@@ -2,6 +2,8 @@
 //
 // Private identity files and private directories are created owner-only from their first byte via ownerfs:
 // Unix mode 0600/0700, or on Windows a protected DACL granting only the current user, SYSTEM, and Administrators.
+// Target directories are pinned with os.OpenRoot so ancestor-directory symlink swaps cannot redirect writes,
+// renames, or rollbacks outside the intended directory.
 package identityfile
 
 import (
@@ -9,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 
 	"github.com/andrewskigar/nook/internal/adapter/ownerfs"
 	"github.com/andrewskigar/nook/internal/app"
@@ -16,6 +19,13 @@ import (
 
 // publicFileMode matches the mode ssh-keygen gives public key files.
 const publicFileMode fs.FileMode = 0o644
+
+type rootTarget struct {
+	path string
+	dir  string
+	base string
+	root *os.Root
+}
 
 // Writer implements app.IdentityFileWriter on the local filesystem.
 type Writer struct {
@@ -63,6 +73,12 @@ func (w *Writer) WriteKeypair(req app.IdentityKeypairWrite) (string, error) {
 		}
 	}
 
+	privTarget, pubTarget, closeRoots, err := openTargetRoots(req.PrivatePath, req.PublicPath)
+	if err != nil {
+		return "", err
+	}
+	defer closeRoots()
+
 	privateContent := normalizeOpenSSHBytes(req.PrivateKey)
 	defer clear(privateContent)
 
@@ -71,11 +87,10 @@ func (w *Writer) WriteKeypair(req app.IdentityKeypairWrite) (string, error) {
 		publicContent = normalizeOpenSSHBytes(req.PublicKey)
 	}
 
-	var err error
 	if req.Force {
-		err = replaceKeypair(req.PrivatePath, privateContent, req.PublicPath, publicContent)
+		err = replaceKeypair(privTarget, privateContent, pubTarget, publicContent)
 	} else {
-		err = w.createKeypair(req.PrivatePath, privateContent, req.PublicPath, publicContent)
+		err = w.createKeypair(privTarget, privateContent, pubTarget, publicContent)
 	}
 	if err != nil {
 		return "", err
@@ -83,59 +98,118 @@ func (w *Writer) WriteKeypair(req app.IdentityKeypairWrite) (string, error) {
 	return createdDir, nil
 }
 
-// createKeypair exclusively creates the private key file, then the public key file (when publicPath is set),
-// removing the just-created private key file again if the public write fails.
-func (w *Writer) createKeypair(privatePath string, privateContent []byte, publicPath string, publicContent []byte) error {
-	if err := writeExclusive(privatePath, privateContent, ownerfs.CreateFile); err != nil {
-		return identityWriteError("private key", privatePath, err)
+func openTargetRoots(privatePath, publicPath string) (priv rootTarget, pub *rootTarget, cleanup func(), err error) {
+	privDir := filepath.Dir(privatePath)
+	privRoot, err := os.OpenRoot(privDir)
+	if err != nil {
+		return rootTarget{}, nil, nil, fmt.Errorf("open identity directory %s: %w", privDir, err)
 	}
-	if publicPath == "" {
+	priv = rootTarget{
+		path: privatePath,
+		dir:  privDir,
+		base: filepath.Base(privatePath),
+		root: privRoot,
+	}
+
+	var pubRoot *os.Root
+	if publicPath != "" {
+		pubDir := filepath.Dir(publicPath)
+		if pubDir == privDir {
+			pubRoot = privRoot
+		} else {
+			pubRoot, err = os.OpenRoot(pubDir)
+			if err != nil {
+				_ = privRoot.Close()
+				return rootTarget{}, nil, nil, fmt.Errorf("open public key directory %s: %w", pubDir, err)
+			}
+		}
+		pub = &rootTarget{
+			path: publicPath,
+			dir:  pubDir,
+			base: filepath.Base(publicPath),
+			root: pubRoot,
+		}
+	}
+
+	cleanup = func() {
+		if pubRoot != nil && pubRoot != privRoot {
+			_ = pubRoot.Close()
+		}
+		_ = privRoot.Close()
+	}
+	return priv, pub, cleanup, nil
+}
+
+// createKeypair exclusively creates the private key file, then the public key file (when pub is set),
+// removing the just-created private key file again if the public write fails, and fsyncs the directory.
+func (w *Writer) createKeypair(priv rootTarget, privateContent []byte, pub *rootTarget, publicContent []byte) error {
+	if err := writeExclusiveInRoot(priv.root, priv.base, privateContent, ownerfs.CreateFileInRoot); err != nil {
+		return identityWriteError("private key", priv.path, err)
+	}
+	if pub == nil {
+		if err := ownerfs.SyncDir(priv.dir); err != nil {
+			return fmt.Errorf("sync identity directory %s: %w", priv.dir, err)
+		}
 		return nil
 	}
 	if w.beforeWritePublic != nil {
-		if err := w.beforeWritePublic(publicPath); err != nil {
-			_ = os.Remove(privatePath)
+		if err := w.beforeWritePublic(pub.path); err != nil {
+			_ = priv.root.Remove(priv.base)
 			return err
 		}
 	}
-	if err := writeExclusive(publicPath, publicContent, createPublicFile); err != nil {
-		writeErr := identityWriteError("public key", publicPath, err)
-		if rmErr := os.Remove(privatePath); rmErr != nil {
-			return errors.Join(writeErr, fmt.Errorf("roll back private key file %s: %w", privatePath, rmErr))
+	if err := writeExclusiveInRoot(pub.root, pub.base, publicContent, createPublicFileInRoot); err != nil {
+		writeErr := identityWriteError("public key", pub.path, err)
+		if rmErr := priv.root.Remove(priv.base); rmErr != nil {
+			return errors.Join(writeErr, fmt.Errorf("roll back private key file %s: %w", priv.path, rmErr))
 		}
 		return writeErr
+	}
+	if err := ownerfs.SyncDir(priv.dir); err != nil {
+		return fmt.Errorf("sync identity directory %s: %w", priv.dir, err)
+	}
+	if pub.dir != priv.dir {
+		if err := ownerfs.SyncDir(pub.dir); err != nil {
+			return fmt.Errorf("sync public key directory %s: %w", pub.dir, err)
+		}
 	}
 	return nil
 }
 
 // replaceKeypair stages every replacement beside its target before renaming any of them into place, so a failure
-// while staging (or while committing the private key) leaves all original files intact and no temporary files
-// behind. Only a failure of the final public key rename can leave the new private key next to the old public key,
-// and that case is reported explicitly via app.ErrIdentityKeypairMismatch.
-func replaceKeypair(privatePath string, privateContent []byte, publicPath string, publicContent []byte) error {
-	stagedPrivate, err := stage(privatePath, privateContent, ownerfs.CreateFile)
+// while staging (or while renaming the private key) leaves all original files intact and no temporary files
+// behind. Once the private key rename succeeds, any subsequent failure (including SyncDir or public key commit)
+// while a public key replacement is pending is reported explicitly via app.ErrIdentityKeypairMismatch.
+func replaceKeypair(priv rootTarget, privateContent []byte, pub *rootTarget, publicContent []byte) error {
+	stagedPrivate, err := stageInRoot(priv, privateContent, ownerfs.CreateFileInRoot)
 	if err != nil {
-		return fmt.Errorf("stage private key replacement for %s: %w", privatePath, err)
+		return fmt.Errorf("stage private key replacement for %s: %w", priv.path, err)
 	}
 	var stagedPublic *stagedFile
-	if publicPath != "" {
-		stagedPublic, err = stage(publicPath, publicContent, createPublicFile)
+	if pub != nil {
+		stagedPublic, err = stageInRoot(*pub, publicContent, createPublicFileInRoot)
 		if err != nil {
-			return errors.Join(fmt.Errorf("stage public key replacement for %s: %w", publicPath, err), discardStaged(stagedPrivate))
+			return errors.Join(fmt.Errorf("stage public key replacement for %s: %w", pub.path, err), discardStaged(stagedPrivate))
 		}
 	}
 
-	if err := stagedPrivate.commit(); err != nil {
-		commitErr := fmt.Errorf("replace private key file %s: %w", privatePath, err)
+	renamed, err := stagedPrivate.commit()
+	if err != nil {
+		if renamed && stagedPublic != nil {
+			mismatchErr := fmt.Errorf("%w: private key %s was replaced but directory sync failed before public key %s could be replaced (%w); re-run the export with --force",
+				app.ErrIdentityKeypairMismatch, priv.path, pub.path, err)
+			return errors.Join(mismatchErr, discardStaged(stagedPublic))
+		}
+		commitErr := fmt.Errorf("replace private key file %s: %w", priv.path, err)
 		if stagedPublic != nil {
 			return errors.Join(commitErr, discardStaged(stagedPublic))
 		}
 		return commitErr
 	}
 	if stagedPublic != nil {
-		if err := stagedPublic.commit(); err != nil {
+		if _, err := stagedPublic.commit(); err != nil {
 			return fmt.Errorf("%w: private key %s was replaced but public key %s could not be (%w); re-run the export with --force",
-				app.ErrIdentityKeypairMismatch, privatePath, publicPath, err)
+				app.ErrIdentityKeypairMismatch, priv.path, pub.path, err)
 		}
 	}
 	return nil
@@ -160,18 +234,21 @@ func pathExists(path string) (bool, error) {
 	return false, err
 }
 
-// writeExclusive creates path through create, which must fail with an error matching fs.ErrExist when path
-// already exists, so an existing file (or one created by a racing process after the pre-check) is never overwritten.
-// A failure after creation removes the partially written file.
-func writeExclusive(path string, content []byte, create func(string) (*os.File, error)) (err error) {
-	f, err := create(path)
+// writeExclusiveInRoot creates base inside root through create, which must fail with an error matching
+// fs.ErrExist when base already exists, so an existing file (or one created by a racing process after the
+// pre-check) is never overwritten. Any failure after creation closes (if still open) and removes the partial file.
+func writeExclusiveInRoot(root *os.Root, base string, content []byte, create func(*os.Root, string) (*os.File, error)) (err error) {
+	f, err := create(root, base)
 	if err != nil {
 		return err
 	}
+	closed := false
 	defer func() {
 		if err != nil {
-			_ = f.Close()
-			_ = os.Remove(path)
+			if !closed {
+				_ = f.Close()
+			}
+			_ = root.Remove(base)
 		}
 	}()
 
@@ -181,26 +258,20 @@ func writeExclusive(path string, content []byte, create func(string) (*os.File, 
 	if err := f.Sync(); err != nil {
 		return err
 	}
+	closed = true
 	return f.Close()
 }
 
-// createPublicFile exclusively creates a public key file with mode 0644, pinned with Chmod on the open handle so
-// the process umask cannot alter it. On Windows the mode only controls the read-only attribute, and the file keeps
-// the ACL it inherits from its directory, which is what ssh-keygen produces there too.
-func createPublicFile(path string) (*os.File, error) {
-	return openExclusive(path, publicFileMode)
-}
-
-// openExclusive creates path with O_EXCL, passing mode to the create call and then pinning it with Chmod on the
-// open handle. The pinned mode is never looser than the creation mode, so there is no window of wider access.
-func openExclusive(path string, mode fs.FileMode) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+// createPublicFileInRoot exclusively creates a public key file inside root with mode 0644, pinned with Chmod on
+// the open handle so the process umask cannot alter it.
+func createPublicFileInRoot(root *os.Root, base string) (*os.File, error) {
+	f, err := root.OpenFile(base, os.O_WRONLY|os.O_CREATE|os.O_EXCL, publicFileMode)
 	if err != nil {
 		return nil, err
 	}
-	if err := f.Chmod(mode); err != nil {
+	if err := f.Chmod(publicFileMode); err != nil {
 		_ = f.Close()
-		_ = os.Remove(path)
+		_ = root.Remove(base)
 		return nil, err
 	}
 	return f, nil

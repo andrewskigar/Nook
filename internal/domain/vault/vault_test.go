@@ -3,6 +3,7 @@ package vault_test
 import (
 	"crypto/rand"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +21,15 @@ func TestNewVaultKeyAndHeaderAndMasterPasswordValidation(t *testing.T) {
 	}
 	if header.ID.IsZero() || header.FormatVersion != vault.CurrentFormatVersion || !header.CreatedAt.Equal(now) {
 		t.Fatalf("unexpected vault header: %+v", header)
+	}
+	if err := header.Validate(); err != nil {
+		t.Fatalf("expected valid header, got %v", err)
+	}
+	if err := (vault.Header{FormatVersion: vault.CurrentFormatVersion}).Validate(); err == nil {
+		t.Fatal("expected error for zero header ID")
+	}
+	if err := (vault.Header{ID: header.ID, FormatVersion: 99}).Validate(); err == nil {
+		t.Fatal("expected error for unsupported format version")
 	}
 
 	vk, err := vault.NewVaultKey(rand.Reader)
@@ -78,7 +88,7 @@ func TestDefaultArgon2ParamsAndKeySlotValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected slot ID error: %v", err)
 	}
-	slot, err := vault.NewMasterPasswordSlotWithID(slotID, header.ID, "Master Password", params, []byte("wrapped-ciphertext"), now)
+	slot, err := vault.NewMasterPasswordSlot(slotID, header.ID, "Master Password", params, []byte("wrapped-ciphertext"), now)
 	if err != nil {
 		t.Fatalf("unexpected slot creation error: %v", err)
 	}
@@ -118,11 +128,11 @@ func TestKeySlot_SummarySelectorAndLastSlotLockoutGuard(t *testing.T) {
 	id1, _ := id.Parse("0193a111-1111-7111-8111-111111111111")
 	id2, _ := id.Parse("0193a111-1111-7222-8222-222222222222")
 
-	slot1, err := vault.NewMasterPasswordSlotWithID(id1, header.ID, "Master Password", params, []byte("wrapped-1"), now)
+	slot1, err := vault.NewMasterPasswordSlot(id1, header.ID, "Master Password", params, []byte("wrapped-1"), now)
 	if err != nil {
 		t.Fatalf("slot1: %v", err)
 	}
-	slot2, err := vault.NewMasterPasswordSlotWithID(id2, header.ID, "Backup Password", params, []byte("wrapped-2"), now.Add(time.Minute))
+	slot2, err := vault.NewMasterPasswordSlot(id2, header.ID, "Backup Password", params, []byte("wrapped-2"), now.Add(time.Minute))
 	if err != nil {
 		t.Fatalf("slot2: %v", err)
 	}
@@ -157,8 +167,9 @@ func TestKeySlot_SummarySelectorAndLastSlotLockoutGuard(t *testing.T) {
 	if got, err := vault.ResolveKeySlotSelector(twoSlots, "backup password"); err != nil || got.ID != id2 {
 		t.Fatalf("expected case-insensitive label match slot2, got %+v err=%v", got, err)
 	}
-	var ambErr *vault.AmbiguousKeySlotError
-	if _, err := vault.ResolveKeySlotSelector(twoSlots, "0193a111"); !errors.As(err, &ambErr) {
+	if _, err := vault.ResolveKeySlotSelector(twoSlots, "0193a111"); err == nil {
+		t.Fatal("expected *vault.AmbiguousKeySlotError on shared prefix, got nil")
+	} else if _, ok := errors.AsType[*vault.AmbiguousKeySlotError](err); !ok {
 		t.Fatalf("expected *vault.AmbiguousKeySlotError on shared prefix, got %v", err)
 	}
 }
@@ -173,7 +184,7 @@ func TestPasskeySlot_ValidationAndDefaults(t *testing.T) {
 		CredentialID: []byte("cred-123"),
 		Salt:         []byte("short-salt"),
 	}
-	if _, err := vault.NewPasskeySlotWithID(slotID, header.ID, "", invalidSalt, []byte("wrapped"), now); !errors.Is(err, vault.ErrInvalidPasskeyParams) {
+	if _, err := vault.NewPasskeySlot(slotID, header.ID, "", invalidSalt, []byte("wrapped"), now); !errors.Is(err, vault.ErrInvalidPasskeyParams) {
 		t.Fatalf("expected ErrInvalidPasskeyParams for non-32-byte salt, got %v", err)
 	}
 
@@ -182,9 +193,9 @@ func TestPasskeySlot_ValidationAndDefaults(t *testing.T) {
 		CredentialID: []byte("cred-123"),
 		Salt:         make([]byte, vault.PasskeySaltLength),
 	}
-	slot, err := vault.NewPasskeySlotWithID(slotID, header.ID, "", validParams, []byte("wrapped"), now)
+	slot, err := vault.NewPasskeySlot(slotID, header.ID, "", validParams, []byte("wrapped"), now)
 	if err != nil {
-		t.Fatalf("NewPasskeySlotWithID failed: %v", err)
+		t.Fatalf("NewPasskeySlot failed: %v", err)
 	}
 	if slot.Kind != vault.SlotKindPasskey || slot.Label != vault.DefaultPasskeySlotLabel || slot.Passkey == nil {
 		t.Fatalf("unexpected Passkey KeySlot: %+v", slot)
@@ -194,6 +205,11 @@ func TestPasskeySlot_ValidationAndDefaults(t *testing.T) {
 	overRP.RPID = string(make([]byte, vault.MaxPasskeyRPIDLength+1))
 	if err := overRP.Validate(); !errors.Is(err, vault.ErrInvalidPasskeyParams) {
 		t.Fatalf("expected ErrInvalidPasskeyParams for oversized RPID, got %v", err)
+	}
+	paddedOverRP := validParams
+	paddedOverRP.RPID = "   " + strings.Repeat("a", vault.MaxPasskeyRPIDLength-2)
+	if err := paddedOverRP.Validate(); !errors.Is(err, vault.ErrInvalidPasskeyParams) {
+		t.Fatalf("expected ErrInvalidPasskeyParams for whitespace-padded >255-byte RPID, got %v", err)
 	}
 	overCred := validParams
 	overCred.CredentialID = make([]byte, vault.MaxPasskeyCredentialIDLength+1)

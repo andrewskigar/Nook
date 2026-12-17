@@ -197,10 +197,10 @@ func TestEncode_RejectsMissingOrInvalidInput(t *testing.T) {
 
 type stubUnsupportedSecret struct{}
 
-func (stubUnsupportedSecret) Kind() secret.Kind                    { return secret.Kind("custom") }
-func (stubUnsupportedSecret) Validate() error                      { return nil }
-func (stubUnsupportedSecret) Zero()                                {}
-func (stubUnsupportedSecret) Fields(time.Time) secret.SecretFields { return secret.SecretFields{} }
+func (stubUnsupportedSecret) Kind() secret.Kind                { return secret.Kind("custom") }
+func (stubUnsupportedSecret) Validate() error                  { return nil }
+func (stubUnsupportedSecret) Zero()                            {}
+func (stubUnsupportedSecret) Fields(time.Time) secret.FieldSet { return secret.FieldSet{} }
 
 func TestDecode_EdgeCasesForMetadataAndAllSecretKinds(t *testing.T) {
 	if _, err := entrycodec.DecodeMetadata(formatVersion, []byte(`{"v":1,"kind":"login","data":"not-an-object"}`)); err == nil {
@@ -222,6 +222,12 @@ func TestDecode_EdgeCasesForMetadataAndAllSecretKinds(t *testing.T) {
 		"empty api token":        `{"v":1,"kind":"api-token","data":{"token":""}}`,
 		"malformed ssh key json": `{"v":1,"kind":"ssh-key","data":{"private_key":"ok","passphrase":123}}`,
 		"invalid ssh key fields": `{"v":1,"kind":"ssh-key","data":{"private_key":"k","public_key":"","fingerprint":"SHA256:x"}}`,
+		"unknown envelope field": `{"v":1,"kind":"login","extra":1,"data":{"password":"pw"}}`,
+		"unknown login field":    `{"v":1,"kind":"login","data":{"password":"pw","extra":true}}`,
+		"unknown history field":  `{"v":1,"kind":"login","data":{"password":"pw","history":[{"password":"old","rotated_at":"2026-01-01T00:00:00Z","extra":1}]}}`,
+		"unknown note field":     `{"v":1,"kind":"secure-note","data":{"content":"abc","extra":1}}`,
+		"unknown token field":    `{"v":1,"kind":"api-token","data":{"token":"tok","extra":1}}`,
+		"unknown ssh key field":  `{"v":1,"kind":"ssh-key","data":{"private_key":"k","public_key":"ssh-ed25519 AAAA","fingerprint":"SHA256:x","extra":1}}`,
 	}
 	for name, payload := range secretBadCases {
 		t.Run(name, func(t *testing.T) {
@@ -229,5 +235,8 @@ func TestDecode_EdgeCasesForMetadataAndAllSecretKinds(t *testing.T) {
 				t.Fatalf("%s: expected error", name)
 			}
 		})
+	}
+	if _, err := entrycodec.DecodeMetadata(formatVersion, []byte(`{"v":1,"kind":"login","data":{"id":"0193a6e2-5c00-7000-8000-000000000001","title":"T","status":"active","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","extra":"nope"}}`)); err == nil {
+		t.Fatal("expected error for unknown member in metadata payload")
 	}
 }

@@ -1,10 +1,8 @@
 package cli
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"time"
 
@@ -25,11 +23,10 @@ func (e *ExitCodeError) Error() string {
 }
 
 type runFlags struct {
-	env                 []string
-	envFiles            []string
-	noMasking           bool
-	passwordStdin       bool
-	masterPasswordStdin bool
+	unlockFlags
+	env       []string
+	envFiles  []string
+	noMasking bool
 }
 
 func newRunCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
@@ -42,7 +39,9 @@ func newRunCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			"--env-file, or inherited environment variables against Active Entries only, close the Vault Session\n" +
 			"and wipe key material from memory, then execute <command>.\n\n" +
 			"Resolved sensitive Secret Fields are masked as [REDACTED] on child stdout and stderr by default;\n" +
-			"pass --no-masking when running an interactive TUI or tool requiring direct TTY stdio.",
+			"pass --no-masking when running an interactive TUI or tool requiring direct TTY stdio.\n" +
+			"With --master-password-stdin or --password-stdin, line 1 of stdin is consumed for the Master Password\n" +
+			"(and discarded even when zero nook:// references exist) while remaining stdin passes to <command>.",
 		Example: `  # Inject a Login password and username inline
   nook run -e DB_USER="nook://Prod DB/username" -e DB_PASS="nook://Prod DB" -- ./migrate.sh
 
@@ -98,25 +97,14 @@ func newRunCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			}
 			defer wipePatterns()
 
-			childStdin := deps.In
+			masterFromStdin := flags.fromStdin()
 			if len(bindings) > 0 {
-				masterFromStdin := flags.passwordStdin || flags.masterPasswordStdin
-				unlockIn := deps.In
-				if masterFromStdin {
-					stdinBuf := bufio.NewReader(deps.In)
-					unlockIn = stdinBuf
-					// Hand the same buffered reader to the child so bytes read ahead past the password line are not lost.
-					childStdin = stdinBuf
-				}
-
-				sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, unlockIn, masterFromStdin)
+				sess, err := unlockVaultSession(cmd.Context(), deps, rootOpts, cmd.InOrStdin(), masterFromStdin)
 				if err != nil {
 					return err
 				}
 
-				resolved, err := sess.ResolveSecretReferences(cmd.Context(), app.ResolveSecretReferencesInput{
-					Bindings: bindings,
-				})
+				resolved, err := sess.ResolveSecretReferences(cmd.Context(), bindings)
 				// Close VaultSession immediately before spawning the child so no Vault Key remains in memory.
 				_ = sess.Close()
 				if err != nil {
@@ -140,40 +128,41 @@ func newRunCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 					}
 				}
 				resolved.Zero()
+			} else if masterFromStdin {
+				// Even when Vault unlock is skipped, consume and wipe line 1 of stdin so a piped Master Password
+				// never leaks into the child process's stdin.
+				if _, _, err := resolveUnlockPreference(rootOpts, deps.Getenv, true); err != nil {
+					return err
+				}
+				discarded, err := readSecretLine(cmd.InOrStdin())
+				discarded.Zero()
+				if err != nil {
+					return err
+				}
 			}
 
 			child := exec.CommandContext(cmd.Context(), args[0], args[1:]...)
-			// Forward os.Interrupt cleanly so child shutdown handlers can run before falling back to Kill.
 			child.Cancel = func() error {
-				if child.Process == nil {
-					return nil
-				}
-				if err := child.Process.Signal(os.Interrupt); err != nil {
-					if errors.Is(err, os.ErrProcessDone) {
-						return nil
-					}
-					return child.Process.Kill()
-				}
-				return nil
+				return cancelChildProcess(child)
 			}
 			child.WaitDelay = 5 * time.Second
 			child.Env = env.slice()
-			child.Stdin = childStdin
+			child.Stdin = cmd.InOrStdin()
 
 			var (
 				outMasker *secretMasker
 				errMasker *secretMasker
 			)
 			if !flags.noMasking && len(sensitivePatterns) > 0 {
-				outMasker = newSecretMasker(deps.Out, sensitivePatterns)
-				errMasker = newSecretMasker(deps.Err, sensitivePatterns)
+				outMasker = newSecretMasker(cmd.OutOrStdout(), sensitivePatterns)
+				errMasker = newSecretMasker(cmd.ErrOrStderr(), sensitivePatterns)
 				child.Stdout = outMasker
 				child.Stderr = errMasker
 			} else {
-				child.Stdout = deps.Out
-				child.Stderr = deps.Err
+				child.Stdout = cmd.OutOrStdout()
+				child.Stderr = cmd.ErrOrStderr()
 			}
-			// newSecretMasker clones its own patterns, so drop this extra copy before running the child.
+			// newSecretMasker copies patterns into its automaton, so drop this extra copy before running the child.
 			wipePatterns()
 
 			runErr := child.Run()
@@ -188,9 +177,12 @@ func newRunCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 
 			if runErr != nil {
 				if exitErr, ok := errors.AsType[*exec.ExitError](runErr); ok {
-					return &ExitCodeError{Code: exitErr.ExitCode()}
+					if closeErr != nil {
+						_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Warning: flush masked child output: %v\n", closeErr)
+					}
+					return &ExitCodeError{Code: childExitCode(exitErr)}
 				}
-				return runErr
+				return errors.Join(runErr, closeErr)
 			}
 			return closeErr
 		},
@@ -201,8 +193,7 @@ func newRunCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	f.StringArrayVarP(&flags.env, "env", "e", nil, "Environment variable binding KEY=VALUE (values starting with nook:// resolve from the Vault)")
 	f.StringArrayVar(&flags.envFiles, "env-file", nil, "Load environment variables and nook:// Secret References from a dotenv file (repeatable)")
 	f.BoolVar(&flags.noMasking, "no-masking", false, "Disable [REDACTED] masking on child stdout/stderr and pass through direct TTY stdio")
-	f.BoolVar(&flags.passwordStdin, "password-stdin", false, "Read Master Password from standard input")
-	f.BoolVar(&flags.masterPasswordStdin, "master-password-stdin", false, "Read Master Password from standard input")
+	flags.bind(f)
 
 	return cmd
 }

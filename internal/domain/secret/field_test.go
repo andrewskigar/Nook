@@ -26,7 +26,7 @@ type wantField struct {
 	expired   bool
 }
 
-func checkFields(t *testing.T, got secret.SecretFields, primary string, want []wantField) {
+func checkFields(t *testing.T, got secret.FieldSet, primary string, want []wantField) {
 	t.Helper()
 	if got.Primary != primary {
 		t.Errorf("Primary = %q, want %q", got.Primary, primary)
@@ -46,7 +46,7 @@ func checkFields(t *testing.T, got secret.SecretFields, primary string, want []w
 	}
 }
 
-func fieldNames(s secret.SecretFields) []string {
+func fieldNames(s secret.FieldSet) []string {
 	names := make([]string, 0, len(s.Fields))
 	for _, f := range s.Fields {
 		names = append(names, f.Name)
@@ -148,7 +148,7 @@ func TestSSHKeyFields_PublicKeyIsPrimaryAndOnlyKeyMaterialIsSensitive(t *testing
 	}
 }
 
-func TestSecretFields_LookupAcceptsCaseAndHyphenSpellings(t *testing.T) {
+func TestFieldSet_LookupAcceptsCaseAndHyphenSpellings(t *testing.T) {
 	m, err := secret.NewSSHKeyMaterial(secret.NewString(fieldTestPriv), nil, fieldTestPub, fieldTestFP)
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func TestSecretFields_LookupAcceptsCaseAndHyphenSpellings(t *testing.T) {
 	}
 }
 
-func TestSecretFields_SensitiveValuesStayRedactedInFormatting(t *testing.T) {
+func TestFieldSet_SensitiveValuesStayRedactedInFormatting(t *testing.T) {
 	l, err := secret.NewLogin(secret.NewString("hunter2"), "")
 	if err != nil {
 		t.Fatal(err)

@@ -4,6 +4,7 @@ package clipboard
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -30,8 +31,10 @@ func TestUnixClipboard_CompareAndClearBySHA256(t *testing.T) {
 		}
 	}
 
+	noEnv := func(string) string { return "" }
+
 	// 1. Unchanged clipboard is cleared.
-	clearFn, err := writeUnixWith("secret-123", true, "darwin", lookPath, run)
+	clearFn, err := writeUnixWith([]byte("secret-123"), true, "darwin", noEnv, lookPath, run)
 	if err != nil {
 		t.Fatalf("writeUnixWith failed: %v", err)
 	}
@@ -44,7 +47,7 @@ func TestUnixClipboard_CompareAndClearBySHA256(t *testing.T) {
 	}
 
 	// 2. Modified clipboard is left untouched.
-	clearFn, err = writeUnixWith("secret-456", true, "darwin", lookPath, run)
+	clearFn, err = writeUnixWith([]byte("secret-456"), true, "darwin", noEnv, lookPath, run)
 	if err != nil {
 		t.Fatalf("writeUnixWith failed: %v", err)
 	}
@@ -61,7 +64,7 @@ func TestUnixClipboard_CompareAndClearBySHA256(t *testing.T) {
 		}
 		return run(c, stdin)
 	}
-	clearFn, err = writeUnixWith("secret-789", true, "darwin", lookPath, failingRun)
+	clearFn, err = writeUnixWith([]byte("secret-789"), true, "darwin", noEnv, lookPath, failingRun)
 	if err != nil {
 		t.Fatalf("writeUnixWith failed: %v", err)
 	}
@@ -80,7 +83,7 @@ func TestUnixClipboard_LinuxBackendsDetachDaemonIO(t *testing.T) {
 				}
 				return "", errors.New("not found")
 			}
-			backend, err := findUnixBackend("linux", lookPath)
+			backend, err := findUnixBackend("linux", func(string) string { return "" }, lookPath)
 			if err != nil {
 				t.Fatalf("findUnixBackend(%s): %v", bin, err)
 			}
@@ -113,5 +116,55 @@ func TestRunUnixCmd_DetachedIODoesNotHangOnForkedChild(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("runUnixCmd hung waiting on forked child stdout/stderr")
+	}
+}
+
+func TestUnixClipboard_DisplayEnvSelectionAndStdoutRedactionOnError(t *testing.T) {
+	allInstalled := func(name string) (string, error) {
+		return "/usr/bin/" + name, nil
+	}
+
+	// On X11 without WAYLAND_DISPLAY, select xclip rather than wl-copy even when wl-copy is installed.
+	x11Backend, err := findUnixBackend("linux", func(k string) string {
+		if k == "DISPLAY" {
+			return ":0"
+		}
+		return ""
+	}, allInstalled)
+	if err != nil {
+		t.Fatalf("findUnixBackend X11: %v", err)
+	}
+	if !strings.HasSuffix(x11Backend.write.bin, "xclip") {
+		t.Fatalf("expected xclip on X11 session, got %q", x11Backend.write.bin)
+	}
+
+	// On Wayland, prefer wl-copy even when DISPLAY is also set (XWayland).
+	wlBackend, err := findUnixBackend("linux", func(k string) string {
+		switch k {
+		case "WAYLAND_DISPLAY":
+			return "wayland-0"
+		case "DISPLAY":
+			return ":0"
+		default:
+			return ""
+		}
+	}, allInstalled)
+	if err != nil {
+		t.Fatalf("findUnixBackend Wayland: %v", err)
+	}
+	if !strings.HasSuffix(wlBackend.write.bin, "wl-copy") {
+		t.Fatalf("expected wl-copy on Wayland session, got %q", wlBackend.write.bin)
+	}
+
+	// Failing non-detached clipboard command must never leak stdout (clipboard secret) into its error message.
+	_, err = runUnixCmd(clipCmd{
+		bin:  "sh",
+		args: []string{"-c", "printf 'TOP-SECRET-CLIPBOARD'; exit 1"},
+	}, nil)
+	if err == nil {
+		t.Fatal("expected error from failing clipboard command")
+	}
+	if strings.Contains(err.Error(), "TOP-SECRET-CLIPBOARD") {
+		t.Fatalf("runUnixCmd leaked stdout secret in error: %v", err)
 	}
 }

@@ -1,9 +1,11 @@
 package cli
 
 import (
-	"bufio"
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"strings"
 	"time"
 
 	"github.com/spf13/pflag"
@@ -71,19 +73,17 @@ func bindSecretFlags(f *pflag.FlagSet, sf *secretFlags, isUpdate bool) {
 // secretInputPlan captures validated Secret input options ready to validate against a concrete Secret Kind
 // and acquire Secret values from files, stdin, interactive prompts, or inline generators.
 type secretInputPlan struct {
-	flags                  secretFlags
-	f                      *pflag.FlagSet
-	isUpdate               bool
-	wantsInteractivePrompt bool
-	wantsStdinSecret       bool
-	hasSecretValueSource   bool
-	hasNotesChange         bool
-	hasAPITokenMetaChange  bool
-	hasSSHMetaChange       bool
-	hasSecretChange        bool
-	masterFromStdin        bool
-	parsedExpiresAt        *time.Time
-	genPolicy              *secret.PasswordPolicy
+	flags                 secretFlags
+	f                     *pflag.FlagSet
+	wantsStdinSecret      bool
+	hasSecretValueSource  bool
+	hasNotesChange        bool
+	hasAPITokenMetaChange bool
+	hasSSHMetaChange      bool
+	hasSecretChange       bool
+	masterFromStdin       bool
+	parsedExpiresAt       *time.Time
+	genPolicy             *secret.PasswordPolicy
 }
 
 // prepareSecretInput validates kind-independent Secret flags before unlocking the Vault.
@@ -98,6 +98,9 @@ func prepareSecretInput(f *pflag.FlagSet, sf secretFlags, now time.Time, isUpdat
 	}
 	if sf.promptPassphrase && sf.passphraseStdin {
 		return secretInputPlan{}, errors.New("flags --prompt-passphrase and --passphrase-stdin are mutually exclusive")
+	}
+	if f.Changed("from-file") && strings.TrimSpace(sf.fromFile) == "" {
+		return secretInputPlan{}, errors.New("flag --from-file cannot be empty")
 	}
 
 	wantsInteractivePrompt := sf.promptPassword || sf.promptSecret
@@ -153,18 +156,16 @@ func prepareSecretInput(f *pflag.FlagSet, sf secretFlags, now time.Time, isUpdat
 	hasSecretChange := sourceModes > 0 || hasNotesChange || hasAPITokenMetaChange || hasSSHMetaChange
 
 	return secretInputPlan{
-		flags:                  sf,
-		f:                      f,
-		isUpdate:               isUpdate,
-		wantsInteractivePrompt: wantsInteractivePrompt,
-		wantsStdinSecret:       wantsStdinSecret,
-		hasSecretValueSource:   sourceModes > 0,
-		hasNotesChange:         hasNotesChange,
-		hasAPITokenMetaChange:  hasAPITokenMetaChange,
-		hasSSHMetaChange:       hasSSHMetaChange,
-		hasSecretChange:        hasSecretChange,
-		masterFromStdin:        sf.masterPasswordStdin || ((sf.generate || sf.fromFile != "") && sf.passwordStdin),
-		parsedExpiresAt:        parsedExpAt,
+		flags:                 sf,
+		f:                     f,
+		wantsStdinSecret:      wantsStdinSecret,
+		hasSecretValueSource:  sourceModes > 0,
+		hasNotesChange:        hasNotesChange,
+		hasAPITokenMetaChange: hasAPITokenMetaChange,
+		hasSSHMetaChange:      hasSSHMetaChange,
+		hasSecretChange:       hasSecretChange,
+		masterFromStdin:       sf.masterPasswordStdin || ((sf.generate || sf.fromFile != "") && sf.passwordStdin),
+		parsedExpiresAt:       parsedExpAt,
 	}, nil
 }
 
@@ -228,90 +229,65 @@ func (p *secretInputPlan) validateForKind(kind secret.Kind, now time.Time) error
 
 // acquireAddSecret acquires the required Secret input for `nook add` across all four Secret kinds.
 // Callers must invoke the returned cleanup function to zero temporary buffers.
-func (p *secretInputPlan) acquireAddSecret(kind secret.Kind, stdinBuf *bufio.Reader, prompter SecretPrompter) (app.AddSecretInput, func(), error) {
-	var cleanups []func()
-	cleanup := func() {
-		for _, fn := range cleanups {
-			fn()
-		}
-	}
-	onErr := func(err error) (app.AddSecretInput, func(), error) {
-		cleanup()
-		return nil, func() {}, err
-	}
-
+func (p *secretInputPlan) acquireAddSecret(ctx context.Context, kind secret.Kind, stdin io.Reader, prompter SecretPrompter) (app.AddSecretInput, func(), error) {
 	switch kind {
 	case secret.KindLogin:
-		pwSource, pwCleanup, err := p.acquireLoginPassword(stdinBuf, prompter, "Enter Login Password: ")
+		pwSource, cleanup, err := p.acquireLoginPassword(ctx, stdin, prompter, "Enter Login Password: ")
 		if err != nil {
-			return onErr(err)
+			return nil, func() {}, err
 		}
-		cleanups = append(cleanups, pwCleanup)
 		return &app.AddLoginInput{
 			Notes:    p.flags.notes,
 			Password: pwSource,
 		}, cleanup, nil
 
 	case secret.KindSecureNote:
-		content, err := p.acquireMultiLineValue(stdinBuf, prompter, multiLineNotePrompt)
+		content, err := p.acquireMultiLineValue(ctx, stdin, prompter, multiLineNotePrompt)
 		if err != nil {
-			return onErr(err)
+			return nil, func() {}, err
 		}
-		cleanups = append(cleanups, content.Zero)
 		return &app.AddSecureNoteInput{
 			Content: content,
-		}, cleanup, nil
+		}, content.Zero, nil
 
 	case secret.KindAPIToken:
 		tok, err := p.acquireSingleLineValue(
-			stdinBuf,
+			ctx,
+			stdin,
 			prompter,
 			"Enter API Token: ",
 			"interactive secret prompter is not configured; use --secret-stdin or --password-stdin",
 		)
 		if err != nil {
-			return onErr(err)
+			return nil, func() {}, err
 		}
-		cleanups = append(cleanups, tok.Zero)
 		return &app.AddAPITokenInput{
 			Token:     tok,
 			Scopes:    p.flags.scopes,
 			ExpiresAt: p.parsedExpiresAt,
 			Notes:     p.flags.notes,
-		}, cleanup, nil
+		}, tok.Zero, nil
 
 	case secret.KindSSHKey:
-		src, srcCleanup, err := p.acquireSSHKeySource(stdinBuf, prompter)
+		src, cleanup, err := p.acquireSSHKeySource(ctx, stdin, prompter)
 		if err != nil {
-			return onErr(err)
+			return nil, func() {}, err
 		}
-		cleanups = append(cleanups, srcCleanup)
 		return &app.AddSSHKeyInput{
 			Source: src,
 			Notes:  p.flags.notes,
 		}, cleanup, nil
 
 	default:
-		return onErr(fmt.Errorf("%w: %q", secret.ErrUnsupportedKind, kind))
+		return nil, func() {}, fmt.Errorf("%w: %q", secret.ErrUnsupportedKind, kind)
 	}
 }
 
 // acquireUpdateSecret acquires optional partial Secret modifications for `nook update` across all four Secret kinds.
 // Returns (nil, noop, nil) when only Entry Metadata is being updated.
-func (p *secretInputPlan) acquireUpdateSecret(kind secret.Kind, stdinBuf *bufio.Reader, prompter SecretPrompter) (app.UpdateSecretInput, func(), error) {
+func (p *secretInputPlan) acquireUpdateSecret(ctx context.Context, kind secret.Kind, stdin io.Reader, prompter SecretPrompter) (app.UpdateSecretInput, func(), error) {
 	if !p.hasSecretChange {
 		return nil, func() {}, nil
-	}
-
-	var cleanups []func()
-	cleanup := func() {
-		for _, fn := range cleanups {
-			fn()
-		}
-	}
-	onErr := func(err error) (app.UpdateSecretInput, func(), error) {
-		cleanup()
-		return nil, func() {}, err
 	}
 
 	switch kind {
@@ -320,85 +296,86 @@ func (p *secretInputPlan) acquireUpdateSecret(kind secret.Kind, stdinBuf *bufio.
 		if p.hasNotesChange {
 			loginIn.Notes = new(p.flags.notes)
 		}
+		cleanup := func() {}
 		if p.hasSecretValueSource {
-			pwSource, pwCleanup, err := p.acquireLoginPassword(stdinBuf, prompter, "Enter New Login Password: ")
+			pwSource, pwCleanup, err := p.acquireLoginPassword(ctx, stdin, prompter, "Enter New Login Password: ")
 			if err != nil {
-				return onErr(err)
+				return nil, func() {}, err
 			}
-			cleanups = append(cleanups, pwCleanup)
+			cleanup = pwCleanup
 			loginIn.NewPassword = pwSource
 		}
 		return loginIn, cleanup, nil
 
 	case secret.KindSecureNote:
-		if !p.hasSecretValueSource {
-			return nil, cleanup, nil
-		}
-		content, err := p.acquireMultiLineValue(stdinBuf, prompter, multiLineNotePrompt)
+		content, err := p.acquireMultiLineValue(ctx, stdin, prompter, multiLineNotePrompt)
 		if err != nil {
-			return onErr(err)
+			return nil, func() {}, err
 		}
-		cleanups = append(cleanups, content.Zero)
-		return &app.UpdateSecureNoteInput{
-			NewContent: content,
-		}, cleanup, nil
+		return app.SecretChange{
+			Change: secret.SecureNoteChange{NewContent: content},
+		}, content.Zero, nil
 
 	case secret.KindAPIToken:
-		tokIn := &app.UpdateAPITokenInput{}
+		tokChange := secret.APITokenChange{}
 		if p.f.Changed("scope") {
-			tokIn.Scopes = new(append([]string(nil), p.flags.scopes...))
+			tokChange.Scopes = new(append([]string(nil), p.flags.scopes...))
 		} else if p.flags.clearScopes {
-			tokIn.Scopes = new([]string{})
+			tokChange.Scopes = new([]string{})
 		}
 		if p.parsedExpiresAt != nil {
-			tokIn.ExpiresAt = p.parsedExpiresAt
+			tokChange.ExpiresAt = p.parsedExpiresAt
 		} else if p.flags.clearExpires {
-			tokIn.ClearExpiresAt = true
+			tokChange.ClearExpiresAt = true
 		}
 		if p.hasNotesChange {
-			tokIn.Notes = new(p.flags.notes)
+			tokChange.Notes = new(p.flags.notes)
 		}
+		cleanup := func() {}
 		if p.hasSecretValueSource {
 			tok, err := p.acquireSingleLineValue(
-				stdinBuf,
+				ctx,
+				stdin,
 				prompter,
 				"Enter New API Token: ",
 				"interactive secret prompter is not configured; use --secret-stdin or --password-stdin",
 			)
 			if err != nil {
-				return onErr(err)
+				return nil, func() {}, err
 			}
-			cleanups = append(cleanups, tok.Zero)
-			tokIn.NewToken = tok
+			cleanup = tok.Zero
+			tokChange.NewToken = tok
 		}
-		return tokIn, cleanup, nil
+		return app.SecretChange{Change: tokChange}, cleanup, nil
 
 	case secret.KindSSHKey:
 		sshIn := &app.UpdateSSHKeyInput{}
 		if p.hasNotesChange {
 			sshIn.Notes = new(p.flags.notes)
 		}
+		cleanup := func() {}
 		if p.hasSecretValueSource {
-			src, srcCleanup, err := p.acquireSSHKeySource(stdinBuf, prompter)
+			src, srcCleanup, err := p.acquireSSHKeySource(ctx, stdin, prompter)
 			if err != nil {
-				return onErr(err)
+				return nil, func() {}, err
 			}
-			cleanups = append(cleanups, srcCleanup)
+			cleanup = srcCleanup
 			sshIn.NewKey = src
 		}
 		return sshIn, cleanup, nil
 
 	default:
-		return onErr(fmt.Errorf("%w: %q", secret.ErrUnsupportedKind, kind))
+		return nil, func() {}, fmt.Errorf("%w: %q", secret.ErrUnsupportedKind, kind)
 	}
 }
 
-func (p *secretInputPlan) acquireLoginPassword(stdinBuf *bufio.Reader, prompter SecretPrompter, promptLabel string) (app.LoginPasswordSource, func(), error) {
+func (p *secretInputPlan) acquireLoginPassword(ctx context.Context, stdin io.Reader, prompter SecretPrompter, promptLabel string) (app.LoginPasswordSource, func(), error) {
 	if p.flags.generate {
 		return app.GeneratedPassword{Policy: *p.genPolicy}, func() {}, nil
 	}
 	pw, err := p.acquireSingleLineValue(
-		stdinBuf,
+		ctx,
+		stdin,
 		prompter,
 		promptLabel,
 		"interactive secret prompter is not configured; use --password-stdin, --secret-stdin, or --generate",
@@ -409,39 +386,39 @@ func (p *secretInputPlan) acquireLoginPassword(stdinBuf *bufio.Reader, prompter 
 	return app.ExplicitPassword{Value: pw}, pw.Zero, nil
 }
 
-func (p *secretInputPlan) acquireSingleLineValue(stdinBuf *bufio.Reader, prompter SecretPrompter, promptLabel, missingPrompterMsg string) (*secret.Bytes, error) {
+func (p *secretInputPlan) acquireSingleLineValue(ctx context.Context, stdin io.Reader, prompter SecretPrompter, promptLabel, missingPrompterMsg string) (*secret.Bytes, error) {
 	if p.wantsStdinSecret {
-		return readSecretLineBuffered(stdinBuf)
+		return readSecretLine(stdin)
 	}
 	if prompter == nil {
 		return nil, errors.New(missingPrompterMsg)
 	}
-	return prompter.PromptSecret(promptLabel)
+	return prompter.PromptSecret(ctx, promptLabel)
 }
 
-func (p *secretInputPlan) acquireMultiLineValue(stdinBuf *bufio.Reader, prompter SecretPrompter, promptLabel string) (*secret.Bytes, error) {
+func (p *secretInputPlan) acquireMultiLineValue(ctx context.Context, stdin io.Reader, prompter SecretPrompter, promptLabel string) (*secret.Bytes, error) {
 	switch {
 	case p.flags.fromFile != "":
 		return readSecretFile(p.flags.fromFile)
 	case p.wantsStdinSecret:
-		return readSecretUntilEOFBuffered(stdinBuf)
+		return readSecretUntilEOF(stdin)
 	default:
-		return promptMultiLineSecret(prompter, promptLabel)
+		return promptMultiLineSecret(ctx, prompter, promptLabel)
 	}
 }
 
-func (p *secretInputPlan) acquireSSHKeySource(stdinBuf *bufio.Reader, prompter SecretPrompter) (app.SSHKeySource, func(), error) {
+func (p *secretInputPlan) acquireSSHKeySource(ctx context.Context, stdin io.Reader, prompter SecretPrompter) (app.SSHKeySource, func(), error) {
 	var (
 		sshPass *secret.Bytes
 		err     error
 	)
 	if p.flags.passphraseStdin {
-		sshPass, err = readSecretLineBuffered(stdinBuf)
+		sshPass, err = readSecretLine(stdin)
 	} else if p.flags.promptPassphrase {
 		if prompter == nil {
 			return nil, func() {}, errors.New("interactive secret prompter is not configured; use --passphrase-stdin")
 		}
-		sshPass, err = prompter.PromptSecret(sshPassphrasePrompt)
+		sshPass, err = prompter.PromptSecret(ctx, sshPassphrasePrompt)
 	}
 	if err != nil {
 		return nil, func() {}, err
@@ -451,16 +428,16 @@ func (p *secretInputPlan) acquireSSHKeySource(stdinBuf *bufio.Reader, prompter S
 		return app.GenerateSSHKey{Comment: p.flags.comment, Passphrase: sshPass}, sshPass.Zero, nil
 	}
 
-	pemBytes, err := p.acquireMultiLineValue(stdinBuf, prompter, multiLineSSHKeyPrompt)
+	pemBytes, err := p.acquireMultiLineValue(ctx, stdin, prompter, multiLineSSHKeyPrompt)
 	if err != nil {
 		sshPass.Zero()
 		return nil, func() {}, err
 	}
 
 	var requestPass func() (*secret.Bytes, error)
-	if sshPass == nil && !p.flags.passphraseStdin && !p.flags.promptPassphrase && prompter != nil {
+	if !p.flags.passphraseStdin && !p.flags.promptPassphrase && prompter != nil {
 		requestPass = func() (*secret.Bytes, error) {
-			return prompter.PromptSecret(sshPassphrasePrompt)
+			return prompter.PromptSecret(ctx, sshPassphrasePrompt)
 		}
 	}
 

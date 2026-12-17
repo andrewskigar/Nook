@@ -98,7 +98,7 @@ func decodeSecretShape(kind secret.Kind, data []byte) (secret.Value, error) {
 	switch kind {
 	case secret.KindLogin:
 		var p loginJSON
-		if err := jsonv2.Unmarshal(data, &p); err != nil {
+		if err := jsonv2.Unmarshal(data, &p, v1StrictUnmarshalOpts); err != nil {
 			p.zero()
 			return nil, fmt.Errorf("decode login secret: %w", err)
 		}
@@ -120,7 +120,7 @@ func decodeSecretShape(kind secret.Kind, data []byte) (secret.Value, error) {
 		return login, nil
 	case secret.KindSecureNote:
 		var p secureNoteJSON
-		if err := jsonv2.Unmarshal(data, &p); err != nil {
+		if err := jsonv2.Unmarshal(data, &p, v1StrictUnmarshalOpts); err != nil {
 			p.Content.zero()
 			return nil, fmt.Errorf("decode secure note secret: %w", err)
 		}
@@ -132,7 +132,7 @@ func decodeSecretShape(kind secret.Kind, data []byte) (secret.Value, error) {
 		return note, nil
 	case secret.KindAPIToken:
 		var p apiTokenJSON
-		if err := jsonv2.Unmarshal(data, &p); err != nil {
+		if err := jsonv2.Unmarshal(data, &p, v1StrictUnmarshalOpts); err != nil {
 			p.zero()
 			return nil, fmt.Errorf("decode api token secret: %w", err)
 		}
@@ -154,7 +154,7 @@ func decodeSecretShape(kind secret.Kind, data []byte) (secret.Value, error) {
 		return tok, nil
 	case secret.KindSSHKey:
 		var p sshKeyJSON
-		if err := jsonv2.Unmarshal(data, &p); err != nil {
+		if err := jsonv2.Unmarshal(data, &p, v1StrictUnmarshalOpts); err != nil {
 			p.PrivateKey.zero()
 			p.Passphrase.zero()
 			return nil, fmt.Errorf("decode ssh key secret: %w", err)

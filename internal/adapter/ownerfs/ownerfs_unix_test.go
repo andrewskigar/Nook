@@ -43,6 +43,14 @@ func TestUnix_OwnerOnlyModesArePinnedRegardlessOfUmask(t *testing.T) {
 			if info, err := os.Stat(nestedDir); err != nil || info.Mode().Perm() != 0o700 {
 				t.Fatalf("umask %#o: EnsureDirAll leaf mode = %#o (err=%v), want 0700", umask, info.Mode().Perm(), err)
 			}
+
+			trailingDir := filepath.Join(base, "nested2", "trailing-leaf")
+			if created, err := ownerfs.EnsureDirAll(trailingDir + "/"); err != nil || !created {
+				t.Fatalf("EnsureDirAll (trailing slash) = %v, %v; want true, nil", created, err)
+			}
+			if info, err := os.Stat(trailingDir); err != nil || info.Mode().Perm() != 0o700 {
+				t.Fatalf("umask %#o: EnsureDirAll trailing leaf mode = %#o (err=%v), want 0700", umask, info.Mode().Perm(), err)
+			}
 		}()
 	}
 }

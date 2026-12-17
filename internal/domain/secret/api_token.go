@@ -25,8 +25,7 @@ type APIToken struct {
 func NewAPIToken(token *Bytes, scopes []string, expiresAt *time.Time, notes string) (*APIToken, error) {
 	var expUTC *time.Time
 	if expiresAt != nil {
-		u := expiresAt.UTC()
-		expUTC = &u
+		expUTC = new(expiresAt.UTC())
 	}
 	t := &APIToken{
 		Token:     token,
@@ -51,7 +50,7 @@ func (t *APIToken) Validate() error {
 	if t == nil || t.Token == nil || t.Token.Len() == 0 {
 		return ErrEmptyAPIToken
 	}
-	return ValidateRotationHistory(t.History)
+	return validateRotationHistory(t.History)
 }
 
 // IsExpired reports whether now is at or past the token's advisory expiration timestamp.
@@ -69,7 +68,7 @@ func (t *APIToken) RotateToken(newToken *Bytes, rotatedAt time.Time) (bool, erro
 		newToken.Zero()
 		return false, errors.New("api token secret is nil")
 	}
-	nextTok, nextHist, rotated, err := RotateCredential(t.Token, t.History, newToken, rotatedAt, ErrEmptyAPIToken)
+	nextTok, nextHist, rotated, err := rotateCredential(t.Token, t.History, newToken, rotatedAt, ErrEmptyAPIToken)
 	if err != nil {
 		return false, err
 	}
@@ -84,7 +83,7 @@ func (t *APIToken) Zero() {
 		return
 	}
 	t.Token.Zero()
-	ZeroRotationHistory(t.History)
+	zeroRotationHistory(t.History)
 }
 
 // NormalizeScopes trims whitespace, omits empty values, and deduplicates scopes while preserving exact casing and first-seen order.
@@ -137,6 +136,10 @@ func (c APITokenChange) applyTo(v Value, at time.Time) error {
 	if !ok {
 		return rejectMismatch(c, v)
 	}
+	if t == nil {
+		c.Zero()
+		return errors.New("api token secret is nil")
+	}
 	if c.ExpiresAt != nil && c.ClearExpiresAt {
 		c.Zero()
 		return ErrConflictingAPITokenExpiry
@@ -153,8 +156,7 @@ func (c APITokenChange) applyTo(v Value, at time.Time) error {
 	if c.ClearExpiresAt {
 		t.ExpiresAt = nil
 	} else if c.ExpiresAt != nil {
-		u := c.ExpiresAt.UTC()
-		t.ExpiresAt = &u
+		t.ExpiresAt = new(c.ExpiresAt.UTC())
 	}
 	if c.Scopes != nil {
 		t.Scopes = NormalizeScopes(*c.Scopes)
@@ -167,8 +169,8 @@ func (c APITokenChange) applyTo(v Value, at time.Time) error {
 
 // Fields lists the API Token's Secret Fields as of at; its token is the Primary Field and keeps Rotation History,
 // and expires_at is marked Expired when the token had expired at that moment.
-func (t *APIToken) Fields(at time.Time) SecretFields {
-	return SecretFields{
+func (t *APIToken) Fields(at time.Time) FieldSet {
+	return FieldSet{
 		Fields: []Field{
 			sensitiveField("token", "Token", t.Token),
 			{Name: "scopes", Label: "Scopes", Kind: FieldList, List: t.Scopes},

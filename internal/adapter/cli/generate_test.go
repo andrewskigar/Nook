@@ -19,8 +19,8 @@ type fakeClipboard struct {
 	cleared     bool
 }
 
-func (f *fakeClipboard) Write(text string, sensitive bool) (func() (bool, error), error) {
-	f.copied = text
+func (f *fakeClipboard) Write(value []byte, sensitive bool) (func() (bool, error), error) {
+	f.copied = string(value)
 	f.sensitive = sensitive
 	f.seq++
 	writtenSeq := f.seq

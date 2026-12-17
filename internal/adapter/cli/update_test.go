@@ -151,7 +151,7 @@ type callbackPrompter struct {
 	onPrompt func()
 }
 
-func (p *callbackPrompter) PromptSecret(string) (*secret.Bytes, error) {
+func (p *callbackPrompter) PromptSecret(context.Context, string) (*secret.Bytes, error) {
 	if p.onPrompt != nil {
 		p.onPrompt()
 	}

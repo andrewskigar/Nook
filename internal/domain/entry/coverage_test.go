@@ -107,12 +107,16 @@ func TestRehydrate_ValidatesMetadataSecretAndKindMatch(t *testing.T) {
 	}
 	badMeta := meta
 	badMeta.Title = ""
-	login, _ := secret.NewLogin(secret.NewString("pw"), "")
-	defer login.Zero()
-	if _, err := entry.Rehydrate(badMeta, login); !errors.Is(err, entry.ErrEmptyTitle) {
+	badLogin, _ := secret.NewLogin(secret.NewString("pw"), "")
+	if _, err := entry.Rehydrate(badMeta, badLogin); !errors.Is(err, entry.ErrEmptyTitle) {
 		t.Fatalf("invalid metadata: err = %v, want ErrEmptyTitle", err)
 	}
+	if !badLogin.Password.IsZeroed() {
+		t.Fatal("expected failed Rehydrate to wipe sec")
+	}
 
+	login, _ := secret.NewLogin(secret.NewString("pw"), "")
+	defer login.Zero()
 	rehydrated, err := entry.Rehydrate(meta, login)
 	if err != nil {
 		t.Fatalf("valid Rehydrate: %v", err)
