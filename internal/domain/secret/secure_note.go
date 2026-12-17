@@ -39,6 +39,9 @@ func (n *SecureNote) Validate() error {
 	return nil
 }
 
+// CheckSize reports whether the content fits TextLimit.
+func (n *SecureNote) CheckSize() error { return TextLimit.Check(n.Content) }
+
 // ReplaceContent overwrites the Secure Note content in place and immediately zeroes the replaced buffer without retaining Rotation History.
 func (n *SecureNote) ReplaceContent(newContent *Bytes) error {
 	if n == nil {
@@ -79,6 +82,8 @@ func (c SecureNoteChange) IsEmpty() bool { return c.NewContent == nil }
 
 // Zero wipes the replacement content buffer.
 func (c SecureNoteChange) Zero() { c.NewContent.Zero() }
+
+func (c SecureNoteChange) checkSize() error { return TextLimit.Check(c.NewContent) }
 
 func (c SecureNoteChange) applyTo(v Value, _ time.Time) error {
 	n, ok := v.(*SecureNote)

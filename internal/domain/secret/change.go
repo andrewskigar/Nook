@@ -18,6 +18,8 @@ type Change interface {
 	IsEmpty() bool
 	// Zero wipes the change's buffers.
 	Zero()
+	// checkSize reports whether the new credential, if any, fits its SizeLimit.
+	checkSize() error
 	applyTo(v Value, at time.Time) error
 }
 
@@ -33,6 +35,10 @@ func Apply(v Value, c Change, at time.Time) error {
 	}
 	if c.Kind() != v.Kind() {
 		return rejectMismatch(c, v)
+	}
+	if err := c.checkSize(); err != nil {
+		c.Zero()
+		return err
 	}
 	return c.applyTo(v, at)
 }

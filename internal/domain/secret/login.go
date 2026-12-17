@@ -41,6 +41,9 @@ func (l *Login) Validate() error {
 	return validateRotationHistory(l.History)
 }
 
+// CheckSize reports whether the password fits LineLimit.
+func (l *Login) CheckSize() error { return LineLimit.Check(l.Password) }
+
 // RotatePassword replaces the Login password when distinct, prepending the prior password into Rotation History (capped at 5) and zeroing evicted secrets.
 func (l *Login) RotatePassword(newPassword *Bytes, rotatedAt time.Time) error {
 	if l == nil {
@@ -79,6 +82,8 @@ func (c LoginChange) IsEmpty() bool { return c.NewPassword == nil && c.Notes == 
 
 // Zero wipes the new password buffer.
 func (c LoginChange) Zero() { c.NewPassword.Zero() }
+
+func (c LoginChange) checkSize() error { return LineLimit.Check(c.NewPassword) }
 
 func (c LoginChange) applyTo(v Value, at time.Time) error {
 	l, ok := v.(*Login)

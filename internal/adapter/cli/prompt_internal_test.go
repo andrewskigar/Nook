@@ -36,39 +36,39 @@ func TestReadSecretLine_NoReadAheadAndEnforcesSizeCap(t *testing.T) {
 	}
 
 	// Exact limit + CRLF succeeds.
-	exact := strings.Repeat("a", maxSecretLineBytes) + "\r\n"
+	exact := strings.Repeat("a", int(secret.LineLimit)) + "\r\n"
 	gotExact, err := readSecretLine(strings.NewReader(exact))
 	if err != nil {
-		t.Fatalf("exact maxSecretLineBytes failed: %v", err)
+		t.Fatalf("exact int(secret.LineLimit) failed: %v", err)
 	}
-	if gotExact.Len() != maxSecretLineBytes {
-		t.Fatalf("gotExact.Len() = %d, want %d", gotExact.Len(), maxSecretLineBytes)
+	if gotExact.Len() != int(secret.LineLimit) {
+		t.Fatalf("gotExact.Len() = %d, want %d", gotExact.Len(), int(secret.LineLimit))
 	}
 	gotExact.Zero()
 
-	// Exceeding maxSecretLineBytes fails cleanly with errSecretInputTooLarge.
-	over := strings.Repeat("b", maxSecretLineBytes+1) + "\n"
-	if _, err := readSecretLine(strings.NewReader(over)); !errors.Is(err, errSecretInputTooLarge) {
-		t.Fatalf("oversized line err = %v, want errSecretInputTooLarge", err)
+	// Exceeding int(secret.LineLimit) fails cleanly with secret.ErrTooLarge.
+	over := strings.Repeat("b", int(secret.LineLimit)+1) + "\n"
+	if _, err := readSecretLine(strings.NewReader(over)); !errors.Is(err, secret.ErrTooLarge) {
+		t.Fatalf("oversized line err = %v, want secret.ErrTooLarge", err)
 	}
 }
 
 func TestReadSecretMultiLineAndFile_EnforceSizeCapAndRejectDir(t *testing.T) {
 	// Exact multi-line cap + LF succeeds.
-	exact := strings.Repeat("x", maxMultiLineSecretBytes) + "\n"
+	exact := strings.Repeat("x", int(secret.TextLimit)) + "\n"
 	got, err := readSecretUntilEOF(strings.NewReader(exact))
 	if err != nil {
-		t.Fatalf("exact maxMultiLineSecretBytes failed: %v", err)
+		t.Fatalf("exact int(secret.TextLimit) failed: %v", err)
 	}
-	if got.Len() != maxMultiLineSecretBytes {
-		t.Fatalf("got.Len() = %d, want %d", got.Len(), maxMultiLineSecretBytes)
+	if got.Len() != int(secret.TextLimit) {
+		t.Fatalf("got.Len() = %d, want %d", got.Len(), int(secret.TextLimit))
 	}
 	got.Zero()
 
-	// Exceeding multi-line cap fails with errSecretInputTooLarge.
-	over := strings.Repeat("y", maxMultiLineSecretBytes+1)
-	if _, err := readSecretUntilEOF(strings.NewReader(over)); !errors.Is(err, errSecretInputTooLarge) {
-		t.Fatalf("oversized multi-line err = %v, want errSecretInputTooLarge", err)
+	// Exceeding multi-line cap fails with secret.ErrTooLarge.
+	over := strings.Repeat("y", int(secret.TextLimit)+1)
+	if _, err := readSecretUntilEOF(strings.NewReader(over)); !errors.Is(err, secret.ErrTooLarge) {
+		t.Fatalf("oversized multi-line err = %v, want secret.ErrTooLarge", err)
 	}
 
 	dir := t.TempDir()
@@ -77,11 +77,11 @@ func TestReadSecretMultiLineAndFile_EnforceSizeCapAndRejectDir(t *testing.T) {
 	}
 
 	bigPath := filepath.Join(dir, "huge.bin")
-	if err := os.WriteFile(bigPath, make([]byte, maxMultiLineSecretBytes+3), 0o600); err != nil {
+	if err := os.WriteFile(bigPath, make([]byte, int(secret.TextLimit)+3), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readSecretFile(bigPath); !errors.Is(err, errSecretInputTooLarge) {
-		t.Fatalf("oversized secret file err = %v, want errSecretInputTooLarge", err)
+	if _, err := readSecretFile(bigPath); !errors.Is(err, secret.ErrTooLarge) {
+		t.Fatalf("oversized secret file err = %v, want secret.ErrTooLarge", err)
 	}
 }
 
@@ -98,8 +98,8 @@ func TestPromptYesNo_NoReadAheadAndEnforcesSizeCap(t *testing.T) {
 	}
 
 	over := strings.Repeat("y", maxConfirmLineBytes+1) + "\n"
-	if _, err := promptYesNo(&errOut, strings.NewReader(over), "Continue? "); !errors.Is(err, errSecretInputTooLarge) {
-		t.Fatalf("oversized confirmation err = %v, want errSecretInputTooLarge", err)
+	if _, err := promptYesNo(&errOut, strings.NewReader(over), "Continue? "); !errors.Is(err, secret.ErrTooLarge) {
+		t.Fatalf("oversized confirmation err = %v, want secret.ErrTooLarge", err)
 	}
 }
 

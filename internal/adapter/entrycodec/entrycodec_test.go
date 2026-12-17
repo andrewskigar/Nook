@@ -200,6 +200,7 @@ type stubUnsupportedSecret struct{}
 func (stubUnsupportedSecret) Kind() secret.Kind                { return secret.Kind("custom") }
 func (stubUnsupportedSecret) Validate() error                  { return nil }
 func (stubUnsupportedSecret) Zero()                            {}
+func (stubUnsupportedSecret) CheckSize() error                 { return nil }
 func (stubUnsupportedSecret) Fields(time.Time) secret.FieldSet { return secret.FieldSet{} }
 
 func TestDecode_EdgeCasesForMetadataAndAllSecretKinds(t *testing.T) {
