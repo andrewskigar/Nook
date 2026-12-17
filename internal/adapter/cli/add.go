@@ -62,11 +62,8 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				}
 				title = strings.TrimSpace(args[0])
 			}
-			if title == "" {
-				return entry.ErrEmptyTitle
-			}
-			if kind == secret.KindSecureNote && (strings.TrimSpace(flags.username) != "" || strings.TrimSpace(flags.primaryURL) != "") {
-				return entry.ErrSecureNoteDisallowsCredentialMetadata
+			if err := entry.ValidateDetails(kind, title, flags.username, flags.primaryURL); err != nil {
+				return err
 			}
 
 			now := deps.Clock.Now()
