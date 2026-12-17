@@ -40,9 +40,14 @@ func (s *VaultSession) read[T any](ctx context.Context, fn func(r vaultReader) (
 	return s.unlocked().read(ctx, fn)
 }
 
+// write runs fn in a write scope on the session's Vault. A nil session reports an error without running fn.
+func (s *VaultSession) write[T any](ctx context.Context, fn func(w vaultWriter) (T, error)) (T, error) {
+	return s.unlocked().write(ctx, fn)
+}
+
 // resolveReadable resolves selector against Entry Metadata only (no Secret is decrypted)
 // and enforces the secret-readability rule (Active and Archived allowed, Trashed rejected).
-func resolveReadable(ctx context.Context, r vaultReader, selector string) (entry.Metadata, error) {
+func resolveReadable(ctx context.Context, r entryReader, selector string) (entry.Metadata, error) {
 	metas, err := r.ListMetadata(ctx)
 	if err != nil {
 		return entry.Metadata{}, err

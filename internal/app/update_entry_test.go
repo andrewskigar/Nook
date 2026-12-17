@@ -124,7 +124,7 @@ func TestUpdateEntry_PartialUpdatesFivePasswordHistoryCapAndActiveOnlyGuard(t *t
 	}
 
 	// 4. Non-Active Entry persisted in Vault must reject UpdateEntry and ResolveActiveEntry with ErrEntryNotActive.
-	if _, err := sess.ArchiveEntry(ctx, added.ID.String()); err != nil {
+	if _, err := sess.ArchiveEntry(ctx, app.TransitionEntryInput{Selector: added.ID.String()}); err != nil {
 		t.Fatalf("ArchiveEntry: %v", err)
 	}
 	if _, err := sess.ResolveActiveEntry(ctx, added.ID.String()); !errors.Is(err, entry.ErrEntryNotActive) {

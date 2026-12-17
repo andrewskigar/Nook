@@ -23,7 +23,7 @@ func TestLifecycleActions_FullMatrixAcrossGetListUpdateAndPurge(t *testing.T) {
 
 	// 1. Archive Alpha: omitted from default list, shown in StatusArchived, readable via GetEntry, blocked from UpdateEntry and PurgeEntries.
 	h.clock.now = t0.Add(5 * time.Minute)
-	archMeta, err := sess.ArchiveEntry(ctx, "Alpha")
+	archMeta, err := sess.ArchiveEntry(ctx, app.TransitionEntryInput{Selector: "Alpha"})
 	if err != nil || archMeta.Status != entry.StatusArchived {
 		t.Fatalf("ArchiveEntry Alpha failed: meta=%+v err=%v", archMeta, err)
 	}
@@ -44,13 +44,13 @@ func TestLifecycleActions_FullMatrixAcrossGetListUpdateAndPurge(t *testing.T) {
 
 	// 2. Trash Beta (Active -> Trashed) and Gamma (Active -> Archived -> Trashed).
 	h.clock.now = t0.Add(10 * time.Minute)
-	if _, err := sess.TrashEntry(ctx, "Beta"); err != nil {
+	if _, err := sess.TrashEntry(ctx, app.TransitionEntryInput{Selector: "Beta"}); err != nil {
 		t.Fatalf("TrashEntry Beta failed: %v", err)
 	}
-	if _, err := sess.ArchiveEntry(ctx, "Gamma"); err != nil {
+	if _, err := sess.ArchiveEntry(ctx, app.TransitionEntryInput{Selector: "Gamma"}); err != nil {
 		t.Fatalf("ArchiveEntry Gamma failed: %v", err)
 	}
-	if _, err := sess.TrashEntry(ctx, "Gamma"); err != nil {
+	if _, err := sess.TrashEntry(ctx, app.TransitionEntryInput{Selector: "Gamma"}); err != nil {
 		t.Fatalf("TrashEntry Archived Gamma failed: %v", err)
 	}
 
@@ -61,7 +61,7 @@ func TestLifecycleActions_FullMatrixAcrossGetListUpdateAndPurge(t *testing.T) {
 	if _, err := sess.UpdateEntry(ctx, app.UpdateEntryInput{Selector: "Beta", Username: &newUser}); !errors.Is(err, entry.ErrEntryNotActive) {
 		t.Fatalf("expected ErrEntryNotActive on UpdateEntry for Trashed Beta, got %v", err)
 	}
-	if _, err := sess.ArchiveEntry(ctx, "Beta"); !errors.Is(err, entry.ErrEntryTrashed) {
+	if _, err := sess.ArchiveEntry(ctx, app.TransitionEntryInput{Selector: "Beta"}); !errors.Is(err, entry.ErrEntryTrashed) {
 		t.Fatalf("expected ErrEntryTrashed on ArchiveEntry for Trashed Beta, got %v", err)
 	}
 
@@ -81,10 +81,10 @@ func TestLifecycleActions_FullMatrixAcrossGetListUpdateAndPurge(t *testing.T) {
 
 	// 3. Restore Alpha (Archived -> Active) and Beta (Trashed -> Active), then verify GetEntry & UpdateEntry work again.
 	h.clock.now = t0.Add(15 * time.Minute)
-	if _, err := sess.RestoreEntry(ctx, "Alpha"); err != nil {
+	if _, err := sess.RestoreEntry(ctx, app.TransitionEntryInput{Selector: "Alpha"}); err != nil {
 		t.Fatalf("RestoreEntry Alpha failed: %v", err)
 	}
-	if _, err := sess.RestoreEntry(ctx, "Beta"); err != nil {
+	if _, err := sess.RestoreEntry(ctx, app.TransitionEntryInput{Selector: "Beta"}); err != nil {
 		t.Fatalf("RestoreEntry Beta failed: %v", err)
 	}
 	restoredUser := "beta-restored"

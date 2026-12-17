@@ -142,7 +142,7 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 	got2.Zero()
 
 	// Lifecycle: Archive (readable, not mutable) -> Trashed (GetEntry blocked) -> Restore -> Trash -> Purge.
-	if _, err := sess.ArchiveEntry(ctx, "Updated Recovery Codes"); err != nil {
+	if _, err := sess.ArchiveEntry(ctx, app.TransitionEntryInput{Selector: "Updated Recovery Codes"}); err != nil {
 		t.Fatalf("ArchiveEntry failed: %v", err)
 	}
 	if gotArch, err := sess.GetEntry(ctx, "Updated Recovery Codes"); err != nil {
@@ -150,16 +150,16 @@ func TestSecureNoteActions_AddGetUpdateListLifecycleAndSQLiteOpacity(t *testing.
 	} else {
 		gotArch.Zero()
 	}
-	if _, err := sess.TrashEntry(ctx, "Updated Recovery Codes"); err != nil {
+	if _, err := sess.TrashEntry(ctx, app.TransitionEntryInput{Selector: "Updated Recovery Codes"}); err != nil {
 		t.Fatalf("TrashEntry failed: %v", err)
 	}
 	if _, err := sess.GetEntry(ctx, "Updated Recovery Codes"); !errors.Is(err, entry.ErrEntryTrashed) {
 		t.Fatalf("expected ErrEntryTrashed on GetEntry while Trashed, got %v", err)
 	}
-	if _, err := sess.RestoreEntry(ctx, "Updated Recovery Codes"); err != nil {
+	if _, err := sess.RestoreEntry(ctx, app.TransitionEntryInput{Selector: "Updated Recovery Codes"}); err != nil {
 		t.Fatalf("RestoreEntry failed: %v", err)
 	}
-	if _, err := sess.TrashEntry(ctx, "Updated Recovery Codes"); err != nil {
+	if _, err := sess.TrashEntry(ctx, app.TransitionEntryInput{Selector: "Updated Recovery Codes"}); err != nil {
 		t.Fatalf("TrashEntry 2 failed: %v", err)
 	}
 	if _, err := sess.PurgeEntries(ctx, app.PurgeEntriesInput{Selector: "Updated Recovery Codes"}); err != nil {

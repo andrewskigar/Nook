@@ -24,7 +24,7 @@ func newTransitionCommand(
 	long string,
 	example string,
 	successFormat string,
-	transition func(sess *app.VaultSession, ctx context.Context, selector string) (entry.Metadata, error),
+	transition func(sess *app.VaultSession, ctx context.Context, in app.TransitionEntryInput) (entry.Metadata, error),
 ) *cobra.Command {
 	var flags transitionFlags
 
@@ -36,7 +36,7 @@ func newTransitionCommand(
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return withVaultSession(cmd.Context(), deps, rootOpts, cmd.InOrStdin(), flags.fromStdin(), func(sess *app.VaultSession) error {
-				meta, err := transition(sess, cmd.Context(), args[0])
+				meta, err := transition(sess, cmd.Context(), app.TransitionEntryInput{Selector: args[0]})
 				if err != nil {
 					return err
 				}
