@@ -23,7 +23,8 @@ type Dependencies struct {
 	App       *app.Nook
 	Clipboard Clipboard
 	Prompter  SecretPrompter
-	Clock     app.Clock
+	// Clock resolves relative --expires-at durations; actions use the clock given to app.New.
+	Clock app.Clock
 	// Sleep waits for d or until ctx is cancelled; defaults to time.NewTimer.
 	Sleep  func(ctx context.Context, d time.Duration) error
 	Getenv func(string) string

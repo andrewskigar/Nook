@@ -255,7 +255,7 @@ func newKeyChangePasswordCommand(deps Dependencies, rootOpts *rootOptions) *cobr
 	}
 
 	f := cmd.Flags()
-	f.StringVar(&flags.label, "label", "", "Optional new label for the rotated Master Password Key Slot")
+	f.StringVar(&flags.label, "label", "", "New label for the rotated Master Password Key Slot (default: keep the current label)")
 	f.BoolVar(&flags.passwordStdin, "password-stdin", false, "Read Master Password(s) from standard input")
 	f.BoolVar(&flags.asJSON, "json", false, "Emit rotated Key Slot summary as structured JSON")
 

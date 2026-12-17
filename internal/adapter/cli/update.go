@@ -29,7 +29,8 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 		Short: "Update an Active Entry's Metadata and/or Secret",
 		Long: "Partially update an Active Entry's Metadata (title, username, URL, tags) and/or typed Secret.\n" +
 			"Metadata-only updates never decrypt the Entry's Secret ciphertext. Archived and Trashed Entries are\n" +
-			"read-only and must be Restored before updating.\n\n" +
+			"read-only and must be Restored before updating. Nook finds the Entry and checks your options before it\n" +
+			"prompts for a new Secret.\n\n" +
 			"Rotating a Login password or API Token retains up to 5 previous values in Rotation History (rotating an\n" +
 			"API Token without --expires-at also clears any stale expiration). Replacing an SSH Key discards the old\n" +
 			"SSH Key Material without Rotation History.",

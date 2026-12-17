@@ -146,6 +146,7 @@ type NewParams struct {
 }
 
 // New validates and constructs a new Active Entry, taking ownership of p.Secret (wiping it on error).
+// Unlike Rehydrate, it enforces the Secret's size limits.
 func New(p NewParams) (*Entry, error) {
 	if p.Secret == nil {
 		return nil, ErrMissingSecret

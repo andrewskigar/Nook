@@ -117,7 +117,7 @@ func newGetCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	f := cmd.Flags()
 	f.BoolVar(&flags.reveal, "reveal", false, "Reveal plaintext secret(s) in terminal output")
 	f.BoolVar(&flags.history, "history", false, "Include Rotation History in output")
-	f.BoolVarP(&flags.clip, "clip", "c", false, "Copy the Entry's default clipboard field (or --field) directly to the OS clipboard")
+	f.BoolVarP(&flags.clip, "clip", "c", false, "Copy the Entry's Primary Field (or --field) directly to the OS clipboard")
 	f.DurationVar(&flags.clearAfter, "clear-after", 0, "Clear clipboard after duration if unchanged (requires --clip, e.g. 30s)")
 	f.StringVar(&flags.field, "field", "", "Extract a single field value (combine with --clip to copy that field to the clipboard)")
 	f.BoolVar(&flags.asJSON, "json", false, "Emit the Entry Metadata and Secret as structured JSON")

@@ -31,8 +31,8 @@ type InitVaultOutput struct {
 	ShortMasterPassword bool
 }
 
-// InitVault verifies no Vault already exists at Path before running KDF
-// or hardware Passkey enrollment, generates and wraps a fresh 256-bit Vault Key, and persists the new Vault.
+// InitVault verifies no Vault already exists at Path before running KDF or hardware Passkey enrollment,
+// generates and wraps a fresh 256-bit Vault Key, and persists the new Vault.
 func (n *Nook) InitVault(ctx context.Context, in InitVaultInput) (InitVaultOutput, error) {
 	defer in.MasterPassword.Zero()
 
