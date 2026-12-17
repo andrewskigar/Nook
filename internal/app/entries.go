@@ -206,41 +206,6 @@ func (s *VaultSession) AddEntry(ctx context.Context, in AddEntryInput) (entry.Me
 	return e.Metadata, nil
 }
 
-// GetEntry resolves a single Entry by UUIDv7, prefix, or Title against Entry Metadata only,
-// then decrypts only that matched Entry's Secret. Callers must invoke Entry.Zero() when finished.
-func (s *VaultSession) GetEntry(ctx context.Context, selector string) (*entry.Entry, error) {
-	if err := s.rlockReady(ctx); err != nil {
-		return nil, err
-	}
-	defer s.mu.RUnlock()
-
-	matchedMeta, err := s.resolveReadableMetadataLocked(ctx, selector)
-	if err != nil {
-		return nil, err
-	}
-
-	return s.loadEntryLocked(ctx, matchedMeta)
-}
-
-// ListEntries loads Entry Metadata without decrypting any Secret ciphertexts and returns summaries matching filter.
-func (s *VaultSession) ListEntries(ctx context.Context, filter entry.Filter) ([]entry.Metadata, error) {
-	if err := s.rlockReady(ctx); err != nil {
-		return nil, err
-	}
-	defer s.mu.RUnlock()
-
-	if err := filter.Validate(); err != nil {
-		return nil, err
-	}
-
-	metas, err := s.listMetadataLocked(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	return entry.FilterMetadata(metas, filter), nil
-}
-
 // UpdateSecretInput is a partial modification of an Entry's typed Secret: either a port-backed source input
 // (*UpdateLoginInput, *UpdateSSHKeyInput) or a pure-domain SecretChange (e.g., secret.SecureNoteChange or
 // secret.APITokenChange). One that sets nothing counts as absent.

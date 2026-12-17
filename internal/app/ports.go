@@ -53,11 +53,16 @@ type EntryCipher interface {
 	Zero()
 }
 
-// EntryWriteTx performs opaque Entry ciphertext reads and mutations inside one IMMEDIATE ACID transaction.
-type EntryWriteTx interface {
+// EntryCiphertextReader reads opaque Entry ciphertexts, inside or outside a write transaction.
+type EntryCiphertextReader interface {
 	ListMetadataCiphertexts(ctx context.Context) ([]MetadataCiphertext, error)
 	LoadMetadataCiphertext(ctx context.Context, entryID id.UUID) ([]byte, error)
 	LoadSecretCiphertext(ctx context.Context, entryID id.UUID) ([]byte, error)
+}
+
+// EntryWriteTx performs opaque Entry ciphertext reads and mutations inside one IMMEDIATE ACID transaction.
+type EntryWriteTx interface {
+	EntryCiphertextReader
 	InsertEntryCiphertexts(ctx context.Context, entryID id.UUID, metaCiphertext, secretCiphertext []byte) error
 	UpdateEntryCiphertexts(ctx context.Context, entryID id.UUID, metaCiphertext, secretCiphertext []byte) error
 	UpdateMetadataCiphertext(ctx context.Context, entryID id.UUID, metaCiphertext []byte) error
@@ -66,9 +71,7 @@ type EntryWriteTx interface {
 
 // SessionStore is the opaque-ciphertext persistence seam hidden inside an unlocked VaultSession.
 type SessionStore interface {
-	ListMetadataCiphertexts(ctx context.Context) ([]MetadataCiphertext, error)
-	LoadMetadataCiphertext(ctx context.Context, entryID id.UUID) ([]byte, error)
-	LoadSecretCiphertext(ctx context.Context, entryID id.UUID) ([]byte, error)
+	EntryCiphertextReader
 	InEntryWriteTx(ctx context.Context, fn func(tx EntryWriteTx) error) error
 	ListKeySlots(ctx context.Context) ([]vault.KeySlot, error)
 	RemoveKeySlot(ctx context.Context, slotID id.UUID) error

@@ -162,7 +162,8 @@ nook/
 │   ├── 0001-multi-slot-envelope-and-split-entry-encryption.md
 │   ├── 0002-pure-go-sqlite-ciphertext-store.md
 │   ├── 0003-port-isolated-ssh-key-parsing-and-generation.md
-│   └── 0004-secret-reference-resolution-and-run-isolation.md
+│   ├── 0004-secret-reference-resolution-and-run-isolation.md
+│   └── 0005-actions-as-methods-and-validation-placement.md
 ├── cmd/nook/
 │   └── main.go                       # Explicit constructor Composition Root
 └── internal/
@@ -360,6 +361,7 @@ Two test suites pin output byte-for-byte against checked-in files, so format dri
 - [ADR-0002: Pure-Go SQLite storing opaque AEAD ciphertext blobs](./docs/adr/0002-pure-go-sqlite-ciphertext-store.md)
 - [ADR-0003: Isolate OpenSSH key parsing and generation behind an application port](./docs/adr/0003-port-isolated-ssh-key-parsing-and-generation.md)
 - [ADR-0004: Whole-value Secret References, Active-only resolution, and masked-by-default subprocess execution](./docs/adr/0004-secret-reference-resolution-and-run-isolation.md)
+- [ADR-0005: Actions are methods with one shape, and each layer validates what only it can know](./docs/adr/0005-actions-as-methods-and-validation-placement.md)
 
 ## License
 

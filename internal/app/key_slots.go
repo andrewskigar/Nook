@@ -97,25 +97,6 @@ func replacedPasswordSlotLabel(v authenticatedVault) string {
 	return ""
 }
 
-// ListKeySlots loads enrolled Key Slots from the unlocked Vault and projects each into a public KeySlotSummary.
-func (s *VaultSession) ListKeySlots(ctx context.Context) ([]vault.KeySlotSummary, error) {
-	if err := s.rlockReady(ctx); err != nil {
-		return nil, err
-	}
-	defer s.mu.RUnlock()
-
-	slots, err := s.store.ListKeySlots(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	summaries := make([]vault.KeySlotSummary, 0, len(slots))
-	for _, slot := range slots {
-		summaries = append(summaries, slot.Summary())
-	}
-	return summaries, nil
-}
-
 // RemoveKeySlotInput specifies the target Key Slot selector and optional interactive confirmation callback.
 type RemoveKeySlotInput struct {
 	Selector string

@@ -104,7 +104,7 @@ func newRunCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 					return err
 				}
 
-				resolved, err := sess.ResolveSecretReferences(cmd.Context(), bindings)
+				resolved, err := sess.ResolveSecretReferences(cmd.Context(), app.ResolveSecretReferencesInput{Bindings: bindings})
 				// Close VaultSession immediately before spawning the child so no Vault Key remains in memory.
 				_ = sess.Close()
 				if err != nil {

@@ -2,27 +2,20 @@ package app
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"io"
 	"strings"
-	"sync"
 
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 )
 
-var errNilSession = errors.New("unlocked vault session is required")
-
 // VaultSession is the active, unlocked capability through which callers operate on a Vault's Entries
 // and Key Slots without exposing raw key material, persistence mechanics, or unlock mechanics.
 // It is safe for concurrent use, including concurrent Close() from an idle auto-lock timer.
 type VaultSession struct {
-	mu            sync.RWMutex
-	closed        bool
-	store         SessionStore
-	cipher        EntryCipher
+	// Embedded so actions that still lock by hand share the one lock and closed flag with read scopes.
+	*unlockedVault
 	sshCodec      SSHKeyCodec
 	identityFiles IdentityFileWriter
 	entropy       io.Reader
@@ -31,39 +24,43 @@ type VaultSession struct {
 
 // Close zeroes in-memory HKDF subkeys and releases the underlying Vault persistence session.
 func (s *VaultSession) Close() error {
+	return s.unlocked().close()
+}
+
+// unlocked returns the session's guarded Vault, or nil for a nil session.
+func (s *VaultSession) unlocked() *unlockedVault {
 	if s == nil {
 		return nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return nil
-	}
-	s.closed = true
-	if s.cipher != nil {
-		s.cipher.Zero()
-	}
-	if s.store != nil {
-		return s.store.Close()
-	}
-	return nil
+	return s.unlockedVault
 }
 
-// rlockReady validates ctx and session configuration, then acquires a read lock ensuring the session is still open.
-// When rlockReady returns nil, the caller holds s.mu.RLock() and must call s.mu.RUnlock().
+// read runs fn in a read scope on the session's Vault. A nil session reports an error without running fn.
+func (s *VaultSession) read[T any](ctx context.Context, fn func(r vaultReader) (T, error)) (T, error) {
+	return s.unlocked().read(ctx, fn)
+}
+
+// resolveReadable resolves selector against Entry Metadata only (no Secret is decrypted)
+// and enforces the secret-readability rule (Active and Archived allowed, Trashed rejected).
+func resolveReadable(ctx context.Context, r vaultReader, selector string) (entry.Metadata, error) {
+	metas, err := r.ListMetadata(ctx)
+	if err != nil {
+		return entry.Metadata{}, err
+	}
+	matched, err := entry.ResolveMetadataSelector(metas, selector)
+	if err != nil {
+		return entry.Metadata{}, err
+	}
+	if err := matched.EnsureSecretReadable(); err != nil {
+		return entry.Metadata{}, err
+	}
+	return matched, nil
+}
+
+// rlockReady acquires the session's read lock for an action that has not moved to a scope.
+// When it returns nil, the caller must call s.mu.RUnlock().
 func (s *VaultSession) rlockReady(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if s == nil || s.store == nil || s.cipher == nil {
-		return errNilSession
-	}
-	s.mu.RLock()
-	if s.closed {
-		s.mu.RUnlock()
-		return ErrSessionClosed
-	}
-	return nil
+	return s.unlocked().acquire(ctx)
 }
 
 // ResolveActiveEntry resolves selector against Entry Metadata only (no Secret is decrypted)
@@ -92,103 +89,26 @@ func (s *VaultSession) ResolveActiveEntry(ctx context.Context, selector string) 
 	return matched, nil
 }
 
-func (s *VaultSession) openMetadataRowsLocked(rows []MetadataCiphertext) ([]entry.Metadata, error) {
-	items := make([]entry.Metadata, 0, len(rows))
-	for _, row := range rows {
-		meta, err := s.cipher.OpenMetadata(row.EntryID, row.Ciphertext)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, meta)
-	}
-	return items, nil
+func (s *VaultSession) openerLocked(rows EntryCiphertextReader) entryOpener {
+	return entryOpener{rows: rows, cipher: s.cipher}
 }
 
 func (s *VaultSession) listMetadataLocked(ctx context.Context) ([]entry.Metadata, error) {
-	rows, err := s.store.ListMetadataCiphertexts(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return s.openMetadataRowsLocked(rows)
+	return s.openerLocked(s.store).ListMetadata(ctx)
 }
 
 func (s *VaultSession) listMetadataTxLocked(ctx context.Context, tx EntryWriteTx) ([]entry.Metadata, error) {
-	rows, err := tx.ListMetadataCiphertexts(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return s.openMetadataRowsLocked(rows)
+	return s.openerLocked(tx).ListMetadata(ctx)
 }
 
 func (s *VaultSession) loadMetadataByIDLocked(ctx context.Context, entryID id.UUID) (entry.Metadata, error) {
-	blob, err := s.store.LoadMetadataCiphertext(ctx, entryID)
-	if err != nil {
-		return entry.Metadata{}, translateEntryNotFound(entryID, err)
-	}
-	return s.cipher.OpenMetadata(entryID, blob)
+	return s.openerLocked(s.store).LoadMetadata(ctx, entryID)
 }
 
 func (s *VaultSession) loadMetadataTxLocked(ctx context.Context, tx EntryWriteTx, entryID id.UUID) (entry.Metadata, error) {
-	blob, err := tx.LoadMetadataCiphertext(ctx, entryID)
-	if err != nil {
-		return entry.Metadata{}, translateEntryNotFound(entryID, err)
-	}
-	return s.cipher.OpenMetadata(entryID, blob)
-}
-
-func (s *VaultSession) loadSecretLocked(ctx context.Context, entryID id.UUID) (secret.Value, error) {
-	blob, err := s.store.LoadSecretCiphertext(ctx, entryID)
-	if err != nil {
-		return nil, translateEntryNotFound(entryID, err)
-	}
-	return s.cipher.OpenSecret(entryID, blob)
+	return s.openerLocked(tx).LoadMetadata(ctx, entryID)
 }
 
 func (s *VaultSession) loadSecretTxLocked(ctx context.Context, tx EntryWriteTx, entryID id.UUID) (secret.Value, error) {
-	blob, err := tx.LoadSecretCiphertext(ctx, entryID)
-	if err != nil {
-		return nil, translateEntryNotFound(entryID, err)
-	}
-	return s.cipher.OpenSecret(entryID, blob)
-}
-
-// resolveReadableMetadataLocked resolves an Entry selector against Entry Metadata only (no Secret is decrypted)
-// and enforces the secret-readability rule (Active and Archived allowed, Trashed rejected).
-func (s *VaultSession) resolveReadableMetadataLocked(ctx context.Context, selector string) (entry.Metadata, error) {
-	if strings.TrimSpace(selector) == "" {
-		return entry.Metadata{}, entry.ErrEmptySelector
-	}
-	metas, err := s.listMetadataLocked(ctx)
-	if err != nil {
-		return entry.Metadata{}, err
-	}
-	matchedMeta, err := entry.ResolveMetadataSelector(metas, selector)
-	if err != nil {
-		return entry.Metadata{}, err
-	}
-	if err := matchedMeta.EnsureSecretReadable(); err != nil {
-		return entry.Metadata{}, err
-	}
-	return matchedMeta, nil
-}
-
-// loadEntryLocked decrypts the single Secret belonging to meta and rehydrates the Entry (callers must invoke Entry.Zero()).
-func (s *VaultSession) loadEntryLocked(ctx context.Context, meta entry.Metadata) (*entry.Entry, error) {
-	sec, err := s.loadSecretLocked(ctx, meta.ID)
-	if err != nil {
-		return nil, err
-	}
-	rehydrated, err := entry.Rehydrate(meta, sec)
-	if err != nil {
-		sec.Zero()
-		return nil, err
-	}
-	return rehydrated, nil
-}
-
-func translateEntryNotFound(entryID id.UUID, err error) error {
-	if errors.Is(err, ErrCiphertextNotFound) {
-		return fmt.Errorf("%w: %s", entry.ErrEntryNotFound, entryID.String())
-	}
-	return err
+	return s.openerLocked(tx).loadSecret(ctx, entryID)
 }
