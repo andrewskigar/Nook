@@ -4,7 +4,7 @@ Every use case is an action: a method on `app.Nook`, or on `app.VaultSession` wh
 
 ## Considered Options
 
-- **One struct per action with an `Execute` method**: rejected. Nook had 17 of these until `eeb6eef`. Each carried its own constructor and dependencies for a single method (archiving an Entry took 57 lines), and every one had to be wired in the composition root. An action still gets its own struct if it needs dependencies that `Nook` or `VaultSession` does not already hold.
+- **One struct per action with an `Execute` method**: rejected. Nook had 17 of these until `91eb651`. Each carried its own constructor and dependencies for a single method (archiving an Entry took 57 lines), and every one had to be wired in the composition root. An action still gets its own struct if it needs dependencies that `Nook` or `VaultSession` does not already hold.
 - **A generic `Action[In, Out]` interface, command bus, or DI container**: rejected because nothing in Nook handles actions uniformly, so the abstraction would have no caller.
 - **Struct-tag validation**: rejected because it splits rules between tags and domain constructors, and tags cannot express rules that depend on Vault state.
 - **All validation in commands**: rejected because every other driving adapter would have to repeat it.
