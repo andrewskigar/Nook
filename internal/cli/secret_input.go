@@ -409,6 +409,10 @@ func (p *secretInputPlan) acquireSSHKeySource(ctx context.Context, stdin io.Read
 	}
 
 	if p.flags.generate {
+		// Generating from an empty answer would silently leave the key unencrypted.
+		if (p.flags.passphraseStdin || p.flags.promptPassphrase) && sshPass.Len() == 0 {
+			return nil, errors.New("SSH key passphrase cannot be empty; omit --prompt-passphrase/--passphrase-stdin to generate a key without one")
+		}
 		return app.GenerateSSHKey{Comment: p.flags.comment, Passphrase: sshPass}, nil
 	}
 

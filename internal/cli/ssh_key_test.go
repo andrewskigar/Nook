@@ -202,3 +202,25 @@ func TestSSHKeyCLI_GenerateImportPassphraseCouplingSafePublicClipboardAndUpdate(
 		t.Fatalf("unexpected updated ssh-key JSON: %+v", gotJSON)
 	}
 }
+
+func TestSSHKeyGenerate_RejectsAnEmptyRequestedPassphrase(t *testing.T) {
+	h := newCLIVaultHarness(t, "master-pass")
+	var out, errOut bytes.Buffer
+	if err := cli.Execute(t.Context(), []string{"add", "Plain", "--kind", "ssh-key", "--generate", "--master-password-stdin"},
+		h.deps("master-pass\n", &out, &errOut, nil, nil)); err != nil {
+		t.Fatalf("generating without asking for a passphrase: %v", err)
+	}
+	for name, args := range map[string][]string{
+		"add, stdin":     {"add", "Key", "--kind", "ssh-key", "--generate", "--passphrase-stdin"},
+		"add, prompt":    {"add", "Key", "--kind", "ssh-key", "--generate", "--prompt-passphrase"},
+		"update, prompt": {"update", "Plain", "--generate", "--prompt-passphrase"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			deps := h.deps("master-pass\n\n", &out, &errOut, &queuedPrompter{answers: []string{""}}, nil)
+			err := cli.Execute(t.Context(), append(args, "--master-password-stdin"), deps)
+			if err == nil || !strings.Contains(err.Error(), "passphrase cannot be empty") {
+				t.Fatalf("err = %v, want the empty passphrase rejected", err)
+			}
+		})
+	}
+}
