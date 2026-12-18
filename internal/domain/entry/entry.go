@@ -348,7 +348,11 @@ func (e *AmbiguousSelectorError) Error() string {
 }
 
 // ResolveMetadataSelector locates a single Entry Metadata by full UUIDv7, case-insensitive Title, or unique ID prefix.
-func ResolveMetadataSelector(items []Metadata, selector string) (Metadata, error) {
+//
+// eligible reports why the caller cannot act on an Entry, such as Metadata.EnsureActive. When several Entries match, only
+// eligible ones compete, so a Trashed Entry does not make the Title of its Active replacement ambiguous. When no match is
+// eligible, the error is the one eligible gave.
+func ResolveMetadataSelector(items []Metadata, selector string, eligible func(Metadata) error) (Metadata, error) {
 	matched, ambiguous, sel, err := id.ResolveSelector(
 		items,
 		selector,
@@ -361,11 +365,24 @@ func ResolveMetadataSelector(items []Metadata, selector string) (Metadata, error
 	if errors.Is(err, id.ErrNotFound) {
 		return Metadata{}, fmt.Errorf("%w: %q", ErrEntryNotFound, sel)
 	}
+	if err != nil {
+		return Metadata{}, err
+	}
 	if len(ambiguous) > 0 {
-		return Metadata{}, &AmbiguousSelectorError{
-			Selector: sel,
-			Matches:  ambiguous,
+		candidates := slices.DeleteFunc(slices.Clone(ambiguous), func(m Metadata) bool { return eligible(m) != nil })
+		if len(candidates) > 1 {
+			return Metadata{}, &AmbiguousSelectorError{
+				Selector: sel,
+				Matches:  candidates,
+			}
+		}
+		matched = ambiguous[0] // when none is eligible, the check below reports why
+		if len(candidates) == 1 {
+			matched = candidates[0]
 		}
 	}
-	return matched, err
+	if err := eligible(matched); err != nil {
+		return Metadata{}, err
+	}
+	return matched, nil
 }

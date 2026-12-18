@@ -105,14 +105,7 @@ func resolveReadable(ctx context.Context, r EntryReader, selector string) (entry
 	if err != nil {
 		return entry.Metadata{}, err
 	}
-	matched, err := entry.ResolveMetadataSelector(metas, selector)
-	if err != nil {
-		return entry.Metadata{}, err
-	}
-	if err := matched.EnsureSecretReadable(); err != nil {
-		return entry.Metadata{}, err
-	}
-	return matched, nil
+	return entry.ResolveMetadataSelector(metas, selector, entry.Metadata.EnsureSecretReadable)
 }
 
 // EntryReader reads Entries inside any scope of an UnlockedVault.

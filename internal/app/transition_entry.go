@@ -23,11 +23,13 @@ func (s *VaultSession) transitionEntry(
 		if err != nil {
 			return entry.Metadata{}, err
 		}
-		meta, err := entry.ResolveMetadataSelector(metas, in.Selector)
+		now := s.clock.Now().UTC()
+		// Trying the transition on a copy tells which of several matching Entries it applies to.
+		meta, err := entry.ResolveMetadataSelector(metas, in.Selector, func(m entry.Metadata) error { return transition(&m, now) })
 		if err != nil {
 			return entry.Metadata{}, err
 		}
-		if err := transition(&meta, s.clock.Now().UTC()); err != nil {
+		if err := transition(&meta, now); err != nil {
 			return entry.Metadata{}, err
 		}
 		return meta, w.SaveMetadata(ctx, meta)

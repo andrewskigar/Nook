@@ -206,7 +206,7 @@ func (s *VaultSession) findUpdateTarget(ctx context.Context, r EntryReader, in U
 	if err != nil {
 		return entry.Metadata{}, err
 	}
-	target, err := entry.ResolveMetadataSelector(metas, in.Selector)
+	target, err := entry.ResolveMetadataSelector(metas, in.Selector, entry.Metadata.EnsureActive)
 	if err != nil {
 		return entry.Metadata{}, err
 	}

@@ -20,6 +20,14 @@ func (m Metadata) EnsureActive() error {
 	return nil
 }
 
+// EnsureReferenceable verifies that a Secret Reference may resolve to an Entry (Active only, ADR-0004).
+func (m Metadata) EnsureReferenceable() error {
+	if m.Status != StatusActive {
+		return fmt.Errorf("%w: entry %q has status %q", ErrInactiveSecretReference, m.Title, m.Status)
+	}
+	return nil
+}
+
 // EnsureSecretReadable verifies that an Entry's Secret may be decrypted and revealed (permitted for Active and Archived, blocked for Trashed).
 func (m Metadata) EnsureSecretReadable() error {
 	switch m.Status {

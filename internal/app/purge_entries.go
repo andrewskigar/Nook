@@ -67,11 +67,8 @@ func (in PurgeEntriesInput) selectTargets(metas []entry.Metadata) ([]entry.Metad
 	if in.AllTrashed {
 		return entry.FilterMetadata(metas, entry.Filter{Status: entry.StatusTrashed}), nil
 	}
-	matched, err := entry.ResolveMetadataSelector(metas, in.Selector)
+	matched, err := entry.ResolveMetadataSelector(metas, in.Selector, entry.Metadata.EnsurePurgeable)
 	if err != nil {
-		return nil, err
-	}
-	if err := matched.EnsurePurgeable(); err != nil {
 		return nil, err
 	}
 	return []entry.Metadata{matched}, nil

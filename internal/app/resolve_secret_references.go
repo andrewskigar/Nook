@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -65,37 +64,15 @@ func resolveReferences(
 	bindings []SecretReferenceBinding,
 	now time.Time,
 ) (ResolveSecretReferencesOutput, error) {
-	allMetas, err := r.ListMetadata(ctx)
+	metas, err := r.ListMetadata(ctx)
 	if err != nil {
 		return ResolveSecretReferencesOutput{}, err
 	}
 
-	activeMetas := make([]entry.Metadata, 0, len(allMetas))
-	for _, m := range allMetas {
-		if m.Status == entry.StatusActive {
-			activeMetas = append(activeMetas, m)
-		}
-	}
-
 	matched := make([]entry.Metadata, len(bindings))
 	for i, b := range bindings {
-		meta, err := entry.ResolveMetadataSelector(activeMetas, b.Reference.Selector)
+		meta, err := entry.ResolveMetadataSelector(metas, b.Reference.Selector, entry.Metadata.EnsureReferenceable)
 		if err != nil {
-			if errors.Is(err, entry.ErrEntryNotFound) {
-				nonActive, nonActiveErr := entry.ResolveMetadataSelector(allMetas, b.Reference.Selector)
-				if nonActiveErr == nil && nonActive.Status != entry.StatusActive {
-					return ResolveSecretReferencesOutput{}, fmt.Errorf(
-						"resolve %s (%s): %w: entry %q has status %q",
-						b.Name, b.Reference, entry.ErrInactiveSecretReference, nonActive.Title, nonActive.Status,
-					)
-				}
-				if _, ambiguous := errors.AsType[*entry.AmbiguousSelectorError](nonActiveErr); ambiguous {
-					return ResolveSecretReferencesOutput{}, fmt.Errorf(
-						"resolve %s (%s): %w: selector matched only Archived or Trashed entries",
-						b.Name, b.Reference, entry.ErrInactiveSecretReference,
-					)
-				}
-			}
 			return ResolveSecretReferencesOutput{}, fmt.Errorf("resolve %s (%s): %w", b.Name, b.Reference, err)
 		}
 		matched[i] = meta

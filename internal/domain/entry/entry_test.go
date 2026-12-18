@@ -80,25 +80,25 @@ func TestResolveMetadataSelector_FullUUIDPrefixTitleAndDisambiguation(t *testing
 	}
 
 	// 1. Exact full UUID match
-	got, err := entry.ResolveMetadataSelector(items, id2.String())
+	got, err := entry.ResolveMetadataSelector(items, id2.String(), entry.Metadata.EnsureActive)
 	if err != nil || got.ID != id2 {
 		t.Fatalf("expected exact UUID match id2, got %+v, err=%v", got, err)
 	}
 
 	// 2. Case-insensitive unique Title match
-	got, err = entry.ResolveMetadataSelector(items, "gitlab")
+	got, err = entry.ResolveMetadataSelector(items, "gitlab", entry.Metadata.EnsureActive)
 	if err != nil || got.ID != id3 {
 		t.Fatalf("expected case-insensitive title match id3, got %+v, err=%v", got, err)
 	}
 
 	// 3. Unique ShortID / UUID prefix match (even when sharing first 13 timestamp chars!)
-	got, err = entry.ResolveMetadataSelector(items, id1.String()[:18])
+	got, err = entry.ResolveMetadataSelector(items, id1.String()[:18], entry.Metadata.EnsureActive)
 	if err != nil || got.ID != id1 {
 		t.Fatalf("expected 18-char ShortID prefix match id1, got %+v, err=%v", got, err)
 	}
 
 	// 4. Duplicate Title produces AmbiguousSelectorError with matching candidates
-	_, err = entry.ResolveMetadataSelector(items, "github")
+	_, err = entry.ResolveMetadataSelector(items, "github", entry.Metadata.EnsureActive)
 	ambErr, ok := errors.AsType[*entry.AmbiguousSelectorError](err)
 	if !ok {
 		t.Fatalf("expected *entry.AmbiguousSelectorError for duplicate title, got %v", err)
@@ -108,13 +108,13 @@ func TestResolveMetadataSelector_FullUUIDPrefixTitleAndDisambiguation(t *testing
 	}
 
 	// 5. Shared short prefix produces AmbiguousSelectorError
-	_, err = entry.ResolveMetadataSelector(items, "0193a111")
+	_, err = entry.ResolveMetadataSelector(items, "0193a111", entry.Metadata.EnsureActive)
 	if ambErr, ok = errors.AsType[*entry.AmbiguousSelectorError](err); !ok || len(ambErr.Matches) != 2 {
 		t.Fatalf("expected *entry.AmbiguousSelectorError with 2 matches for shared prefix, got %v", err)
 	}
 
 	// 6. Non-existent selector returns ErrEntryNotFound
-	if _, err := entry.ResolveMetadataSelector(items, "bitbucket"); !errors.Is(err, entry.ErrEntryNotFound) {
+	if _, err := entry.ResolveMetadataSelector(items, "bitbucket", entry.Metadata.EnsureActive); !errors.Is(err, entry.ErrEntryNotFound) {
 		t.Fatalf("expected ErrEntryNotFound, got %v", err)
 	}
 }
@@ -360,5 +360,46 @@ func TestValidateDetails_ReportsWhatConstructionWouldReject(t *testing.T) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestResolveMetadataSelector_OnlyEligibleEntriesCompete(t *testing.T) {
+	newID := func(s string) id.UUID {
+		t.Helper()
+		parsed, err := id.Parse(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parsed
+	}
+	active := entry.Metadata{ID: newID("0193a111-1111-7111-8111-111111111111"), Title: "GitHub", Status: entry.StatusActive}
+	archived := entry.Metadata{ID: newID("0193a222-2222-7222-8222-222222222222"), Title: "GitHub", Status: entry.StatusArchived}
+	trashed := entry.Metadata{ID: newID("0193a333-3333-7333-8333-333333333333"), Title: "GitHub", Status: entry.StatusTrashed}
+	trashed2 := entry.Metadata{ID: newID("0193a444-4444-7444-8444-444444444444"), Title: "GitHub", Status: entry.StatusTrashed}
+
+	for name, tc := range map[string]struct {
+		items    []entry.Metadata
+		selector string
+		eligible func(entry.Metadata) error
+		want     id.UUID
+		wantErr  error
+	}{
+		"the one eligible Title match":      {[]entry.Metadata{trashed, active}, "github", entry.Metadata.EnsureSecretReadable, active.ID, nil},
+		"the one eligible prefix match":     {[]entry.Metadata{active, trashed}, "0193a", entry.Metadata.EnsurePurgeable, trashed.ID, nil},
+		"no match is eligible":              {[]entry.Metadata{trashed, trashed2}, "GitHub", entry.Metadata.EnsureSecretReadable, id.UUID{}, entry.ErrEntryTrashed},
+		"a single ineligible match":         {[]entry.Metadata{archived}, "GitHub", entry.Metadata.EnsureActive, id.UUID{}, entry.ErrEntryNotActive},
+		"a full ID is never second-guessed": {[]entry.Metadata{trashed, active}, trashed.ID.String(), entry.Metadata.EnsureActive, id.UUID{}, entry.ErrEntryNotActive},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := entry.ResolveMetadataSelector(tc.items, tc.selector, tc.eligible)
+			if !errors.Is(err, tc.wantErr) || got.ID != tc.want {
+				t.Fatalf("got %s, err=%v, want %s, err=%v", got.ID, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+
+	_, err := entry.ResolveMetadataSelector([]entry.Metadata{active, archived, trashed}, "GitHub", entry.Metadata.EnsureSecretReadable)
+	if ambiguous, ok := errors.AsType[*entry.AmbiguousSelectorError](err); !ok || len(ambiguous.Matches) != 2 {
+		t.Fatalf("err = %v, want only the two readable Entries listed", err)
 	}
 }

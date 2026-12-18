@@ -152,6 +152,8 @@ stateDiagram-v2
 - **Archived**: Omitted from default listings (`nook list --archived`), readable via `nook get` (and exportable via `nook ssh export`), and read-only until Restored.
 - **Trashed**: Soft-deleted (`nook list --trashed`), blocked from `nook update`, `nook get`, and `nook ssh export` Secret access until Restored, and permanently erased only via explicit `nook purge`.
 
+A selector that matches several Entries picks the one the command can act on. After `nook delete "GitHub"` and adding a new "GitHub", `nook get "GitHub"` reads the new Entry and `nook purge "GitHub"` targets the Trashed one. If several still qualify, Nook lists them and asks for an ID prefix.
+
 ---
 
 ## Project Structure
