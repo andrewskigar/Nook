@@ -58,7 +58,7 @@ func TestSSHKeyCodec_GenerationParsingAndErrors(t *testing.T) {
 		t.Fatalf("ParsePrivateKey unencrypted Ed25519: %v", err)
 	}
 
-	// RSA & ECDSA parsing (exercises wipeParsedPrivateKey across all key types).
+	// RSA & ECDSA parsing.
 	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)

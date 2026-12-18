@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
@@ -104,7 +103,7 @@ func (*Codec) ParsePrivateKey(privateKey, passphrase *secret.Bytes) (string, str
 
 	rawKey, err := ssh.ParseRawPrivateKey(pemBuf)
 	if err == nil {
-		defer wipeParsedPrivateKey(rawKey)
+		defer wipeParsedKey(rawKey)
 		if hasPassphrase {
 			return "", "", secret.ErrSSHPassphraseForbidden
 		}
@@ -128,7 +127,7 @@ func (*Codec) ParsePrivateKey(privateKey, passphrase *secret.Bytes) (string, str
 			}
 			return "", "", fmt.Errorf("%w: %w", secret.ErrInvalidSSHPrivateKey, decErr)
 		}
-		defer wipeParsedPrivateKey(decryptedKey)
+		defer wipeParsedKey(decryptedKey)
 		if err := validateParsedSSHKey(decryptedKey); err != nil {
 			return "", "", err
 		}
@@ -197,44 +196,4 @@ func takeTrimmedPEM(raw []byte) *secret.Bytes {
 	}
 	clear(raw[n:])
 	return secret.TakeBytes(raw[:n])
-}
-
-func wipeParsedPrivateKey(raw any) {
-	switch k := raw.(type) {
-	case ed25519.PrivateKey:
-		clear(k)
-	case *ed25519.PrivateKey:
-		if k != nil {
-			clear(*k)
-		}
-	case *rsa.PrivateKey:
-		if k == nil {
-			return
-		}
-		wipeBigInt(k.D)
-		for _, p := range k.Primes {
-			wipeBigInt(p)
-		}
-		wipeBigInt(k.Precomputed.Dp)
-		wipeBigInt(k.Precomputed.Dq)
-		wipeBigInt(k.Precomputed.Qinv)
-		//nolint:staticcheck // Wipe multi-prime RSA CRT values if populated by x/crypto/ssh before discarding k.
-		for i := range k.Precomputed.CRTValues {
-			wipeBigInt(k.Precomputed.CRTValues[i].Exp)
-			wipeBigInt(k.Precomputed.CRTValues[i].Coeff)
-			wipeBigInt(k.Precomputed.CRTValues[i].R)
-		}
-	case *ecdsa.PrivateKey:
-		if k != nil {
-			//nolint:staticcheck // Wipe the raw private scalar populated by x/crypto/ssh before discarding k.
-			wipeBigInt(k.D)
-		}
-	}
-}
-
-func wipeBigInt(n *big.Int) {
-	if n == nil {
-		return
-	}
-	clear(n.Bits())
 }
