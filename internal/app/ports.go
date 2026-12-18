@@ -19,11 +19,8 @@ var (
 	// ErrMissingUnlockCredential reports that an operation was asked to authenticate without any Unlock Credential.
 	ErrMissingUnlockCredential = errors.New("unlock credential is required")
 
-	// ErrSessionClosed reports an operation attempted on a closed VaultSession or SessionStore.
+	// ErrSessionClosed reports an operation attempted on a closed VaultSession or UnlockedVault.
 	ErrSessionClosed = errors.New("vault session is closed")
-
-	// ErrCiphertextNotFound reports that no encrypted Entry row exists for the requested Entry ID.
-	ErrCiphertextNotFound = errors.New("entry ciphertext not found")
 )
 
 // Clock supplies the current wall-clock time for deterministic testing.
@@ -39,57 +36,65 @@ func (SystemClock) Now() time.Time {
 	return time.Now().UTC()
 }
 
-// MetadataCiphertext pairs an Entry's UUIDv7 with its opaque AEAD-encrypted Entry Metadata ciphertext.
-type MetadataCiphertext struct {
-	EntryID    id.UUID
-	Ciphertext []byte
+// EntryReader reads Entries inside any scope of an UnlockedVault.
+type EntryReader interface {
+	// ListMetadata decrypts every Entry's Metadata and no Secret.
+	ListMetadata(ctx context.Context) ([]entry.Metadata, error)
+	// LoadMetadata decrypts one Entry's Metadata, reporting entry.ErrEntryNotFound when it no longer exists.
+	LoadMetadata(ctx context.Context, entryID id.UUID) (entry.Metadata, error)
+	// OpenEntry decrypts the Secret belonging to meta. The caller must invoke Entry.Zero().
+	OpenEntry(ctx context.Context, meta entry.Metadata) (*entry.Entry, error)
 }
 
-// EntryCipher seals and opens Entry Metadata and Secret ciphertexts for one unlocked Vault Session.
-type EntryCipher interface {
-	SealMetadata(meta entry.Metadata) ([]byte, error)
-	OpenMetadata(entryID id.UUID, blob []byte) (entry.Metadata, error)
-	SealSecret(entryID id.UUID, sec secret.Value) ([]byte, error)
-	OpenSecret(entryID id.UUID, blob []byte) (secret.Value, error)
-	Zero()
-}
-
-// EntryCiphertextReader reads opaque Entry ciphertexts, inside or outside a write transaction.
-type EntryCiphertextReader interface {
-	ListMetadataCiphertexts(ctx context.Context) ([]MetadataCiphertext, error)
-	LoadMetadataCiphertext(ctx context.Context, entryID id.UUID) ([]byte, error)
-	LoadSecretCiphertext(ctx context.Context, entryID id.UUID) ([]byte, error)
-}
-
-// EntryWriteTx performs opaque Entry ciphertext reads and mutations inside one IMMEDIATE ACID transaction.
-type EntryWriteTx interface {
-	EntryCiphertextReader
-	InsertEntryCiphertexts(ctx context.Context, entryID id.UUID, metaCiphertext, secretCiphertext []byte) error
-	UpdateEntryCiphertexts(ctx context.Context, entryID id.UUID, metaCiphertext, secretCiphertext []byte) error
-	UpdateMetadataCiphertext(ctx context.Context, entryID id.UUID, metaCiphertext []byte) error
-	DeleteEntryCiphertexts(ctx context.Context, ids []id.UUID) error
-}
-
-// SessionStore is the opaque-ciphertext persistence seam hidden inside an unlocked VaultSession.
-type SessionStore interface {
-	EntryCiphertextReader
-	InEntryWriteTx(ctx context.Context, fn func(tx EntryWriteTx) error) error
+// VaultReader is what an action can do inside a read scope.
+type VaultReader interface {
+	EntryReader
 	ListKeySlots(ctx context.Context) ([]vault.KeySlot, error)
+}
+
+// VaultWriter is what an action can do inside a write scope. Changes commit together when the scope succeeds.
+// Saving an Entry that no longer exists reports entry.ErrEntryNotFound.
+type VaultWriter interface {
+	EntryReader
+	InsertEntry(ctx context.Context, e *entry.Entry) error
+	// SaveMetadata replaces an Entry's Metadata and leaves its Secret untouched.
+	SaveMetadata(ctx context.Context, meta entry.Metadata) error
+	// SaveEntry replaces both an Entry's Metadata and its Secret.
+	SaveEntry(ctx context.Context, e *entry.Entry) error
+	DeleteEntries(ctx context.Context, ids []id.UUID) error
+}
+
+// UnlockedVault is an open Vault with its Entry subkeys derived: the persistence seam behind a VaultSession.
+// It speaks Entries, never ciphertext, and is safe for concurrent use, including a Close from an idle auto-lock timer.
+//
+// Scopes must not nest, because a pending Close would deadlock the inner one, and fn must not wait on the user.
+// Once closed, every method reports ErrSessionClosed.
+type UnlockedVault interface {
+	// Read runs fn in a read scope: the Vault stays open until fn returns, and Close waits for it.
+	Read(ctx context.Context, fn func(r VaultReader) error) error
+	// Write runs fn in a scope whose reads and changes share one immediate write transaction.
+	// An error or panic from fn rolls everything back.
+	Write(ctx context.Context, fn func(w VaultWriter) error) error
+	// RemoveKeySlot revokes a Key Slot, re-checking the last-slot lockout rule in its own transaction.
 	RemoveKeySlot(ctx context.Context, slotID id.UUID) error
+	// Check reports why a scope could not start now, so an action can fail before asking the user anything.
+	Check(ctx context.Context) error
+	// Close waits for running scopes, zeroes the Entry subkeys, and releases the Vault file.
 	Close() error
 }
 
-// VaultStore is the cohesive persistence seam for Vault headers, Key Slots, and unlocked Vault Sessions.
+// VaultStore is the persistence seam for Vault files: their headers and Key Slots, and their Entries once unlocked.
 type VaultStore interface {
 	VaultExists(ctx context.Context, path string) (bool, error)
 	CreateVault(ctx context.Context, path string, header vault.Header, slots []vault.KeySlot) error
 	ReadVaultMetadata(ctx context.Context, path string) (vault.Header, []vault.KeySlot, error)
 	AddKeySlot(ctx context.Context, path string, slot vault.KeySlot) error
 	ReplaceMasterPasswordSlot(ctx context.Context, path string, newSlot vault.KeySlot) error
-	OpenSession(ctx context.Context, path string) (SessionStore, error)
+	// OpenVault opens the Vault at path and derives its Entry subkeys from vaultKey, which it does not keep.
+	OpenVault(ctx context.Context, path string, header vault.Header, vaultKey *secret.Bytes) (UnlockedVault, error)
 }
 
-// VaultCrypto is the cohesive cryptographic seam for Key Slot wrapping and Entry subkey derivation.
+// VaultCrypto is the cryptographic seam that wraps the Vault Key into Key Slots and unwraps it again.
 type VaultCrypto interface {
 	WrapMasterPasswordSlot(
 		header vault.Header,
@@ -109,7 +114,6 @@ type VaultCrypto interface {
 		now time.Time,
 	) (vault.KeySlot, error)
 	UnwrapPasskeySlot(header vault.Header, slot vault.KeySlot, prfSecret *secret.Bytes) (*secret.Bytes, error)
-	OpenEntryCipher(header vault.Header, vaultKey *secret.Bytes) (EntryCipher, error)
 }
 
 // SSHKeyCodec is the narrow consumer-defined port isolating OpenSSH private key parsing and generation (ADR-0003).

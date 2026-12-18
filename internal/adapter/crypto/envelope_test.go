@@ -184,7 +184,4 @@ func TestEnvelope_WrapAndUnwrapPasskeySlotAndRejectWrongPRFSecret(t *testing.T) 
 	if _, err := nilEnv.WrapPasskeySlot(header, vaultKey, slotID, "PK", params, prfSecret, now); err == nil {
 		t.Fatal("expected error on nil *Envelope.WrapPasskeySlot")
 	}
-	if _, err := nilEnv.OpenEntryCipher(header, vaultKey); err == nil {
-		t.Fatal("expected error on nil *Envelope.OpenEntryCipher")
-	}
 }

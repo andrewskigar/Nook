@@ -37,7 +37,7 @@ func (s *VaultSession) PurgeEntries(ctx context.Context, in PurgeEntriesInput) (
 	if err := in.Validate(); err != nil {
 		return nil, err
 	}
-	metas, err := s.read(ctx, func(r vaultReader) ([]entry.Metadata, error) {
+	metas, err := s.read(ctx, func(r VaultReader) ([]entry.Metadata, error) {
 		return r.ListMetadata(ctx)
 	})
 	if err != nil {
@@ -58,7 +58,7 @@ func (s *VaultSession) PurgeEntries(ctx context.Context, in PurgeEntriesInput) (
 		}
 	}
 
-	return s.write(ctx, func(w vaultWriter) ([]entry.Metadata, error) {
+	return s.write(ctx, func(w VaultWriter) ([]entry.Metadata, error) {
 		return in.purge(ctx, w, targets)
 	})
 }
@@ -79,7 +79,7 @@ func (in PurgeEntriesInput) selectTargets(metas []entry.Metadata) ([]entry.Metad
 
 // purge deletes targets that are still Trashed. An Entry another session already Purged is skipped when purging all
 // Trashed Entries; one Restored since confirmation aborts the whole Purge.
-func (in PurgeEntriesInput) purge(ctx context.Context, w vaultWriter, targets []entry.Metadata) ([]entry.Metadata, error) {
+func (in PurgeEntriesInput) purge(ctx context.Context, w VaultWriter, targets []entry.Metadata) ([]entry.Metadata, error) {
 	purged := make([]entry.Metadata, 0, len(targets))
 	ids := make([]id.UUID, 0, len(targets))
 	for _, target := range targets {

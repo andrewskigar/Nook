@@ -11,7 +11,7 @@ func (s *VaultSession) ListEntries(ctx context.Context, filter entry.Filter) ([]
 	if err := filter.Validate(); err != nil {
 		return nil, err
 	}
-	metas, err := s.read(ctx, func(r vaultReader) ([]entry.Metadata, error) {
+	metas, err := s.read(ctx, func(r VaultReader) ([]entry.Metadata, error) {
 		return r.ListMetadata(ctx)
 	})
 	if err != nil {

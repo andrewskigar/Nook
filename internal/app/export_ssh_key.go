@@ -65,7 +65,7 @@ func (s *VaultSession) ExportSSHKey(ctx context.Context, in ExportSSHKeyInput) (
 		return ExportSSHKeyOutput{}, err
 	}
 
-	e, err := s.read(ctx, func(r vaultReader) (*entry.Entry, error) {
+	e, err := s.read(ctx, func(r VaultReader) (*entry.Entry, error) {
 		if s.identityFiles == nil {
 			return nil, errors.New("identity file writer is not configured")
 		}

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/andrewskigar/nook/internal/adapter/entrycodec"
+	"github.com/andrewskigar/nook/internal/adapter/vaultfile/entrycodec"
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 )

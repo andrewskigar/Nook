@@ -1,4 +1,4 @@
-package crypto
+package vaultfile
 
 import (
 	"crypto/hkdf"
@@ -7,12 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sync"
 
 	"golang.org/x/crypto/chacha20poly1305"
 
-	"github.com/andrewskigar/nook/internal/adapter/entrycodec"
-	"github.com/andrewskigar/nook/internal/app"
+	"github.com/andrewskigar/nook/internal/adapter/vaultfile/entrycodec"
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/secret"
@@ -27,13 +25,12 @@ const (
 	blobKindSecret   = "secret"
 )
 
-// ErrCipherClosed signals an attempt to encrypt or decrypt after EntryCipher subkeys were zeroed.
-var ErrCipherClosed = errors.New("entry cipher session is closed")
+// errCipherClosed signals an attempt to encrypt or decrypt after the Entry subkeys were zeroed.
+var errCipherClosed = errors.New("entry cipher is closed")
 
-// EntryCipher holds HKDF-separated Metadata and Secret subkeys for an unlocked Vault Session.
-// It is safe for concurrent use, including concurrent Zero() from an idle auto-lock timer.
-type EntryCipher struct {
-	mu            sync.RWMutex
+// entryCipher holds the HKDF-separated Metadata and Secret subkeys of one UnlockedVault (ADR-0001).
+// It is not safe for concurrent use on its own: UnlockedVault's lock guards it.
+type entryCipher struct {
 	entropy       io.Reader
 	vaultID       id.UUID
 	formatVersion uint32
@@ -42,17 +39,9 @@ type EntryCipher struct {
 	closed        bool
 }
 
-// Compile-time check that Envelope satisfies app.VaultCrypto.
-var _ app.VaultCrypto = (*Envelope)(nil)
-
-// OpenEntryCipher derives distinct 256-bit HKDF-SHA256 Metadata and Secret subkeys from vaultKey
-// and returns them behind app.EntryCipher.
-func (e *Envelope) OpenEntryCipher(header vault.Header, vaultKey *secret.Bytes) (app.EntryCipher, error) {
-	return e.newEntryCipher(header, vaultKey)
-}
-
-func (e *Envelope) newEntryCipher(header vault.Header, vaultKey *secret.Bytes) (*EntryCipher, error) {
-	if e == nil || e.entropy == nil {
+// newEntryCipher derives distinct 256-bit HKDF-SHA256 Metadata and Secret subkeys from vaultKey.
+func newEntryCipher(entropy io.Reader, header vault.Header, vaultKey *secret.Bytes) (*entryCipher, error) {
+	if entropy == nil {
 		return nil, errors.New("entropy source is required")
 	}
 	if err := header.Validate(); err != nil {
@@ -77,8 +66,8 @@ func (e *Envelope) newEntryCipher(header vault.Header, vaultKey *secret.Bytes) (
 		return nil, fmt.Errorf("derive secret subkey: %w", err)
 	}
 
-	return &EntryCipher{
-		entropy:       e.entropy,
+	return &entryCipher{
+		entropy:       entropy,
 		vaultID:       header.ID,
 		formatVersion: header.FormatVersion,
 		metaKey:       metaKey,
@@ -86,13 +75,8 @@ func (e *Envelope) newEntryCipher(header vault.Header, vaultKey *secret.Bytes) (
 	}, nil
 }
 
-// Zero overwrites both HKDF subkeys in memory and marks the cipher closed.
-func (c *EntryCipher) Zero() {
-	if c == nil {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
+// zero overwrites both HKDF subkeys in memory and marks the cipher closed.
+func (c *entryCipher) zero() {
 	clear(c.metaKey)
 	clear(c.secretKey)
 	c.metaKey = nil
@@ -100,15 +84,10 @@ func (c *EntryCipher) Zero() {
 	c.closed = true
 }
 
-// SealMetadata encodes Entry Metadata in the pinned Entry format and encrypts it under the Metadata subkey.
-func (c *EntryCipher) SealMetadata(meta entry.Metadata) ([]byte, error) {
-	if c == nil {
-		return nil, ErrCipherClosed
-	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
+// sealMetadata encodes Entry Metadata in the pinned Entry format and encrypts it under the Metadata subkey.
+func (c *entryCipher) sealMetadata(meta entry.Metadata) ([]byte, error) {
 	if c.closed {
-		return nil, ErrCipherClosed
+		return nil, errCipherClosed
 	}
 	plain, err := entrycodec.EncodeMetadata(c.formatVersion, meta)
 	if err != nil {
@@ -120,15 +99,10 @@ func (c *EntryCipher) SealMetadata(meta entry.Metadata) ([]byte, error) {
 	return sealXChaCha20Poly1305(c.entropy, c.metaKey, plain, aad)
 }
 
-// OpenMetadata authenticates and decrypts Entry Metadata using the Metadata subkey without touching any Secret.
-func (c *EntryCipher) OpenMetadata(entryID id.UUID, blob []byte) (entry.Metadata, error) {
-	if c == nil {
-		return entry.Metadata{}, ErrCipherClosed
-	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
+// openMetadata authenticates and decrypts Entry Metadata using the Metadata subkey without touching any Secret.
+func (c *entryCipher) openMetadata(entryID id.UUID, blob []byte) (entry.Metadata, error) {
 	if c.closed {
-		return entry.Metadata{}, ErrCipherClosed
+		return entry.Metadata{}, errCipherClosed
 	}
 
 	aad := encodeEntryAAD(c.formatVersion, c.vaultID, entryID, blobKindMetadata)
@@ -151,15 +125,10 @@ func (c *EntryCipher) OpenMetadata(entryID id.UUID, blob []byte) (entry.Metadata
 	return meta, nil
 }
 
-// SealSecret encodes a typed Entry Secret in the pinned Entry format and encrypts it under the Secret subkey.
-func (c *EntryCipher) SealSecret(entryID id.UUID, sec secret.Value) ([]byte, error) {
-	if c == nil {
-		return nil, ErrCipherClosed
-	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
+// sealSecret encodes a typed Entry Secret in the pinned Entry format and encrypts it under the Secret subkey.
+func (c *entryCipher) sealSecret(entryID id.UUID, sec secret.Value) ([]byte, error) {
 	if c.closed {
-		return nil, ErrCipherClosed
+		return nil, errCipherClosed
 	}
 	if entryID.IsZero() {
 		return nil, errors.New("entry ID is required")
@@ -174,15 +143,10 @@ func (c *EntryCipher) SealSecret(entryID id.UUID, sec secret.Value) ([]byte, err
 	return sealXChaCha20Poly1305(c.entropy, c.secretKey, plain, aad)
 }
 
-// OpenSecret authenticates and decrypts an Entry's Secret ciphertext into its concrete domain Secret type.
-func (c *EntryCipher) OpenSecret(entryID id.UUID, blob []byte) (secret.Value, error) {
-	if c == nil {
-		return nil, ErrCipherClosed
-	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
+// openSecret authenticates and decrypts an Entry's Secret ciphertext into its concrete domain Secret type.
+func (c *entryCipher) openSecret(entryID id.UUID, blob []byte) (secret.Value, error) {
 	if c.closed {
-		return nil, ErrCipherClosed
+		return nil, errCipherClosed
 	}
 
 	aad := encodeEntryAAD(c.formatVersion, c.vaultID, entryID, blobKindSecret)
@@ -195,6 +159,7 @@ func (c *EntryCipher) OpenSecret(entryID id.UUID, blob []byte) (secret.Value, er
 	return entrycodec.DecodeSecret(c.formatVersion, plain)
 }
 
+// encodeEntryAAD binds VaultID || EntryID || BlobKind || FormatVersion so blobs cannot be swapped across Entries.
 func encodeEntryAAD(version uint32, vaultID, entryID id.UUID, blobKind string) []byte {
 	kindBytes := []byte(blobKind)
 	buf := make([]byte, 0, len(entryAADTag)+4+16+16+2+len(kindBytes))

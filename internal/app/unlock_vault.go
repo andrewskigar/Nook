@@ -19,19 +19,13 @@ func (n *Nook) UnlockVault(ctx context.Context, in UnlockVaultInput) (*VaultSess
 	}
 	defer unlocked.zero()
 
-	cipher, err := n.crypto.OpenEntryCipher(unlocked.header, unlocked.vaultKey)
+	opened, err := n.store.OpenVault(ctx, unlocked.path, unlocked.header, unlocked.vaultKey)
 	if err != nil {
-		return nil, err
-	}
-
-	sessStore, err := n.store.OpenSession(ctx, unlocked.path)
-	if err != nil {
-		cipher.Zero()
 		return nil, err
 	}
 
 	return &VaultSession{
-		vault:         &unlockedVault{store: sessStore, cipher: cipher},
+		vault:         opened,
 		sshCodec:      n.sshCodec,
 		identityFiles: n.identityFiles,
 		entropy:       n.entropy,

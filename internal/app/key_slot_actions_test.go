@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/andrewskigar/nook/internal/adapter/crypto"
-	"github.com/andrewskigar/nook/internal/adapter/sqlite"
+	"github.com/andrewskigar/nook/internal/adapter/vaultfile"
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
@@ -22,7 +22,7 @@ func TestKeySlotActions_ListO1PasswordRotationSlotRevocationAndLockoutGuard(t *t
 	t0 := time.Date(2026, 12, 8, 14, 30, 0, 0, time.UTC)
 	clk := &manualClock{now: t0}
 
-	store := sqlite.NewStore()
+	store := vaultfile.NewStore(rand.Reader)
 	env := crypto.NewEnvelope(rand.Reader, crypto.WithArgon2Params(vault.Argon2Params{
 		MemoryKiB:   vault.MinArgon2MemoryKiB,
 		Iterations:  1,

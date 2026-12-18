@@ -14,7 +14,6 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/andrewskigar/nook/internal/adapter/crypto"
-	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
@@ -141,63 +140,6 @@ func TestSSHKeyCodec_GenerationParsingAndErrors(t *testing.T) {
 	// Nil entropy rejects GenerateEd25519.
 	if _, _, _, err := crypto.NewSSHKeyCodec(nil).GenerateEd25519("", nil); err == nil {
 		t.Fatal("expected error from GenerateEd25519 with nil entropy")
-	}
-}
-
-func TestEntryCipher_OpenEntryCipherAndClosedGuards(t *testing.T) {
-	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	env := crypto.NewEnvelope(rand.Reader)
-	header, _ := vault.NewHeader(now, rand.Reader)
-	vk, _ := vault.NewVaultKey(rand.Reader)
-	defer vk.Zero()
-
-	if _, err := crypto.NewEnvelope(nil).OpenEntryCipher(header, vk); err == nil {
-		t.Fatal("expected error for nil entropy")
-	}
-	if _, err := env.OpenEntryCipher(vault.Header{FormatVersion: vault.CurrentFormatVersion}, vk); err == nil {
-		t.Fatal("expected error for zero vault header ID")
-	}
-	if _, err := env.OpenEntryCipher(vault.Header{ID: header.ID, FormatVersion: 99}, vk); err == nil {
-		t.Fatal("expected error for unsupported format version")
-	}
-	if _, err := env.OpenEntryCipher(header, secret.NewString("short")); !errors.Is(err, vault.ErrInvalidVaultKey) {
-		t.Fatalf("short Vault Key: err = %v, want ErrInvalidVaultKey", err)
-	}
-
-	cipher, err := env.OpenEntryCipher(header, vk)
-	if err != nil {
-		t.Fatalf("OpenEntryCipher: %v", err)
-	}
-
-	eid, _ := id.NewV7(now, rand.Reader)
-	meta := entry.Metadata{
-		ID: eid, Title: "GitHub", Kind: secret.KindLogin,
-		Status: entry.StatusActive, CreatedAt: now, UpdatedAt: now,
-	}
-	login, _ := secret.NewLogin(secret.NewString("pw"), "")
-	defer login.Zero()
-
-	metaBlob, err := cipher.SealMetadata(meta)
-	if err != nil {
-		t.Fatalf("SealMetadata: %v", err)
-	}
-	secBlob, err := cipher.SealSecret(eid, login)
-	if err != nil {
-		t.Fatalf("SealSecret: %v", err)
-	}
-
-	cipher.Zero()
-	if _, err := cipher.SealMetadata(meta); !errors.Is(err, crypto.ErrCipherClosed) {
-		t.Fatalf("SealMetadata after Zero: err = %v, want ErrCipherClosed", err)
-	}
-	if _, err := cipher.OpenMetadata(eid, metaBlob); !errors.Is(err, crypto.ErrCipherClosed) {
-		t.Fatalf("OpenMetadata after Zero: err = %v, want ErrCipherClosed", err)
-	}
-	if _, err := cipher.SealSecret(eid, login); !errors.Is(err, crypto.ErrCipherClosed) {
-		t.Fatalf("SealSecret after Zero: err = %v, want ErrCipherClosed", err)
-	}
-	if _, err := cipher.OpenSecret(eid, secBlob); !errors.Is(err, crypto.ErrCipherClosed) {
-		t.Fatalf("OpenSecret after Zero: err = %v, want ErrCipherClosed", err)
 	}
 }
 

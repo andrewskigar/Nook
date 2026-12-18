@@ -1,15 +1,13 @@
-package crypto_test
+package vaultfile
 
 import (
 	"bytes"
 	"crypto/rand"
 	"errors"
 	"reflect"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/andrewskigar/nook/internal/adapter/crypto"
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/secret"
@@ -18,17 +16,16 @@ import (
 
 func TestEntryCipher_SplitSubkeysRoundTripAndNoPlaintextLeak(t *testing.T) {
 	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
-	env := crypto.NewEnvelope(rand.Reader)
 
 	header, _ := vault.NewHeader(now, rand.Reader)
 	vaultKey, _ := vault.NewVaultKey(rand.Reader)
 	defer vaultKey.Zero()
 
-	cipher, err := env.OpenEntryCipher(header, vaultKey)
+	cipher, err := newEntryCipher(rand.Reader, header, vaultKey)
 	if err != nil {
-		t.Fatalf("OpenEntryCipher failed: %v", err)
+		t.Fatalf("newEntryCipher failed: %v", err)
 	}
-	defer cipher.Zero()
+	defer cipher.zero()
 
 	eid, _ := id.NewV7(now, rand.Reader)
 	login, _ := secret.NewLogin(secret.NewString("super-secret-pw-99"), "recovery-code-xyz")
@@ -52,11 +49,11 @@ func TestEntryCipher_SplitSubkeysRoundTripAndNoPlaintextLeak(t *testing.T) {
 	}
 	defer e.Zero()
 
-	metaBlob, err := cipher.SealMetadata(e.Metadata)
+	metaBlob, err := cipher.sealMetadata(e.Metadata)
 	if err != nil {
 		t.Fatalf("SealMetadata: %v", err)
 	}
-	secretBlob, err := cipher.SealSecret(e.Metadata.ID, e.Secret)
+	secretBlob, err := cipher.sealSecret(e.Metadata.ID, e.Secret)
 	if err != nil {
 		t.Fatalf("SealSecret: %v", err)
 	}
@@ -67,7 +64,7 @@ func TestEntryCipher_SplitSubkeysRoundTripAndNoPlaintextLeak(t *testing.T) {
 		}
 	}
 
-	gotMeta, err := cipher.OpenMetadata(eid, metaBlob)
+	gotMeta, err := cipher.openMetadata(eid, metaBlob)
 	if err != nil {
 		t.Fatalf("OpenMetadata: %v", err)
 	}
@@ -75,7 +72,7 @@ func TestEntryCipher_SplitSubkeysRoundTripAndNoPlaintextLeak(t *testing.T) {
 		t.Fatalf("metadata mismatch:\ngot:  %+v\nwant: %+v", gotMeta, e.Metadata)
 	}
 
-	gotSecVal, err := cipher.OpenSecret(eid, secretBlob)
+	gotSecVal, err := cipher.openSecret(eid, secretBlob)
 	if err != nil {
 		t.Fatalf("OpenSecret: %v", err)
 	}
@@ -95,14 +92,13 @@ func TestEntryCipher_SplitSubkeysRoundTripAndNoPlaintextLeak(t *testing.T) {
 
 func TestEntryCipher_RejectsCrossEntrySwapCrossBlobKindSwapTamperAndPostZeroUse(t *testing.T) {
 	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
-	env := crypto.NewEnvelope(rand.Reader)
 	header, _ := vault.NewHeader(now, rand.Reader)
 	vaultKey, _ := vault.NewVaultKey(rand.Reader)
 	defer vaultKey.Zero()
 
-	cipher, err := env.OpenEntryCipher(header, vaultKey)
+	cipher, err := newEntryCipher(rand.Reader, header, vaultKey)
 	if err != nil {
-		t.Fatalf("OpenEntryCipher: %v", err)
+		t.Fatalf("newEntryCipher: %v", err)
 	}
 
 	id1, _ := id.NewV7(now, rand.Reader)
@@ -111,51 +107,50 @@ func TestEntryCipher_RejectsCrossEntrySwapCrossBlobKindSwapTamperAndPostZeroUse(
 	e1, _ := entry.New(entry.NewParams{ID: id1, Title: "One", Secret: login, Now: now})
 	defer e1.Zero()
 
-	metaBlob, _ := cipher.SealMetadata(e1.Metadata)
-	secretBlob, _ := cipher.SealSecret(id1, e1.Secret)
+	metaBlob, _ := cipher.sealMetadata(e1.Metadata)
+	secretBlob, _ := cipher.sealSecret(id1, e1.Secret)
 
 	// Swapping blobs onto a different Entry ID must fail AAD check.
-	if _, err := cipher.OpenMetadata(id2, metaBlob); !errors.Is(err, crypto.ErrAuthenticationFailed) {
+	if _, err := cipher.openMetadata(id2, metaBlob); !errors.Is(err, ErrAuthenticationFailed) {
 		t.Fatalf("expected ErrAuthenticationFailed when opening Metadata under wrong EntryID, got %v", err)
 	}
-	if _, err := cipher.OpenSecret(id2, secretBlob); !errors.Is(err, crypto.ErrAuthenticationFailed) {
+	if _, err := cipher.openSecret(id2, secretBlob); !errors.Is(err, ErrAuthenticationFailed) {
 		t.Fatalf("expected ErrAuthenticationFailed when opening Secret under wrong EntryID, got %v", err)
 	}
 
 	// Swapping Metadata ciphertext into OpenSecret (or vice-versa) must fail both subkey and BlobKind AAD.
-	if _, err := cipher.OpenSecret(id1, metaBlob); !errors.Is(err, crypto.ErrAuthenticationFailed) {
+	if _, err := cipher.openSecret(id1, metaBlob); !errors.Is(err, ErrAuthenticationFailed) {
 		t.Fatalf("expected ErrAuthenticationFailed when opening Metadata blob as Secret, got %v", err)
 	}
-	if _, err := cipher.OpenMetadata(id1, secretBlob); !errors.Is(err, crypto.ErrAuthenticationFailed) {
+	if _, err := cipher.openMetadata(id1, secretBlob); !errors.Is(err, ErrAuthenticationFailed) {
 		t.Fatalf("expected ErrAuthenticationFailed when opening Secret blob as Metadata, got %v", err)
 	}
 
 	// Flipping a bit in secretBlob must fail AEAD authentication.
 	tampered := append([]byte(nil), secretBlob...)
 	tampered[len(tampered)-1] ^= 0x01
-	if _, err := cipher.OpenSecret(id1, tampered); !errors.Is(err, crypto.ErrAuthenticationFailed) {
+	if _, err := cipher.openSecret(id1, tampered); !errors.Is(err, ErrAuthenticationFailed) {
 		t.Fatalf("expected ErrAuthenticationFailed on tampered Secret blob, got %v", err)
 	}
 
 	// Zeroing cipher prevents any subsequent decryption.
-	cipher.Zero()
-	if _, err := cipher.OpenSecret(id1, secretBlob); !errors.Is(err, crypto.ErrCipherClosed) {
-		t.Fatalf("expected ErrCipherClosed after Zero(), got %v", err)
+	cipher.zero()
+	if _, err := cipher.openSecret(id1, secretBlob); !errors.Is(err, errCipherClosed) {
+		t.Fatalf("expected errCipherClosed after zero(), got %v", err)
 	}
 }
 
 func TestEntryCipher_SSHKeyRehydratesDirectlyWithoutReParsingEncryptedPEMOnRead(t *testing.T) {
 	now := time.Date(2026, 12, 8, 18, 0, 0, 0, time.UTC)
-	env := crypto.NewEnvelope(rand.Reader)
 	header, _ := vault.NewHeader(now, rand.Reader)
 	vaultKey, _ := vault.NewVaultKey(rand.Reader)
 	defer vaultKey.Zero()
 
-	cipher, err := env.OpenEntryCipher(header, vaultKey)
+	cipher, err := newEntryCipher(rand.Reader, header, vaultKey)
 	if err != nil {
-		t.Fatalf("OpenEntryCipher: %v", err)
+		t.Fatalf("newEntryCipher: %v", err)
 	}
-	defer cipher.Zero()
+	defer cipher.zero()
 
 	eid, _ := id.NewV7(now, rand.Reader)
 	// Synthetic non-PEM PrivateKey proves OpenSecret rehydrates directly from authenticated fields
@@ -175,11 +170,11 @@ func TestEntryCipher_SSHKeyRehydratesDirectlyWithoutReParsingEncryptedPEMOnRead(
 	}
 	defer sshSec.Zero()
 
-	blob, err := cipher.SealSecret(eid, sshSec)
+	blob, err := cipher.sealSecret(eid, sshSec)
 	if err != nil {
 		t.Fatalf("SealSecret SSHKey: %v", err)
 	}
-	opened, err := cipher.OpenSecret(eid, blob)
+	opened, err := cipher.openSecret(eid, blob)
 	if err != nil {
 		t.Fatalf("OpenSecret SSHKey: %v", err)
 	}
@@ -195,48 +190,61 @@ func TestEntryCipher_SSHKeyRehydratesDirectlyWithoutReParsingEncryptedPEMOnRead(
 	}
 }
 
-func TestEntryCipher_ConcurrentAccessAndZero(t *testing.T) {
-	now := time.Date(2026, 12, 7, 20, 0, 0, 0, time.UTC)
-	env := crypto.NewEnvelope(rand.Reader)
+func TestEntryCipher_RejectsBadInputsAndUseAfterZero(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	header, _ := vault.NewHeader(now, rand.Reader)
-	vaultKey, _ := vault.NewVaultKey(rand.Reader)
-	defer vaultKey.Zero()
+	vk, _ := vault.NewVaultKey(rand.Reader)
+	defer vk.Zero()
 
-	cipher, err := env.OpenEntryCipher(header, vaultKey)
+	if _, err := newEntryCipher(nil, header, vk); err == nil {
+		t.Fatal("expected error for nil entropy")
+	}
+	if _, err := newEntryCipher(rand.Reader, vault.Header{FormatVersion: vault.CurrentFormatVersion}, vk); err == nil {
+		t.Fatal("expected error for zero vault header ID")
+	}
+	if _, err := newEntryCipher(rand.Reader, vault.Header{ID: header.ID, FormatVersion: 99}, vk); err == nil {
+		t.Fatal("expected error for unsupported format version")
+	}
+	if _, err := newEntryCipher(rand.Reader, header, secret.NewString("short")); !errors.Is(err, vault.ErrInvalidVaultKey) {
+		t.Fatalf("short Vault Key: err = %v, want ErrInvalidVaultKey", err)
+	}
+
+	cipher, err := newEntryCipher(rand.Reader, header, vk)
 	if err != nil {
-		t.Fatalf("OpenEntryCipher: %v", err)
+		t.Fatalf("newEntryCipher: %v", err)
 	}
 
 	eid, _ := id.NewV7(now, rand.Reader)
 	meta := entry.Metadata{
-		ID:        eid,
-		Title:     "Concurrent",
-		Kind:      secret.KindLogin,
-		Status:    entry.StatusActive,
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID: eid, Title: "GitHub", Kind: secret.KindLogin,
+		Status: entry.StatusActive, CreatedAt: now, UpdatedAt: now,
 	}
-	metaBlob, err := cipher.SealMetadata(meta)
+	login, _ := secret.NewLogin(secret.NewString("pw"), "")
+	defer login.Zero()
+
+	metaBlob, err := cipher.sealMetadata(meta)
 	if err != nil {
-		t.Fatalf("SealMetadata: %v", err)
+		t.Fatalf("sealMetadata: %v", err)
+	}
+	secBlob, err := cipher.sealSecret(eid, login)
+	if err != nil {
+		t.Fatalf("sealSecret: %v", err)
+	}
+	if _, err := cipher.sealSecret(id.UUID{}, login); err == nil {
+		t.Fatal("expected error sealing a Secret without an Entry ID")
 	}
 
-	var wg sync.WaitGroup
-	for range 8 {
-		wg.Go(func() {
-			for range 20 {
-				_, openErr := cipher.OpenMetadata(eid, metaBlob)
-				if openErr != nil && !errors.Is(openErr, crypto.ErrCipherClosed) {
-					t.Errorf("unexpected OpenMetadata error: %v", openErr)
-					return
-				}
-			}
-		})
+	cipher.zero()
+	if _, err := cipher.sealMetadata(meta); !errors.Is(err, errCipherClosed) {
+		t.Fatalf("sealMetadata after zero: err = %v, want errCipherClosed", err)
 	}
-	cipher.Zero()
-	wg.Wait()
-
-	if _, err := cipher.OpenMetadata(eid, metaBlob); !errors.Is(err, crypto.ErrCipherClosed) {
-		t.Fatalf("expected ErrCipherClosed after Zero, got %v", err)
+	if _, err := cipher.openMetadata(eid, metaBlob); !errors.Is(err, errCipherClosed) {
+		t.Fatalf("openMetadata after zero: err = %v, want errCipherClosed", err)
+	}
+	if _, err := cipher.sealSecret(eid, login); !errors.Is(err, errCipherClosed) {
+		t.Fatalf("sealSecret after zero: err = %v, want errCipherClosed", err)
+	}
+	if _, err := cipher.openSecret(eid, secBlob); !errors.Is(err, errCipherClosed) {
+		t.Fatalf("openSecret after zero: err = %v, want errCipherClosed", err)
 	}
 }

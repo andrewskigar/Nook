@@ -15,7 +15,7 @@ import (
 
 	"github.com/andrewskigar/nook/internal/adapter/cli"
 	"github.com/andrewskigar/nook/internal/adapter/crypto"
-	"github.com/andrewskigar/nook/internal/adapter/sqlite"
+	"github.com/andrewskigar/nook/internal/adapter/vaultfile"
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
@@ -44,8 +44,8 @@ func (p *queuedPrompter) PromptMultiLineSecret(ctx context.Context, prompt strin
 	return p.PromptSecret(ctx, prompt)
 }
 
-func newInitTestDeps(in string, out, errOut *bytes.Buffer, prompter cli.SecretPrompter, envMap map[string]string) (cli.Dependencies, *sqlite.Store, *crypto.Envelope) {
-	store := sqlite.NewStore()
+func newInitTestDeps(in string, out, errOut *bytes.Buffer, prompter cli.SecretPrompter, envMap map[string]string) (cli.Dependencies, *vaultfile.Store, *crypto.Envelope) {
+	store := vaultfile.NewStore(rand.Reader)
 	env := crypto.NewEnvelope(rand.Reader, crypto.WithArgon2Params(vault.Argon2Params{
 		MemoryKiB:   vault.MinArgon2MemoryKiB,
 		Iterations:  1,

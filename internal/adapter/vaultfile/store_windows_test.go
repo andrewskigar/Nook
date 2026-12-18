@@ -1,6 +1,6 @@
 //go:build windows
 
-package sqlite_test
+package vaultfile_test
 
 import (
 	"crypto/rand"
@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/andrewskigar/nook/internal/adapter/ownerfs/ownerfstest"
-	"github.com/andrewskigar/nook/internal/adapter/sqlite"
+	"github.com/andrewskigar/nook/internal/adapter/vaultfile"
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/vault"
@@ -25,7 +25,7 @@ func TestStore_WindowsVaultFileAndNewDirGetProtectedOwnerOnlyDACL(t *testing.T) 
 	if err != nil {
 		t.Fatalf("NewMasterPasswordSlot: %v", err)
 	}
-	store := sqlite.NewStore()
+	store := vaultfile.NewStore(rand.Reader)
 
 	// 1. Vault created inside an existing loose (Everyone-readable) directory gets protected owner-only DACLs
 	// on vault.nook AND its -wal/-shm sidecars across open sessions and closes.
@@ -38,15 +38,15 @@ func TestStore_WindowsVaultFileAndNewDirGetProtectedOwnerOnlyDACL(t *testing.T) 
 	ownerfstest.AssertOwnerOnly(t, directVault+"-wal", 0)
 	ownerfstest.AssertOwnerOnly(t, directVault+"-shm", 0)
 
-	sess, err := store.OpenSession(t.Context(), directVault)
+	sess, err := store.OpenVault(t.Context(), directVault, header, testVaultKey(t))
 	if err != nil {
-		t.Fatalf("OpenSession (direct): %v", err)
+		t.Fatalf("OpenVault (direct): %v", err)
 	}
-	eid, _ := id.NewV7(now, rand.Reader)
-	if err := sess.InEntryWriteTx(t.Context(), func(tx app.EntryWriteTx) error {
-		return tx.InsertEntryCiphertexts(t.Context(), eid, []byte("meta-ct"), []byte("secret-ct"))
+	e := newTestLogin(t, now, "Owner only", "pw")
+	if err := sess.Write(t.Context(), func(w app.VaultWriter) error {
+		return w.InsertEntry(t.Context(), e)
 	}); err != nil {
-		t.Fatalf("InsertEntryCiphertexts: %v", err)
+		t.Fatalf("InsertEntry: %v", err)
 	}
 	// Sidecars must stay owner-only while the write session is actively open AND after Close().
 	ownerfstest.AssertOwnerOnly(t, directVault+"-wal", 0)

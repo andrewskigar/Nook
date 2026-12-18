@@ -45,7 +45,7 @@ flowchart TB
         Nook["app.Nook (GeneratePassword, InitVault, UnlockVault, AddPasskeySlot, ChangeMasterPassword, RunCommand)"]
         Session["*app.VaultSession (AddEntry, GetEntry, ListEntries, UpdateEntry, ArchiveEntry, TrashEntry, RestoreEntry, PurgeEntries, ListKeySlots, RemoveKeySlot, ExportSSHKey, ResolveSecretReferences, Close)"]
         Sources["Credential sources (ExplicitPassword / GeneratedPassword, GenerateSSHKey / ImportSSHKey; sealed per-kind Add & Update Secret inputs + SecretChange)"]
-        Ports["Consumer-Defined Ports (VaultStore, SessionStore, VaultCrypto, EntryCipher, SSHKeyCodec, PasskeyProvider, IdentityFileWriter, ProcessLauncher, Clock)"]
+        Ports["Consumer-Defined Ports (VaultStore, UnlockedVault with VaultReader / VaultWriter scopes, VaultCrypto, SSHKeyCodec, PasskeyProvider, IdentityFileWriter, ProcessLauncher, Clock)"]
     end
 
     subgraph Domain["internal/domain (Pure Go Stdlib DDD Core)"]
@@ -56,9 +56,9 @@ flowchart TB
     end
 
     subgraph Driven["Driven Adapters (Outbound)"]
-        ASQL["internal/adapter/sqlite (modernc.org/sqlite WAL)"]
-        ACrypto["internal/adapter/crypto (Argon2id + HKDF + XChaCha20-Poly1305 AEAD/AAD, EntryCipher & OpenSSH SSHKeyCodec)"]
-        ACodec["internal/adapter/entrycodec (versioned Entry format: Metadata & Secret ⇄ plaintext bytes)"]
+        ASQL["internal/adapter/vaultfile (Vault file: modernc.org/sqlite WAL, Entry sealing with HKDF + XChaCha20-Poly1305 AEAD/AAD)"]
+        ACrypto["internal/adapter/crypto (Argon2id / PRF Key Slot wrapping & OpenSSH SSHKeyCodec)"]
+        ACodec["internal/adapter/vaultfile/entrycodec (versioned Entry format: Metadata & Secret ⇄ plaintext bytes)"]
         APasskey["internal/adapter/passkey (Windows webauthn.dll PRF)"]
         APath["internal/adapter/vaultpath (Vault file location)"]
         AClip["internal/adapter/clipboard (Win32 / POSIX Clipboard)"]
@@ -97,8 +97,8 @@ flowchart TB
 
     ASQL -.->|implements| Ports
     ASQL --> AOwnerFS
+    ASQL --> ACodec
     ACrypto -.->|implements| Ports
-    ACrypto --> ACodec
     APasskey -.->|implements| Ports
     AIdent -.->|implements| Ports
     AProc -.->|implements| Ports
@@ -129,7 +129,7 @@ flowchart LR
     Codec -->|sealed as| SecBlob
 ```
 
-`internal/adapter/entrycodec` owns the plaintext Entry format: a `{"v","kind","data"}` envelope with one explicit, pinned data shape per Secret kind (fixtures under `internal/adapter/entrycodec/testdata/`). `EntryCipher` in `internal/adapter/crypto` only seals and opens those bytes. Sensitive values travel between the format and `*secret.Bytes` without passing through Go strings.
+`internal/adapter/vaultfile` owns the whole Vault file ([ADR-0006](./docs/adr/0006-vault-file-owns-entry-sealing.md)): its `entrycodec` subpackage defines the plaintext Entry format, a `{"v","kind","data"}` envelope with one explicit, pinned data shape per Secret kind (fixtures under `internal/adapter/vaultfile/entrycodec/testdata/`), and the Entry cipher beside it seals and opens those bytes. The application layer only ever sees Entries. Sensitive values travel between the format and `*secret.Bytes` without passing through Go strings.
 
 ### 3. Three-State Entry Lifecycle
 
@@ -169,7 +169,8 @@ nook/
 │   ├── 0002-pure-go-sqlite-ciphertext-store.md
 │   ├── 0003-port-isolated-ssh-key-parsing-and-generation.md
 │   ├── 0004-secret-reference-resolution-and-run-isolation.md
-│   └── 0005-actions-as-methods-and-validation-placement.md
+│   ├── 0005-actions-as-methods-and-validation-placement.md
+│   └── 0006-vault-file-owns-entry-sealing.md
 ├── cmd/nook/
 │   └── main.go                       # Explicit constructor Composition Root
 └── internal/
@@ -183,12 +184,12 @@ nook/
         ├── cli/                      # Driving Cobra CLI adapter, echo-off TTY prompter, formatters
         ├── childprocess/             # Child process launcher for nook run: interrupt forwarding, exit codes, streaming output masker
         ├── clipboard/                # Zero-cgo Win32 (concealed history/cloud) & POSIX conditional-clear clipboard adapter
-        ├── crypto/                   # Argon2id, HKDF-SHA256, XChaCha20-Poly1305 EntryCipher & OpenSSH SSHKeyCodec
-        ├── entrycodec/               # Versioned plaintext Entry format (pinned per-kind shapes, string-free secrets)
+        ├── crypto/                   # Argon2id & Passkey PRF Key Slot wrapping, OpenSSH SSHKeyCodec
         ├── identityfile/             # OpenSSH identity file writer for SSH Key Export (transactional keypair writes)
         ├── ownerfs/                  # Cross-platform owner-only file & directory creation (Unix 0600/0700, Windows protected DACL)
         ├── passkey/                  # Zero-cgo Windows webauthn.dll PRF adapter & non-Windows fallback
-        ├── sqlite/                   # Pure-Go modernc.org/sqlite WAL Vault & Session adapter
+        ├── vaultfile/                # The Vault file: pure-Go SQLite WAL, Entry sealing, and the UnlockedVault scopes
+        │   └── entrycodec/           # Versioned plaintext Entry format (pinned per-kind shapes, string-free secrets)
         └── vaultpath/                # Canonical Vault file location (explicit path, NOOK_VAULT, OS default) for any driving adapter
 ```
 
@@ -351,7 +352,7 @@ go list -f "{{.ImportPath}}: {{.Imports}}" ./internal/app/...
 
 Two test suites pin output byte-for-byte against checked-in files, so format drift fails CI:
 
-- `internal/adapter/entrycodec/testdata/*.json`: the plaintext Entry format every existing Vault depends on. Regenerate only for a deliberate format change: `go test ./internal/adapter/crypto/ -run PinnedPlaintext -record-entry-format`.
+- `internal/adapter/vaultfile/entrycodec/testdata/*.json`: the plaintext Entry format every existing Vault depends on. Regenerate only for a deliberate format change: `go test ./internal/adapter/vaultfile/ -run PinnedPlaintext -record-entry-format`.
 - `internal/adapter/cli/testdata/get/*.golden`: `nook get` `--json`, `--field`, and `--clip` output per Secret kind. Regenerate after a deliberate output change: `go test ./internal/adapter/cli/ -run PinsJSON -update-get-goldens`.
 
 ---
@@ -362,7 +363,7 @@ Two test suites pin output byte-for-byte against checked-in files, so format dri
 - **Adding a Web Service or Desktop GUI**: Construct the same `*app.Nook` module wired in `cmd/nook/main.go`, reuse `vaultpath.Resolve` (`internal/adapter/vaultpath`) for the canonical OS Vault location, and mount an HTTP/gRPC or GUI (e.g., Wails/Fyne) driving adapter under `internal/adapter/`. Long-lived processes can hold an unlocked `*app.VaultSession` in memory with an idle auto-lock timer calling `session.Close()` to wipe HKDF subkeys, even while an action waits on the user: actions ask through callbacks on their input (`UpdateEntryInput.RequestSecret`, `PurgeEntriesInput.Confirm`, `RemoveKeySlotInput.Confirm`, `ImportSSHKey.RequestPassphrase`) and never hold the session lock while asking.
 - **Adding Additional Secret Kinds**: No SQLite table migration or `Entry` aggregate restructuring is required. Each step lives with the kind:
   1. In `internal/domain/secret`, add the `Kind` constant (and accept it in `Kind.IsValid` and `Kind.DisplayName`) and a type implementing `secret.Value` (`Kind()`, `Validate()`, `CheckSize()` against its `SizeLimit` when it enters a Vault, `Zero()`, and `Fields(at)` returning its `FieldSet` and Primary Field), plus a `secret.Change` type that owns its update rules.
-  2. In `internal/adapter/entrycodec/secret_shapes.go`, add its explicit storage shape (encode and strict decode), then pin it: add an input to `formatFixtureSecrets` in `internal/adapter/crypto/entry_cipher_format_test.go` and record its fixture with `-record-entry-format`.
+  2. In `internal/adapter/vaultfile/entrycodec/secret_shapes.go`, add its explicit storage shape (encode and strict decode), then pin it: add an input to `formatFixtureSecrets` in `internal/adapter/vaultfile/entry_cipher_format_test.go` and record its fixture with `-record-entry-format`.
   3. In `internal/app`, add its `AddSecretInput` implementation (and a custom `UpdateSecretInput` only if updating requires an external port; pure-domain `secret.Change` values plug directly into `app.SecretChange`, which the `RequestSecret` callback returns); in `internal/adapter/cli/secret_input.go`, add its flag rules and acquisition branch. `nook get` renders the new kind from its `FieldSet` with no further changes.
 
 ## Documentation
@@ -375,6 +376,7 @@ Two test suites pin output byte-for-byte against checked-in files, so format dri
 - [ADR-0003: Isolate OpenSSH key parsing and generation behind an application port](./docs/adr/0003-port-isolated-ssh-key-parsing-and-generation.md)
 - [ADR-0004: Whole-value Secret References, Active-only resolution, and masked-by-default subprocess execution](./docs/adr/0004-secret-reference-resolution-and-run-isolation.md)
 - [ADR-0005: Actions are methods with one shape, and each layer validates what only it can know](./docs/adr/0005-actions-as-methods-and-validation-placement.md)
+- [ADR-0006: The Vault file adapter owns Entry sealing, and the application layer never sees ciphertext](./docs/adr/0006-vault-file-owns-entry-sealing.md)
 
 ## License
 

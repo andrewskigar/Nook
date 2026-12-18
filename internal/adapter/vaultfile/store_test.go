@@ -1,4 +1,4 @@
-package sqlite_test
+package vaultfile_test
 
 import (
 	"bytes"
@@ -13,7 +13,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/andrewskigar/nook/internal/adapter/crypto"
-	"github.com/andrewskigar/nook/internal/adapter/sqlite"
+	"github.com/andrewskigar/nook/internal/adapter/vaultfile"
 	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
@@ -46,7 +46,7 @@ func TestStore_CreatesWALVaultWithSchemaVersionAndPersistsHeaderAndKeySlot(t *te
 		t.Fatalf("wrap slot: %v", err)
 	}
 
-	store := sqlite.NewStore()
+	store := vaultfile.NewStore(rand.Reader)
 	if err := store.CreateVault(t.Context(), vaultPath, header, []vault.KeySlot{slot}); err != nil {
 		t.Fatalf("CreateVault failed: %v", err)
 	}
@@ -98,8 +98,8 @@ func TestStore_CreatesWALVaultWithSchemaVersionAndPersistsHeaderAndKeySlot(t *te
 	if err := db.QueryRow("PRAGMA user_version;").Scan(&userVersion); err != nil {
 		t.Fatalf("query user_version: %v", err)
 	}
-	if userVersion != sqlite.SchemaVersion {
-		t.Fatalf("expected PRAGMA user_version=%d, got %d", sqlite.SchemaVersion, userVersion)
+	if userVersion != vaultfile.SchemaVersion {
+		t.Fatalf("expected PRAGMA user_version=%d, got %d", vaultfile.SchemaVersion, userVersion)
 	}
 }
 
@@ -117,7 +117,7 @@ func TestStore_RefusesToOverwriteExistingVaultFile(t *testing.T) {
 	slotID, _ := id.NewV7(now, rand.Reader)
 	slot, _ := vault.NewMasterPasswordSlot(slotID, header.ID, "Master Password", params, []byte("ciphertext"), now)
 
-	store := sqlite.NewStore()
+	store := vaultfile.NewStore(rand.Reader)
 	err := store.CreateVault(t.Context(), vaultPath, header, []vault.KeySlot{slot})
 	if !errors.Is(err, vault.ErrVaultAlreadyExists) {
 		t.Fatalf("expected ErrVaultAlreadyExists, got %v", err)
@@ -153,14 +153,14 @@ func TestStoreAndSession_AddReplaceListAndRemoveKeySlotsWithLockoutGuard(t *test
 		t.Fatalf("wrap slot1: %v", err)
 	}
 
-	store := sqlite.NewStore()
+	store := vaultfile.NewStore(rand.Reader)
 	if err := store.CreateVault(ctx, vaultPath, header, []vault.KeySlot{slot1}); err != nil {
 		t.Fatalf("CreateVault: %v", err)
 	}
 
-	sess, err := store.OpenSession(ctx, vaultPath)
+	sess, err := store.OpenVault(ctx, vaultPath, header, vaultKey)
 	if err != nil {
-		t.Fatalf("OpenSession: %v", err)
+		t.Fatalf("OpenVault: %v", err)
 	}
 	defer func() { _ = sess.Close() }()
 
@@ -180,7 +180,7 @@ func TestStoreAndSession_AddReplaceListAndRemoveKeySlotsWithLockoutGuard(t *test
 		t.Fatalf("ReplaceMasterPasswordSlot: %v", err)
 	}
 
-	// Add a second backup slot, verify Session.ListKeySlots returns both, then remove the backup slot.
+	// Add a second backup slot, verify a read scope lists both, then remove the backup slot.
 	pwBackup := vaulttest.MasterPassword("backup-pw")
 	defer pwBackup.Zero()
 	backupSlot, err := env.WrapMasterPasswordSlot(header, vaultKey, pwBackup, "Backup Slot", now.Add(2*time.Minute))
@@ -191,7 +191,7 @@ func TestStoreAndSession_AddReplaceListAndRemoveKeySlotsWithLockoutGuard(t *test
 		t.Fatalf("AddKeySlot: %v", err)
 	}
 
-	listed, err := sess.ListKeySlots(ctx)
+	listed, err := listKeySlots(t, sess)
 	if err != nil || len(listed) != 2 {
 		t.Fatalf("expected 2 KeySlots, got len=%d err=%v", len(listed), err)
 	}
@@ -202,7 +202,7 @@ func TestStoreAndSession_AddReplaceListAndRemoveKeySlotsWithLockoutGuard(t *test
 	if err := sess.RemoveKeySlot(ctx, backupSlot.ID); err != nil {
 		t.Fatalf("RemoveKeySlot backupSlot failed: %v", err)
 	}
-	afterRemove, err := sess.ListKeySlots(ctx)
+	afterRemove, err := listKeySlots(t, sess)
 	if err != nil || len(afterRemove) != 1 || afterRemove[0].ID != rotatedSlot.ID {
 		t.Fatalf("expected only rotatedSlot remaining, got %+v err=%v", afterRemove, err)
 	}
@@ -241,7 +241,7 @@ func TestStore_PersistsPasskeySlotAndPreservesItDuringPasswordRotation(t *testin
 		t.Fatalf("wrap pkSlot: %v", err)
 	}
 
-	store := sqlite.NewStore()
+	store := vaultfile.NewStore(rand.Reader)
 	if err := store.CreateVault(ctx, vaultPath, header, []vault.KeySlot{pwSlot}); err != nil {
 		t.Fatalf("CreateVault: %v", err)
 	}
@@ -291,7 +291,7 @@ func TestStore_PersistsPasskeySlotAndPreservesItDuringPasswordRotation(t *testin
 func TestStore_HardeningBlocksDSNInjectionForeignDBMutationAndMetadataTampering(t *testing.T) {
 	ctx := t.Context()
 	now := time.Date(2026, 12, 17, 11, 0, 0, 0, time.UTC)
-	store := sqlite.NewStore()
+	store := vaultfile.NewStore(rand.Reader)
 
 	// 1. Path containing URI special characters (% and #) works normally, while crafted ?_pragma= DSN
 	// injection fails cleanly rather than opening the underlying Vault file.
@@ -311,7 +311,7 @@ func TestStore_HardeningBlocksDSNInjectionForeignDBMutationAndMetadataTampering(
 		t.Fatalf("ReadVaultMetadata with special URI chars: %v", err)
 	}
 	injectedPath := specialPath + "?_pragma=foreign_keys(0)"
-	if _, err := store.OpenSession(ctx, injectedPath); err == nil {
+	if _, err := store.OpenVault(ctx, injectedPath, header, testVaultKey(t)); err == nil {
 		t.Fatal("expected DSN-injected vault path to fail")
 	}
 
@@ -327,8 +327,8 @@ func TestStore_HardeningBlocksDSNInjectionForeignDBMutationAndMetadataTampering(
 	}
 	_ = rawForeign.Close()
 
-	if _, err := store.OpenSession(ctx, foreignPath); !errors.Is(err, sqlite.ErrUnsupportedVersion) {
-		t.Fatalf("OpenSession foreign DB: err = %v, want ErrUnsupportedVersion", err)
+	if _, err := store.OpenVault(ctx, foreignPath, header, testVaultKey(t)); !errors.Is(err, vaultfile.ErrUnsupportedVersion) {
+		t.Fatalf("OpenVault foreign DB: err = %v, want ErrUnsupportedVersion", err)
 	}
 	if _, err := os.Stat(foreignPath + "-wal"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected no -wal sidecar created for foreign DB (stat err=%v)", err)
@@ -371,7 +371,7 @@ func TestStore_HardeningBlocksDSNInjectionForeignDBMutationAndMetadataTampering(
 		t.Fatalf("tamper format_version: %v", err)
 	}
 	_ = tamperDB2.Close()
-	if _, _, err := store.ReadVaultMetadata(ctx, specialPath); !errors.Is(err, sqlite.ErrUnsupportedVersion) {
+	if _, _, err := store.ReadVaultMetadata(ctx, specialPath); !errors.Is(err, vaultfile.ErrUnsupportedVersion) {
 		t.Fatalf("ReadVaultMetadata tampered format_version: err = %v, want ErrUnsupportedVersion", err)
 	}
 }

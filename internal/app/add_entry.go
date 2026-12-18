@@ -135,7 +135,7 @@ func (s *VaultSession) AddEntry(ctx context.Context, in AddEntryInput) (entry.Me
 	defer in.zeroSecrets()
 
 	// Building the Secret may ask the user for an SSH key passphrase, so it runs outside any scope.
-	if err := s.unlocked().ensureOpen(ctx); err != nil {
+	if err := s.check(ctx); err != nil {
 		return entry.Metadata{}, err
 	}
 	e, err := s.buildEntry(in)
@@ -144,7 +144,7 @@ func (s *VaultSession) AddEntry(ctx context.Context, in AddEntryInput) (entry.Me
 	}
 	defer e.Zero()
 
-	return s.write(ctx, func(w vaultWriter) (entry.Metadata, error) {
+	return s.write(ctx, func(w VaultWriter) (entry.Metadata, error) {
 		return e.Metadata, w.InsertEntry(ctx, e)
 	})
 }

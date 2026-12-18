@@ -159,7 +159,7 @@ func (s *VaultSession) UpdateEntry(ctx context.Context, in UpdateEntryInput) (en
 	if err := in.Validate(); err != nil {
 		return entry.Metadata{}, err
 	}
-	target, err := s.read(ctx, func(r vaultReader) (entry.Metadata, error) {
+	target, err := s.read(ctx, func(r VaultReader) (entry.Metadata, error) {
 		return s.findUpdateTarget(ctx, r, in)
 	})
 	if err != nil {
@@ -180,7 +180,7 @@ func (s *VaultSession) UpdateEntry(ctx context.Context, in UpdateEntryInput) (en
 		if !in.hasMetadataChanges() {
 			return entry.Metadata{}, ErrNoUpdateFields
 		}
-		return s.write(ctx, func(w vaultWriter) (entry.Metadata, error) {
+		return s.write(ctx, func(w VaultWriter) (entry.Metadata, error) {
 			return s.commitMetadataUpdate(ctx, w, target.ID, in)
 		})
 	}
@@ -194,14 +194,14 @@ func (s *VaultSession) UpdateEntry(ctx context.Context, in UpdateEntryInput) (en
 		return entry.Metadata{}, err
 	}
 	defer change.Zero()
-	return s.write(ctx, func(w vaultWriter) (entry.Metadata, error) {
+	return s.write(ctx, func(w VaultWriter) (entry.Metadata, error) {
 		return s.commitSecretUpdate(ctx, w, target.ID, in, change)
 	})
 }
 
 // findUpdateTarget resolves the Entry to update and tries the Metadata changes on a copy, so that an inactive Entry
 // or a rejected change is reported before the user is asked for a Secret.
-func (s *VaultSession) findUpdateTarget(ctx context.Context, r entryReader, in UpdateEntryInput) (entry.Metadata, error) {
+func (s *VaultSession) findUpdateTarget(ctx context.Context, r EntryReader, in UpdateEntryInput) (entry.Metadata, error) {
 	metas, err := r.ListMetadata(ctx)
 	if err != nil {
 		return entry.Metadata{}, err
@@ -217,7 +217,7 @@ func (s *VaultSession) findUpdateTarget(ctx context.Context, r entryReader, in U
 	return target, nil
 }
 
-func (s *VaultSession) commitMetadataUpdate(ctx context.Context, w vaultWriter, entryID id.UUID, in UpdateEntryInput) (entry.Metadata, error) {
+func (s *VaultSession) commitMetadataUpdate(ctx context.Context, w VaultWriter, entryID id.UUID, in UpdateEntryInput) (entry.Metadata, error) {
 	meta, err := w.LoadMetadata(ctx, entryID)
 	if err != nil {
 		return entry.Metadata{}, err
@@ -230,7 +230,7 @@ func (s *VaultSession) commitMetadataUpdate(ctx context.Context, w vaultWriter, 
 
 func (s *VaultSession) commitSecretUpdate(
 	ctx context.Context,
-	w vaultWriter,
+	w VaultWriter,
 	entryID id.UUID,
 	in UpdateEntryInput,
 	change secret.Change,

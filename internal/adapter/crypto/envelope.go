@@ -13,6 +13,7 @@ import (
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/chacha20poly1305"
 
+	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
@@ -37,11 +38,14 @@ func WithArgon2Params(params vault.Argon2Params) Option {
 	}
 }
 
-// Envelope implements Multi-Slot Key Wrapping and AEAD cryptographic operations.
+// Envelope wraps the Vault Key into Master Password and Passkey Key Slots and unwraps it again (ADR-0001).
 type Envelope struct {
 	entropy      io.Reader
 	argon2Params vault.Argon2Params
 }
+
+// Compile-time check that Envelope satisfies app.VaultCrypto.
+var _ app.VaultCrypto = (*Envelope)(nil)
 
 // NewEnvelope constructs a cryptographic Envelope backed by entropy.
 func NewEnvelope(entropy io.Reader, opts ...Option) *Envelope {

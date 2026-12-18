@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/andrewskigar/nook/internal/adapter/crypto"
-	"github.com/andrewskigar/nook/internal/adapter/sqlite"
+	"github.com/andrewskigar/nook/internal/adapter/vaultfile"
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
@@ -18,7 +18,7 @@ import (
 // authFixture is a Vault enrolled with a Master Password Key Slot ("master-pw-1") and one Passkey Key Slot ("Windows Hello").
 type authFixture struct {
 	path     string
-	store    *sqlite.Store
+	store    *vaultfile.Store
 	env      *crypto.Envelope
 	passkeys *fakePasskeyProvider
 	clk      *manualClock
@@ -29,7 +29,7 @@ func newAuthFixture(t *testing.T) *authFixture {
 	t.Helper()
 	f := &authFixture{
 		path:  filepath.Join(t.TempDir(), "auth-vault.nook"),
-		store: sqlite.NewStore(),
+		store: vaultfile.NewStore(rand.Reader),
 		env: crypto.NewEnvelope(rand.Reader, crypto.WithArgon2Params(vault.Argon2Params{
 			MemoryKiB:   vault.MinArgon2MemoryKiB,
 			Iterations:  1,
@@ -239,7 +239,7 @@ func TestUnlockVault_RejectsMissingCredentialAndPathBeforeReadingTheVault(t *tes
 		t.Fatal("blank path: want error")
 	}
 	missing := filepath.Join(t.TempDir(), "absent.nook")
-	if _, err := f.nook.UnlockVault(t.Context(), app.UnlockVaultInput{Path: missing, Credential: app.PasskeyCredential{}}); !errors.Is(err, sqlite.ErrVaultNotFound) {
+	if _, err := f.nook.UnlockVault(t.Context(), app.UnlockVaultInput{Path: missing, Credential: app.PasskeyCredential{}}); !errors.Is(err, vaultfile.ErrVaultNotFound) {
 		t.Fatalf("absent vault: err = %v, want ErrVaultNotFound", err)
 	}
 }

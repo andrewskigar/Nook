@@ -1,4 +1,4 @@
-package sqlite
+package vaultfile
 
 import (
 	"context"
@@ -8,7 +8,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/vault"
 )
@@ -74,50 +73,6 @@ func (s *Store) ReplaceMasterPasswordSlot(ctx context.Context, path string, newS
 		return err
 	}
 	checkpointWAL(ctx, db)
-	return nil
-}
-
-// ListKeySlots loads all enrolled Key Slots on the unlocked Session's Vault ordered by creation time.
-func (s *Session) ListKeySlots(ctx context.Context) ([]vault.KeySlot, error) {
-	if s == nil {
-		return nil, app.ErrSessionClosed
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.closed {
-		return nil, app.ErrSessionClosed
-	}
-	return queryKeySlots(ctx, s.db)
-}
-
-// RemoveKeySlot revokes slotID inside an IMMEDIATE ACID transaction while enforcing the last-slot lockout guard.
-func (s *Session) RemoveKeySlot(ctx context.Context, slotID id.UUID) error {
-	if s == nil {
-		return app.ErrSessionClosed
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.closed {
-		return app.ErrSessionClosed
-	}
-
-	err := withImmediateTx(ctx, s.db, func(tx *sql.Tx) error {
-		slots, err := queryKeySlots(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if err := vault.EnsureCanRemoveSlot(slots, slotID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM key_slots WHERE slot_id = ?`, slotID.String()); err != nil {
-			return fmt.Errorf("delete key slot %s: %w", slotID.String(), err)
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	checkpointWAL(ctx, s.db)
 	return nil
 }
 

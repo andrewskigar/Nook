@@ -8,7 +8,7 @@ import (
 
 // ListKeySlots loads enrolled Key Slots from the unlocked Vault and projects each into a public KeySlotSummary.
 func (s *VaultSession) ListKeySlots(ctx context.Context) ([]vault.KeySlotSummary, error) {
-	slots, err := s.read(ctx, func(r vaultReader) ([]vault.KeySlot, error) {
+	slots, err := s.read(ctx, func(r VaultReader) ([]vault.KeySlot, error) {
 		return r.ListKeySlots(ctx)
 	})
 	if err != nil {

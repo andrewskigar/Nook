@@ -14,7 +14,6 @@ import (
 
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/entry"
-	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
 	"github.com/andrewskigar/nook/internal/domain/vault/vaulttest"
@@ -27,50 +26,62 @@ type panickingStore struct {
 	metadata bool
 }
 
-func (s panickingStore) OpenSession(ctx context.Context, path string) (app.SessionStore, error) {
-	sess, err := s.VaultStore.OpenSession(ctx, path)
+func (s panickingStore) OpenVault(ctx context.Context, path string, header vault.Header, vaultKey *secret.Bytes) (app.UnlockedVault, error) {
+	uv, err := s.VaultStore.OpenVault(ctx, path, header, vaultKey)
 	if err != nil {
 		return nil, err
 	}
-	return panickingSessionStore{SessionStore: sess, metadata: s.metadata}, nil
+	return panickingVault{UnlockedVault: uv, metadata: s.metadata}, nil
 }
 
-type panickingSessionStore struct {
-	app.SessionStore
+// panickingVault hands actions scopes that panic while the real Vault's lock and write transaction are held.
+type panickingVault struct {
+	app.UnlockedVault
 	metadata bool
 }
 
-func (s panickingSessionStore) ListMetadataCiphertexts(ctx context.Context) ([]app.MetadataCiphertext, error) {
-	if s.metadata {
-		panic("metadata read failed")
-	}
-	return s.SessionStore.ListMetadataCiphertexts(ctx)
-}
-
-func (s panickingSessionStore) InEntryWriteTx(ctx context.Context, fn func(tx app.EntryWriteTx) error) error {
-	return s.SessionStore.InEntryWriteTx(ctx, func(tx app.EntryWriteTx) error {
-		return fn(panickingWriteTx{EntryWriteTx: tx})
+func (v panickingVault) Read(ctx context.Context, fn func(r app.VaultReader) error) error {
+	return v.UnlockedVault.Read(ctx, func(r app.VaultReader) error {
+		return fn(panickingReader{VaultReader: r, metadata: v.metadata})
 	})
 }
 
-type panickingWriteTx struct {
-	app.EntryWriteTx
+func (v panickingVault) Write(ctx context.Context, fn func(w app.VaultWriter) error) error {
+	return v.UnlockedVault.Write(ctx, func(w app.VaultWriter) error {
+		return fn(panickingWriter{VaultWriter: w})
+	})
 }
 
-func (panickingWriteTx) ListMetadataCiphertexts(context.Context) ([]app.MetadataCiphertext, error) {
-	panic("metadata read failed")
+type panickingReader struct {
+	app.VaultReader
+	metadata bool
 }
 
-func (panickingWriteTx) InsertEntryCiphertexts(context.Context, id.UUID, []byte, []byte) error {
-	panic("insert failed")
+func (r panickingReader) ListMetadata(ctx context.Context) ([]entry.Metadata, error) {
+	if r.metadata {
+		panic("metadata read failed")
+	}
+	return r.VaultReader.ListMetadata(ctx)
 }
 
-func (panickingSessionStore) LoadSecretCiphertext(context.Context, id.UUID) ([]byte, error) {
+func (panickingReader) OpenEntry(context.Context, entry.Metadata) (*entry.Entry, error) {
 	panic("secret read failed")
 }
 
-func (panickingSessionStore) ListKeySlots(context.Context) ([]vault.KeySlot, error) {
+func (panickingReader) ListKeySlots(context.Context) ([]vault.KeySlot, error) {
 	panic("key slot read failed")
+}
+
+type panickingWriter struct {
+	app.VaultWriter
+}
+
+func (panickingWriter) ListMetadata(context.Context) ([]entry.Metadata, error) {
+	panic("metadata read failed")
+}
+
+func (panickingWriter) InsertEntry(context.Context, *entry.Entry) error {
+	panic("insert failed")
 }
 
 // assertPanicLeavesVaultUsable runs a panicking action on its own session, then requires that the session still closes

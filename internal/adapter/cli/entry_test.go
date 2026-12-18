@@ -18,7 +18,7 @@ import (
 	"github.com/andrewskigar/nook/internal/adapter/cli"
 	"github.com/andrewskigar/nook/internal/adapter/crypto"
 	"github.com/andrewskigar/nook/internal/adapter/identityfile"
-	"github.com/andrewskigar/nook/internal/adapter/sqlite"
+	"github.com/andrewskigar/nook/internal/adapter/vaultfile"
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/secret"
@@ -61,7 +61,7 @@ func (f *cliFakePasskeyProvider) AssertPRF(_ context.Context, req app.PasskeyAss
 
 type cliVaultHarness struct {
 	vaultPath string
-	store     *sqlite.Store
+	store     *vaultfile.Store
 	env       *crypto.Envelope
 	passkeys  *cliFakePasskeyProvider
 	clock     app.Clock
@@ -72,7 +72,7 @@ type cliVaultHarness struct {
 
 func newCLIVaultHarness(t *testing.T, masterPassword string) cliVaultHarness {
 	t.Helper()
-	store := sqlite.NewStore()
+	store := vaultfile.NewStore(rand.Reader)
 	env := crypto.NewEnvelope(rand.Reader, crypto.WithArgon2Params(vault.Argon2Params{
 		MemoryKiB:   vault.MinArgon2MemoryKiB,
 		Iterations:  1,

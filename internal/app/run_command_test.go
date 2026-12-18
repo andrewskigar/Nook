@@ -16,11 +16,10 @@ import (
 	"github.com/andrewskigar/nook/internal/domain/vault/vaulttest"
 )
 
-// vaultWatch counts how many sessions hold an open store and live Entry subkeys.
+// vaultWatch counts how many Vaults were opened and how many are still open, holding a file and live Entry subkeys.
 type vaultWatch struct {
-	opened     int
-	openStores int
-	liveKeys   int
+	opened int
+	open   int
 }
 
 type watchedStore struct {
@@ -28,48 +27,24 @@ type watchedStore struct {
 	watch *vaultWatch
 }
 
-func (s watchedStore) OpenSession(ctx context.Context, path string) (app.SessionStore, error) {
-	sess, err := s.VaultStore.OpenSession(ctx, path)
+func (s watchedStore) OpenVault(ctx context.Context, path string, header vault.Header, vaultKey *secret.Bytes) (app.UnlockedVault, error) {
+	uv, err := s.VaultStore.OpenVault(ctx, path, header, vaultKey)
 	if err != nil {
 		return nil, err
 	}
 	s.watch.opened++
-	s.watch.openStores++
-	return watchedSessionStore{SessionStore: sess, watch: s.watch}, nil
+	s.watch.open++
+	return watchedVault{UnlockedVault: uv, watch: s.watch}, nil
 }
 
-type watchedSessionStore struct {
-	app.SessionStore
+type watchedVault struct {
+	app.UnlockedVault
 	watch *vaultWatch
 }
 
-func (s watchedSessionStore) Close() error {
-	s.watch.openStores--
-	return s.SessionStore.Close()
-}
-
-type watchedCrypto struct {
-	app.VaultCrypto
-	watch *vaultWatch
-}
-
-func (c watchedCrypto) OpenEntryCipher(header vault.Header, vaultKey *secret.Bytes) (app.EntryCipher, error) {
-	cipher, err := c.VaultCrypto.OpenEntryCipher(header, vaultKey)
-	if err != nil {
-		return nil, err
-	}
-	c.watch.liveKeys++
-	return watchedCipher{EntryCipher: cipher, watch: c.watch}, nil
-}
-
-type watchedCipher struct {
-	app.EntryCipher
-	watch *vaultWatch
-}
-
-func (c watchedCipher) Zero() {
-	c.watch.liveKeys--
-	c.EntryCipher.Zero()
+func (v watchedVault) Close() error {
+	v.watch.open--
+	return v.UnlockedVault.Close()
 }
 
 // recordingLauncher stands in for the operating system and records what is true at the moment of launch.
@@ -129,7 +104,7 @@ func newRunHarness(t *testing.T) *runHarness {
 	r.launcher = &recordingLauncher{watch: r.watch, events: &r.events}
 	r.nook = app.New(app.Config{
 		Store:     watchedStore{VaultStore: h.store, watch: r.watch},
-		Crypto:    watchedCrypto{VaultCrypto: h.env, watch: r.watch},
+		Crypto:    h.env,
 		Processes: r.launcher,
 		Clock:     h.clock,
 	})
@@ -157,8 +132,8 @@ func TestRunCommand_ClosesVaultSessionAndWipesKeysBeforeLaunch(t *testing.T) {
 	if r.launcher.launched != 1 || r.launcher.vaultAtLaunch.opened != 1 {
 		t.Fatalf("launched %d times after opening %d sessions, want 1 and 1", r.launcher.launched, r.launcher.vaultAtLaunch.opened)
 	}
-	if at := r.launcher.vaultAtLaunch; at.openStores != 0 || at.liveKeys != 0 {
-		t.Fatalf("at launch: %d open stores and %d live key sets, want none (ADR-0004)", at.openStores, at.liveKeys)
+	if at := r.launcher.vaultAtLaunch; at.open != 0 {
+		t.Fatalf("at launch: %d Vaults still open with live keys, want none (ADR-0004)", at.open)
 	}
 	if !r.password.IsZeroed() {
 		t.Fatal("the Unlock Credential must be wiped")
@@ -280,8 +255,8 @@ func TestRunCommand_LaunchesNothingWhenResolutionFails(t *testing.T) {
 			if r.unlocks != tc.unlocks {
 				t.Fatalf("asked to unlock %d times, want %d", r.unlocks, tc.unlocks)
 			}
-			if r.watch.openStores != 0 || r.watch.liveKeys != 0 {
-				t.Fatalf("left %d open stores and %d live key sets", r.watch.openStores, r.watch.liveKeys)
+			if r.watch.open != 0 {
+				t.Fatalf("left %d Vaults open with live keys", r.watch.open)
 			}
 		})
 	}

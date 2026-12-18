@@ -1,4 +1,4 @@
-package crypto
+package vaultfile
 
 import (
 	"crypto/rand"
@@ -14,10 +14,10 @@ import (
 	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
-var recordEntryFormat = flag.Bool("record-entry-format", false, "rewrite ../entrycodec/testdata/*.json from the plaintext EntryCipher seals")
+var recordEntryFormat = flag.Bool("record-entry-format", false, "rewrite entrycodec/testdata/*.json from the plaintext the entry cipher seals")
 
 // formatFixtureDir holds the pinned plaintext Entry format, shared with the entrycodec tests.
-var formatFixtureDir = filepath.Join("..", "entrycodec", "testdata")
+var formatFixtureDir = filepath.Join("entrycodec", "testdata")
 
 // trickyText exercises JSON escaping: quotes, backslash, control characters, HTML-sensitive characters, U+2028 and non-ASCII.
 const trickyText = "p\"a\\ss <w>&ord\n\t\b\x01  é 😀"
@@ -94,7 +94,7 @@ func formatFixtureSecrets(t *testing.T) map[string]secret.Value {
 	}
 }
 
-// TestEntryCipher_SealsThePinnedPlaintextFormat checks that what EntryCipher encrypts is exactly the pinned Entry format,
+// TestEntryCipher_SealsThePinnedPlaintextFormat checks that what the entry cipher encrypts is exactly the pinned Entry format,
 // so Vaults written by earlier builds keep opening and the format never drifts silently.
 func TestEntryCipher_SealsThePinnedPlaintextFormat(t *testing.T) {
 	header, err := vault.NewHeader(time.Now(), rand.Reader)
@@ -102,12 +102,12 @@ func TestEntryCipher_SealsThePinnedPlaintextFormat(t *testing.T) {
 	vaultKey, err := vault.NewVaultKey(rand.Reader)
 	must(t, err)
 	defer vaultKey.Zero()
-	c, err := NewEnvelope(rand.Reader).newEntryCipher(header, vaultKey)
+	c, err := newEntryCipher(rand.Reader, header, vaultKey)
 	must(t, err)
-	defer c.Zero()
+	defer c.zero()
 
 	for name, meta := range formatFixtureMetadata(t) {
-		blob, err := c.SealMetadata(meta)
+		blob, err := c.sealMetadata(meta)
 		must(t, err)
 		plain, err := openXChaCha20Poly1305(c.metaKey, blob, encodeEntryAAD(c.formatVersion, c.vaultID, meta.ID, blobKindMetadata))
 		must(t, err)
@@ -116,7 +116,7 @@ func TestEntryCipher_SealsThePinnedPlaintextFormat(t *testing.T) {
 
 	eid := mustParseID(t, "0193a6e2-5c00-7000-8000-000000000002")
 	for name, sec := range formatFixtureSecrets(t) {
-		blob, err := c.SealSecret(eid, sec)
+		blob, err := c.sealSecret(eid, sec)
 		must(t, err)
 		plain, err := openXChaCha20Poly1305(c.secretKey, blob, encodeEntryAAD(c.formatVersion, c.vaultID, eid, blobKindSecret))
 		must(t, err)

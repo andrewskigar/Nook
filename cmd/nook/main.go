@@ -16,7 +16,7 @@ import (
 	"github.com/andrewskigar/nook/internal/adapter/crypto"
 	"github.com/andrewskigar/nook/internal/adapter/identityfile"
 	"github.com/andrewskigar/nook/internal/adapter/passkey"
-	"github.com/andrewskigar/nook/internal/adapter/sqlite"
+	"github.com/andrewskigar/nook/internal/adapter/vaultfile"
 	"github.com/andrewskigar/nook/internal/app"
 )
 
@@ -44,7 +44,7 @@ func run() int {
 
 	clock := app.SystemClock{}
 	nook := app.New(app.Config{
-		Store:         sqlite.NewStore(),
+		Store:         vaultfile.NewStore(rand.Reader),
 		Crypto:        crypto.NewEnvelope(rand.Reader),
 		SSHKeys:       crypto.NewSSHKeyCodec(rand.Reader),
 		Passkeys:      passkey.NewOSProvider(),

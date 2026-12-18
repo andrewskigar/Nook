@@ -10,7 +10,7 @@ import (
 
 	"github.com/andrewskigar/nook/internal/adapter/crypto"
 	"github.com/andrewskigar/nook/internal/adapter/identityfile"
-	"github.com/andrewskigar/nook/internal/adapter/sqlite"
+	"github.com/andrewskigar/nook/internal/adapter/vaultfile"
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/secret"
@@ -20,7 +20,7 @@ import (
 
 type entryTestHarness struct {
 	vaultPath string
-	store     *sqlite.Store
+	store     *vaultfile.Store
 	env       *crypto.Envelope
 	clock     *manualClock
 	nook      *app.Nook
@@ -28,7 +28,7 @@ type entryTestHarness struct {
 
 func newEntryTestHarness(t *testing.T, now time.Time) entryTestHarness {
 	t.Helper()
-	store := sqlite.NewStore()
+	store := vaultfile.NewStore(rand.Reader)
 	env := crypto.NewEnvelope(rand.Reader, crypto.WithArgon2Params(vault.Argon2Params{
 		MemoryKiB:   vault.MinArgon2MemoryKiB,
 		Iterations:  1,
@@ -204,7 +204,7 @@ func TestGetEntry_DuplicateTitleDisambiguatesWithoutDecryptingSecretsAndDetectsT
 	got1.Zero()
 
 	// Explicit lookup of corrupted e2 by full ID fails AEAD authentication.
-	if _, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: e2.ID.String()}); !errors.Is(err, crypto.ErrAuthenticationFailed) {
+	if _, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: e2.ID.String()}); !errors.Is(err, vaultfile.ErrAuthenticationFailed) {
 		t.Fatalf("expected ErrAuthenticationFailed for tampered e2 secret_ciphertext, got %v", err)
 	}
 
@@ -217,7 +217,7 @@ func TestGetEntry_DuplicateTitleDisambiguatesWithoutDecryptingSecretsAndDetectsT
 	if err != nil {
 		t.Fatalf("swap secret_ciphertext across rows: %v", err)
 	}
-	if _, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: e2.ID.String()}); !errors.Is(err, crypto.ErrAuthenticationFailed) {
+	if _, err := sess.GetEntry(ctx, app.GetEntryInput{Selector: e2.ID.String()}); !errors.Is(err, vaultfile.ErrAuthenticationFailed) {
 		t.Fatalf("expected ErrAuthenticationFailed when secret_ciphertext is swapped across Entry IDs, got %v", err)
 	}
 }

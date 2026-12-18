@@ -51,7 +51,7 @@ func (o *ResolveSecretReferencesOutput) Zero() {
 // ResolveSecretReferences resolves every Secret Reference against Active Entries only (per ADR-0004), loading each
 // unique referenced Entry at most once and zeroing all intermediate Entry buffers before returning.
 func (s *VaultSession) ResolveSecretReferences(ctx context.Context, in ResolveSecretReferencesInput) (ResolveSecretReferencesOutput, error) {
-	return s.read(ctx, func(r vaultReader) (ResolveSecretReferencesOutput, error) {
+	return s.read(ctx, func(r VaultReader) (ResolveSecretReferencesOutput, error) {
 		if len(in.Bindings) == 0 {
 			return ResolveSecretReferencesOutput{}, nil
 		}
@@ -61,7 +61,7 @@ func (s *VaultSession) ResolveSecretReferences(ctx context.Context, in ResolveSe
 
 func resolveReferences(
 	ctx context.Context,
-	r vaultReader,
+	r VaultReader,
 	bindings []SecretReferenceBinding,
 	now time.Time,
 ) (ResolveSecretReferencesOutput, error) {

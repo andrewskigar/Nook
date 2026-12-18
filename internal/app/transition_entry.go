@@ -18,7 +18,7 @@ func (s *VaultSession) transitionEntry(
 	in TransitionEntryInput,
 	transition func(meta *entry.Metadata, now time.Time) error,
 ) (entry.Metadata, error) {
-	return s.write(ctx, func(w vaultWriter) (entry.Metadata, error) {
+	return s.write(ctx, func(w VaultWriter) (entry.Metadata, error) {
 		metas, err := w.ListMetadata(ctx)
 		if err != nil {
 			return entry.Metadata{}, err

@@ -35,7 +35,7 @@ func (o *GetEntryOutput) Zero() {
 // GetEntry resolves a single Active or Archived Entry against Entry Metadata only, then decrypts only that Entry's Secret.
 // Asking for Rotation History of a Kind that does not keep it reports entry.ErrKindMismatch.
 func (s *VaultSession) GetEntry(ctx context.Context, in GetEntryInput) (GetEntryOutput, error) {
-	e, err := s.read(ctx, func(r vaultReader) (*entry.Entry, error) {
+	e, err := s.read(ctx, func(r VaultReader) (*entry.Entry, error) {
 		meta, err := resolveReadable(ctx, r, in.Selector)
 		if err != nil {
 			return nil, err

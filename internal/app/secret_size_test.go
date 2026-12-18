@@ -136,36 +136,28 @@ func storeOversizedLogin(t *testing.T, h entryTestHarness, title string, passwor
 		t.Fatalf("UnwrapMasterPasswordSlot: %v", err)
 	}
 	defer vaultKey.Zero()
-	cipher, err := h.env.OpenEntryCipher(header, vaultKey)
-	if err != nil {
-		t.Fatalf("OpenEntryCipher: %v", err)
-	}
-	defer cipher.Zero()
 
 	now := h.clock.now
 	entryID, err := id.NewV7(now, rand.Reader)
 	if err != nil {
 		t.Fatalf("NewV7: %v", err)
 	}
-	metaBlob, err := cipher.SealMetadata(entry.Metadata{
-		ID: entryID, Title: title, Kind: secret.KindLogin, Status: entry.StatusActive, CreatedAt: now, UpdatedAt: now,
-	})
-	if err != nil {
-		t.Fatalf("SealMetadata: %v", err)
+	// Built as a struct literal, because entry.New would reject the oversized password.
+	oversized := &entry.Entry{
+		Metadata: entry.Metadata{
+			ID: entryID, Title: title, Kind: secret.KindLogin, Status: entry.StatusActive, CreatedAt: now, UpdatedAt: now,
+		},
+		Secret: &secret.Login{Password: secret.NewBytes(password)},
 	}
-	secretBlob, err := cipher.SealSecret(entryID, &secret.Login{Password: secret.NewBytes(password)})
+	uv, err := h.store.OpenVault(ctx, h.vaultPath, header, vaultKey)
 	if err != nil {
-		t.Fatalf("SealSecret: %v", err)
+		t.Fatalf("OpenVault: %v", err)
 	}
-	store, err := h.store.OpenSession(ctx, h.vaultPath)
-	if err != nil {
-		t.Fatalf("OpenSession: %v", err)
-	}
-	defer func() { _ = store.Close() }()
-	if err := store.InEntryWriteTx(ctx, func(tx app.EntryWriteTx) error {
-		return tx.InsertEntryCiphertexts(ctx, entryID, metaBlob, secretBlob)
+	defer func() { _ = uv.Close() }()
+	if err := uv.Write(ctx, func(w app.VaultWriter) error {
+		return w.InsertEntry(ctx, oversized)
 	}); err != nil {
-		t.Fatalf("InsertEntryCiphertexts: %v", err)
+		t.Fatalf("InsertEntry: %v", err)
 	}
 }
 

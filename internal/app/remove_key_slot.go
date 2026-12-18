@@ -31,7 +31,7 @@ func (s *VaultSession) RemoveKeySlot(ctx context.Context, in RemoveKeySlotInput)
 	if err := in.Validate(); err != nil {
 		return vault.KeySlotSummary{}, err
 	}
-	slots, err := s.read(ctx, func(r vaultReader) ([]vault.KeySlot, error) {
+	slots, err := s.read(ctx, func(r VaultReader) ([]vault.KeySlot, error) {
 		return r.ListKeySlots(ctx)
 	})
 	if err != nil {
@@ -57,7 +57,7 @@ func (s *VaultSession) RemoveKeySlot(ctx context.Context, in RemoveKeySlotInput)
 		}
 	}
 
-	if err := s.unlocked().removeKeySlot(ctx, matched.ID); err != nil {
+	if err := s.removeKeySlot(ctx, matched.ID); err != nil {
 		return vault.KeySlotSummary{}, err
 	}
 	return summary, nil

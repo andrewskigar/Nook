@@ -1,4 +1,4 @@
-package sqlite
+package vaultfile
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -65,12 +66,15 @@ type passkeyParamsJSON struct {
 	Salt         []byte `json:"salt"`
 }
 
-// Store persists Nook Vault headers, Key Slots, and opaque AEAD Entry ciphertexts in pure-Go SQLite.
-type Store struct{}
+// Store owns the Nook Vault file format: a pure-Go SQLite file (ADR-0002) holding the Vault header, Key Slots,
+// and each Entry's Metadata and Secret, sealed separately under HKDF subkeys of the Vault Key (ADR-0001).
+type Store struct {
+	entropy io.Reader
+}
 
-// NewStore returns a new SQLite Vault persistence adapter.
-func NewStore() *Store {
-	return &Store{}
+// NewStore returns a Vault file store that draws AEAD nonces from entropy.
+func NewStore(entropy io.Reader) *Store {
+	return &Store{entropy: entropy}
 }
 
 // VaultExists reports whether a file or directory already exists at path.
