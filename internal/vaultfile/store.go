@@ -79,10 +79,6 @@ func NewStore(entropy io.Reader) *Store {
 
 // VaultExists reports whether a file or directory already exists at path.
 func (s *Store) VaultExists(_ context.Context, path string) (bool, error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return false, errors.New("vault path is required")
-	}
 	if _, err := os.Stat(path); err == nil {
 		return true, nil
 	} else if errors.Is(err, os.ErrNotExist) {
@@ -94,10 +90,6 @@ func (s *Store) VaultExists(_ context.Context, path string) (bool, error) {
 
 // CreateVault atomically creates and initializes a new WAL-mode SQLite Vault file, refusing to overwrite existing files.
 func (s *Store) CreateVault(ctx context.Context, path string, header vault.Header, slots []vault.KeySlot) error {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return errors.New("vault path is required")
-	}
 	if header.ID.IsZero() {
 		return errors.New("vault header ID is required")
 	}

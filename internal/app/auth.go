@@ -72,9 +72,9 @@ func (n *Nook) authenticate(ctx context.Context, path string, cred UnlockCredent
 	if err := n.checkVaultAdapters(ctx); err != nil {
 		return authenticatedVault{}, err
 	}
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return authenticatedVault{}, errors.New("vault path is required")
+	path, err := requireVaultPath(path)
+	if err != nil {
+		return authenticatedVault{}, err
 	}
 	if cred == nil {
 		return authenticatedVault{}, ErrMissingUnlockCredential

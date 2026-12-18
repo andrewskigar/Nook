@@ -32,9 +32,6 @@ func TestStore_CorruptVaultsAndBadArguments(t *testing.T) {
 	}
 
 	// CreateVault argument guards.
-	if err := store.CreateVault(ctx, "  ", header, []vault.KeySlot{slot}); err == nil {
-		t.Fatal("expected error for blank path")
-	}
 	if err := store.CreateVault(ctx, filepath.Join(t.TempDir(), "v.nook"), vault.Header{}, []vault.KeySlot{slot}); err == nil {
 		t.Fatal("expected error for zero header ID")
 	}

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/andrewskigar/nook/internal/domain/id"
@@ -80,6 +81,15 @@ func (n *Nook) checkVaultAdapters(ctx context.Context) error {
 	return nil
 }
 
+// requireVaultPath trims path and rejects a blank one.
+func requireVaultPath(path string) (string, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return "", errors.New("vault path is required")
+	}
+	return path, nil
+}
+
 // Clock supplies the current wall-clock time for deterministic testing.
 type Clock interface {
 	Now() time.Time
@@ -94,6 +104,7 @@ func (SystemClock) Now() time.Time {
 }
 
 // VaultStore is the persistence seam for Vault files: their headers and Key Slots, and their Entries once unlocked.
+// Callers pass a path that is not blank.
 type VaultStore interface {
 	VaultExists(ctx context.Context, path string) (bool, error)
 	CreateVault(ctx context.Context, path string, header vault.Header, slots []vault.KeySlot) error

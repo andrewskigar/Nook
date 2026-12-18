@@ -2,9 +2,7 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/andrewskigar/nook/internal/domain/id"
@@ -39,9 +37,9 @@ func (n *Nook) InitVault(ctx context.Context, in InitVaultInput) (InitVaultOutpu
 	if err := n.checkVaultAdapters(ctx); err != nil {
 		return InitVaultOutput{}, err
 	}
-	path := strings.TrimSpace(in.Path)
-	if path == "" {
-		return InitVaultOutput{}, errors.New("vault path is required")
+	path, err := requireVaultPath(in.Path)
+	if err != nil {
+		return InitVaultOutput{}, err
 	}
 
 	// Refuse an existing Vault path up front so --with-passkey never strands an orphaned credential on an authenticator.

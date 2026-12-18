@@ -125,3 +125,13 @@ func TestInitVault_RejectsEmptyPasswordBeforeCreatingFileAndRefusesOverwrite(t *
 		t.Fatalf("expected original VaultID %v preserved, got %v", firstOut.VaultID, header.ID)
 	}
 }
+
+func TestInitVault_RejectsABlankPath(t *testing.T) {
+	nook, _, _ := newTestNook(time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC))
+	if _, err := nook.InitVault(t.Context(), app.InitVaultInput{
+		Path:           "  ",
+		MasterPassword: vaulttest.MasterPassword("first-password"),
+	}); err == nil {
+		t.Fatal("blank path: want error")
+	}
+}
