@@ -12,7 +12,7 @@ import (
 )
 
 type updateFlags struct {
-	secretFlags
+	updateSecretFlags
 	title      string
 	username   string
 	primaryURL string
@@ -60,8 +60,7 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				return errors.New("cannot combine --tag and --clear-tags")
 			}
 
-			now := deps.Clock.Now()
-			plan, err := prepareSecretInput(f, flags.secretFlags, now, true)
+			plan, err := planUpdateSecret(f, flags.updateSecretFlags, deps.Clock.Now())
 			if err != nil {
 				return err
 			}
@@ -84,12 +83,9 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				in.Tags = new([]string{})
 			}
 
-			if plan.hasSecretChange {
+			if plan.changesSecret() {
 				in.RequestSecret = func(ctx context.Context, target entry.Metadata) (app.UpdateSecretInput, error) {
-					if err := plan.validateForKind(target.Kind, now); err != nil {
-						return nil, err
-					}
-					return plan.acquireUpdateSecret(ctx, target.Kind, cmd.InOrStdin(), deps.Prompter)
+					return plan.acquire(ctx, target.Kind, cmd.InOrStdin(), deps.Prompter)
 				}
 			}
 			if err := in.Validate(); err != nil {
@@ -124,7 +120,7 @@ func newUpdateCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	f.StringSliceVarP(&flags.tags, "tag", "t", nil, "Replace Entry tags with the provided tag(s) (repeatable)")
 	f.BoolVar(&flags.clearTags, "clear-tags", false, "Remove all tags from the Entry")
 	f.BoolVar(&flags.asJSON, "json", false, "Emit updated Entry Metadata as structured JSON")
-	bindSecretFlags(f, &flags.secretFlags, true)
+	bindUpdateSecretFlags(f, &flags.updateSecretFlags)
 
 	return cmd
 }

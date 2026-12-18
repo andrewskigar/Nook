@@ -49,7 +49,6 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
   nook add "Legacy Deploy" --kind ssh-key --from-file ~/.ssh/id_rsa`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			f := cmd.Flags()
 			kind, err := secret.ParseKind(flags.kind)
 			if err != nil {
 				return err
@@ -66,17 +65,13 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				return err
 			}
 
-			now := deps.Clock.Now()
-			plan, err := prepareSecretInput(f, flags.secretFlags, now, false)
+			plan, err := planAddSecret(cmd.Flags(), flags.secretFlags, kind, deps.Clock.Now())
 			if err != nil {
-				return err
-			}
-			if err := plan.validateForKind(kind, now); err != nil {
 				return err
 			}
 
 			return withVaultSession(cmd.Context(), deps, rootOpts, cmd.InOrStdin(), plan.masterFromStdin, func(sess *app.VaultSession) error {
-				secretIn, err := plan.acquireAddSecret(cmd.Context(), kind, cmd.InOrStdin(), deps.Prompter)
+				secretIn, err := plan.acquire(cmd.Context(), cmd.InOrStdin(), deps.Prompter)
 				if err != nil {
 					return err
 				}
@@ -115,7 +110,7 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	f.StringVar(&flags.primaryURL, "url", "", "Primary service URL")
 	f.StringSliceVarP(&flags.tags, "tag", "t", nil, "Tag to attach to the Entry (repeatable)")
 	f.BoolVar(&flags.asJSON, "json", false, "Emit added Entry Metadata as structured JSON")
-	bindSecretFlags(f, &flags.secretFlags, false)
+	bindAddSecretFlags(f, &flags.secretFlags)
 
 	return cmd
 }
