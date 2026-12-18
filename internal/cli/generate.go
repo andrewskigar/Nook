@@ -45,7 +45,7 @@ type generateJSONOutput struct {
 }
 
 func bindPolicyFlags(f *pflag.FlagSet, pf *policyFlags) {
-	f.IntVarP(&pf.length, "length", "l", secret.DefaultCharacterLength, "Character password length (8-512)")
+	f.IntVarP(&pf.length, "length", "l", secret.DefaultCharacterLength, fmt.Sprintf("Character password length (%d-%d)", secret.MinCharacterLength, secret.MaxCharacterLength))
 	f.BoolVar(&pf.noUpper, "no-upper", false, "Exclude uppercase letters")
 	f.BoolVar(&pf.noLower, "no-lower", false, "Exclude lowercase letters")
 	f.BoolVar(&pf.noDigits, "no-digits", false, "Exclude digits")
@@ -53,8 +53,8 @@ func bindPolicyFlags(f *pflag.FlagSet, pf *policyFlags) {
 	f.BoolVar(&pf.excludeAmbiguous, "exclude-ambiguous", false, "Exclude visually ambiguous characters (0Oo1lI|)")
 
 	f.BoolVarP(&pf.passphrase, "passphrase", "p", false, "Generate a multi-word Passphrase instead of a character password")
-	f.IntVarP(&pf.words, "words", "w", secret.DefaultPassphraseWords, "Number of words in generated Passphrase (3-32)")
-	f.StringVarP(&pf.separator, "separator", "s", secret.DefaultPassphraseSeparator, "Separator between Passphrase words (max 16 bytes, no newlines)")
+	f.IntVarP(&pf.words, "words", "w", secret.DefaultPassphraseWords, fmt.Sprintf("Number of words in generated Passphrase (%d-%d)", secret.MinPassphraseWords, secret.MaxPassphraseWords))
+	f.StringVarP(&pf.separator, "separator", "s", secret.DefaultPassphraseSeparator, fmt.Sprintf("Separator between Passphrase words (max %d bytes, no newlines)", secret.MaxPassphraseSeparatorLength))
 	f.BoolVar(&pf.capitalize, "capitalize", false, "Capitalize the first letter of each Passphrase word")
 	f.BoolVar(&pf.includeNumber, "include-number", false, "Append a random digit (0-9) to one randomly chosen Passphrase word")
 }

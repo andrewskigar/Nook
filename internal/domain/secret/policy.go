@@ -35,10 +35,10 @@ const (
 
 var (
 	ErrInvalidPolicyKind     = errors.New("invalid password policy kind")
-	ErrInvalidPasswordLength = errors.New("password length must be between 8 and 512 characters")
+	ErrInvalidPasswordLength = fmt.Errorf("password length must be between %d and %d characters", MinCharacterLength, MaxCharacterLength)
 	ErrNoCharacterClasses    = errors.New("password policy must enable at least one character class")
-	ErrInvalidWordCount      = errors.New("passphrase word count must be between 3 and 32 words")
-	ErrInvalidSeparator      = errors.New("passphrase separator must be at most 16 bytes and contain no newlines")
+	ErrInvalidWordCount      = fmt.Errorf("passphrase word count must be between %d and %d words", MinPassphraseWords, MaxPassphraseWords)
+	ErrInvalidSeparator      = fmt.Errorf("passphrase separator must be at most %d bytes and contain no newlines", MaxPassphraseSeparatorLength)
 	ErrMissingEntropy        = errors.New("entropy source is required")
 )
 
