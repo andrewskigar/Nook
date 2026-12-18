@@ -350,7 +350,7 @@ $env:CGO_ENABLED = "1"
 go test -race ./...
 ```
 
-`golangci-lint run` also enforces the dependency rule with `depguard` (see `.golangci.yml`): `internal/domain` imports only the standard library, and `internal/app` imports only the standard library and the domain. Tests are exempt, so they can exercise the real Vault file.
+`golangci-lint run` also enforces the dependency rule with `depguard` (see `.golangci.yml`): `internal/domain` imports only the standard library, and `internal/app` imports only the standard library and the domain. No adapter imports another one; only `cmd/nook` does. Tests are exempt, so they can exercise the real Vault file.
 
 Two test suites pin output byte-for-byte against checked-in files, so format drift fails CI:
 

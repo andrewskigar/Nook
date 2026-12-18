@@ -41,6 +41,39 @@ linters:
           allow:
             - $gostd
             - github.com/andrewskigar/nook/internal/domain
+        # Adapters do not know each other: only cmd/nook imports them. "$" matches the package alone, so vaultfile may
+        # still use its own entrycodec.
+        adapters:
+          list-mode: lax
+          files:
+            - "**/internal/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/andrewskigar/nook/internal/childprocess$
+              desc: only cmd/nook may import an adapter
+            - pkg: github.com/andrewskigar/nook/internal/cli$
+              desc: only cmd/nook may import an adapter
+            - pkg: github.com/andrewskigar/nook/internal/clipboard$
+              desc: only cmd/nook may import an adapter
+            - pkg: github.com/andrewskigar/nook/internal/identityfile$
+              desc: only cmd/nook may import an adapter
+            - pkg: github.com/andrewskigar/nook/internal/keyslot$
+              desc: only cmd/nook may import an adapter
+            - pkg: github.com/andrewskigar/nook/internal/passkey$
+              desc: only cmd/nook may import an adapter
+            - pkg: github.com/andrewskigar/nook/internal/sshkey$
+              desc: only cmd/nook may import an adapter
+            - pkg: github.com/andrewskigar/nook/internal/vaultfile$
+              desc: only cmd/nook may import an adapter
+        entrycodec:
+          list-mode: lax
+          files:
+            - "**/internal/**"
+            - "!**/internal/vaultfile/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/andrewskigar/nook/internal/vaultfile/entrycodec
+              desc: the Entry format belongs to vaultfile (ADR-0006)
     exhaustive:
       default-signifies-exhaustive: false
     gosec:
