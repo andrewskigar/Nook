@@ -271,7 +271,7 @@ func enableWALMode(ctx context.Context, db *sql.DB, path string) error {
 	}
 	for _, p := range []string{
 		"PRAGMA journal_mode = WAL;",
-		"PRAGMA synchronous = NORMAL;",
+		"PRAGMA synchronous = FULL;", // NORMAL can lose the latest commits in a power cut
 	} {
 		if _, err := db.ExecContext(ctx, p); err != nil {
 			return fmt.Errorf("configure sqlite (%s): %w", p, err)
