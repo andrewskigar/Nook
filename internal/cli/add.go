@@ -29,7 +29,8 @@ func newAddCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 		Use:   "add <title>",
 		Short: "Add a new Active Entry to the Vault",
 		Long: "Add a new Active Entry of kind login (default), secure-note, api-token, or ssh-key.\n" +
-			"Secrets are never passed as flags: omit source flags to enter them interactively with terminal echo hidden,\n" +
+			"Passwords, tokens, Secure Notes, and SSH keys are never passed as flags: omit source flags to enter them\n" +
+			"interactively with terminal echo hidden,\n" +
 			"or use --generate (login/ssh-key), --from-file (secure-note/ssh-key), or --secret-stdin.\n\n" +
 			"When piping both the Master Password and Entry Secret on stdin, pass --master-password-stdin --secret-stdin\n" +
 			"(line 1: Master Password, remaining lines: Entry Secret).",

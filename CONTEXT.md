@@ -99,7 +99,7 @@ The lifecycle state of a retired Entry kept for historical reference, omitted fr
 _Avoid_: Inactive, disabled, hidden
 
 **Trashed**:
-The lifecycle state of a soft-deleted Entry awaiting either restoration or permanent removal.
+The lifecycle state of a discarded Entry awaiting either restoration or permanent removal.
 _Avoid_: Deleted, recycled, soft-deleted
 
 **Restore**:

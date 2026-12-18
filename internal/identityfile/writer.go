@@ -3,7 +3,8 @@
 // Private identity files and private directories are created owner-only from their first byte via ownerfs:
 // Unix mode 0600/0700, or on Windows a protected DACL granting only the current user, SYSTEM, and Administrators.
 // Target directories are pinned with os.OpenRoot so ancestor-directory symlink swaps cannot redirect writes,
-// renames, or rollbacks outside the intended directory.
+// renames, or rollbacks outside the intended directory. The exception is creating the private key file on Windows:
+// ownerfs needs a full path there, because the DACL has to be part of the create call.
 package identityfile
 
 import (

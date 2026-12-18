@@ -15,13 +15,13 @@ It protects secrets offline inside a single portable SQLite-backed **Vault** usi
 
 - **Multi-Slot Envelope Encryption**: A random 256-bit **Vault Key** is wrapped independently per credential in **Key Slots**—supporting **Master Password** (`Argon2id`) and **Passkeys** (Windows Hello & FIDO2 hardware keys via native zero-`cgo` `webauthn.dll` PRF / `hmac-secret`). Rotating your Master Password or revoking a Key Slot re-wraps the 32-byte Vault Key in `O(1)` without re-encrypting Entries.
 - **Metadata-Only Browsing & Updates**: **Entry Metadata** and **Secrets** are encrypted under distinct HKDF-SHA256 subkeys as separate `XChaCha20-Poly1305` ciphertexts bound via Associated Data (`VaultID || EntryID || BlobKind || FormatVersion`). `nook list`, ambiguous selector checks, lifecycle transitions, and metadata-only `nook update` operations never even read or decrypt `secret_ciphertext` blobs.
-- **Three-State Entry Lifecycle**: Manage Entries across `Active`, `Archived` (read-only historical reference), and `Trashed` (soft-deleted, Secret access blocked) with uniform `Restore` and explicit `Purge`.
+- **Three-State Entry Lifecycle**: Manage Entries across `Active`, `Archived` (read-only historical reference), and `Trashed` (discarded but restorable, Secret access blocked) with uniform `Restore` and explicit `Purge`.
 - **Typed Secret Kinds**: Store and manage **Logins** (`login`), multi-line **Secure Notes** (`secure-note`), **API Tokens** (`api-token`) with case-preserving scopes and advisory expiration tracking, and **SSH Keys** (`ssh-key`) with inline Ed25519 keypair generation, OpenSSH/PEM import validation (Ed25519, RSA >= 2048-bit, ECDSA P-256/P-384/P-521), derived `authorized_keys` public keys and `SHA256:...` fingerprints, and safe public-key clipboard defaults.
 - **SSH Key Export**: `nook ssh export <selector> [path]` writes a stored SSH Key out as ready-to-use OpenSSH identity files: the private key exactly as stored (key passphrase encryption preserved, LF line endings, trailing newline) plus `<path>.pub`, defaulting to `~/.ssh/id_ed25519` / `id_rsa` / `id_ecdsa` by key type. Private keys are created owner-only from the first byte (Unix `0600`; Windows protected DACL for the user, SYSTEM, and Administrators), so `ssh` accepts them immediately. Existing files are never overwritten unless `--force`, which replaces both files atomically via temporary files.
 - **Bounded Rotation History**: Rotating a **Login** password or **API Token** value via `nook update` automatically retains up to the 5 most recent prior credentials with rotation timestamps inside the encrypted Secret envelope (`nook get --history`).
 - **Standalone Secret Generator**: Generate unbiased `crypto/rand` character passwords or multi-word EFF **Passphrases** (`nook generate`, with optional `--capitalize` and `--include-number` modifiers and honest theoretical entropy reporting via `--entropy`, `--clip`, and `--json`) under a validated **Password Policy** without needing an initialized or unlocked Vault.
 - **Hardened Clipboard & Secret-Injected Execution**: Sensitive clipboard copies exclude secrets from Windows `Win+V` Clipboard History and Cloud Clipboard via zero-`cgo` Win32 formats and support opt-in foreground `--clear-after <duration>` auto-clear (clearing only if unchanged). `nook run` injects whole-value `nook://<selector>[/<field>]` **Secret References** from `-e`, `--env-file`, or inherited env into a child process after closing the Vault Session, masking sensitive fields as `[REDACTED]` on stdout and stderr by default (`--no-masking` for direct TTY passthrough).
-- **Strict CLI & Memory Hygiene**: Plaintext secrets are never accepted via CLI flags (`os.Args`), `nook get` masks sensitive Secret Fields (`••••••••`) by default without ever turning them into strings, `nook get <ssh-key> --clip` copies the public key (an SSH Key's Primary Field) by default, `nook ssh export` writes key material only to the identity file (never to stdout or stderr), Secrets are encoded to and decoded from the Vault format straight from and into `*secret.Bytes` (no immutable Go string copies), and sensitive buffers (`*secret.Bytes`, `Vault Key`, HKDF subkeys, exported key buffers) wipe backing memory via `clear()` on cleanup and redact `fmt` output as `[REDACTED]`. New Secrets are size-limited in the domain (64 KiB for passwords, tokens, and passphrases; 1 MiB for Secure Notes and SSH private keys), while Entries already stored always open.
+- **Strict CLI & Memory Hygiene**: Passwords, tokens, Secure Note content, and SSH keys are never accepted via CLI flags (`os.Args`; `--notes` is a flag, so keep sensitive text in a Secure Note), `nook get` masks sensitive Secret Fields (`••••••••`) by default without ever turning them into strings, `nook get <ssh-key> --clip` copies the public key (an SSH Key's Primary Field) by default, `nook ssh export` writes key material only to the identity file (never to stdout or stderr), Secrets are encoded to and decoded from the Vault format straight from and into `*secret.Bytes` (no immutable Go string copies), and sensitive buffers (`*secret.Bytes`, `Vault Key`, HKDF subkeys, exported key buffers) wipe backing memory via `clear()` on cleanup and redact `fmt` output as `[REDACTED]`. New Secrets are size-limited in the domain (64 KiB for passwords, tokens, and passphrases; 1 MiB for Secure Notes and SSH private keys), while Entries already stored always open.
 - **100% Pure Go & Adapter-Isolated Core**: `internal/domain` imports **zero** external packages and `internal/app` imports no adapters (both enforced by `depguard` in CI); the entire binary compiles with `CGO_ENABLED=0` across Windows, Linux, and macOS, and `*app.Nook` (returning unlocked `*app.VaultSession` capabilities) can be driven in-process by future Web Service (HTTP/gRPC) or Desktop GUI adapters without touching domain or application code.
 
 ---
@@ -150,7 +150,7 @@ stateDiagram-v2
 
 - **Active**: Shown in default `nook list`, readable via `nook get`, and mutable via `nook update`.
 - **Archived**: Omitted from default listings (`nook list --archived`), readable via `nook get` (and exportable via `nook ssh export`), and read-only until Restored.
-- **Trashed**: Soft-deleted (`nook list --trashed`), blocked from `nook update`, `nook get`, and `nook ssh export` Secret access until Restored, and permanently erased only via explicit `nook purge`.
+- **Trashed**: Discarded but restorable (`nook list --trashed`), blocked from `nook update`, `nook get`, and `nook ssh export` Secret access until Restored, and permanently erased only via explicit `nook purge`.
 
 A selector that matches several Entries picks the one the command can act on. After `nook delete "GitHub"` and adding a new "GitHub", `nook get "GitHub"` reads the new Entry and `nook purge "GitHub"` targets the Trashed one. If several still qualify, Nook lists them and asks for an ID prefix.
 
@@ -286,7 +286,7 @@ nook run --no-masking -e DB_PASS="nook://Prod DB/password" -- psql
 nook update "GitHub" --generate --passphrase --words 4 --capitalize --include-number
 nook get "GitHub" --history --reveal
 
-# 8. Archive, Soft-Delete (Trash), Restore, and Purge
+# 8. Archive, Trash, Restore, and Purge
 nook archive "GitHub CI PAT"
 nook list --archived
 nook restore "GitHub CI PAT"
@@ -320,7 +320,7 @@ nook key change-password
 | `nook list` | List and search Entry Metadata without decrypting Secrets | `--kind`, `-t/--tag`, `-s/--search`, `--archived`, `--trashed`, `-a/--all`, `--json` |
 | `nook update <selector>` | Modify an Active Entry's Metadata and/or typed Secret | `--title`, `-u/--username`, `--url`, `-t/--tag`, `--clear-tags`, `--scope`, `--clear-scopes`, `--expires-at`, `--clear-expires`, `--comment`, `--notes`, `--from-file`, `--prompt-secret`, `-P/--prompt-password`, `--prompt-passphrase`, `--passphrase-stdin`, `-g/--generate`, `--secret-stdin`, `--password-stdin`, `--master-password-stdin`, `--json` |
 | `nook archive <selector>` | Transition an Active Entry to Archived (read-only) | `--json` |
-| `nook delete <selector>` | Soft-delete an Active or Archived Entry to Trashed | `--json` |
+| `nook delete <selector>` | Move an Active or Archived Entry to Trashed | `--json` |
 | `nook restore <selector>` | Restore an Archived or Trashed Entry back to Active | `--json` |
 | `nook purge [<selector>]` | Permanently destroy one or `--all` Trashed Entries | `-a/--all`, `-f/--force`, `--json` |
 | `nook key list` | List enrolled Key Slot summaries (no salts or wrapped keys) | `--json` |

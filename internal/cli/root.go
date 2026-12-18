@@ -89,7 +89,8 @@ func newRootCommand(deps Dependencies) *cobra.Command {
 		Long: "Nook stores and generates secrets inside a local encrypted SQLite Vault protected by a Master Password\n" +
 			"and/or hardware/platform Passkeys (FIDO2 PRF). Entry Metadata and Secrets are encrypted separately so\n" +
 			"listing and searching never decrypt passwords, tokens, notes, or SSH keys into memory.\n\n" +
-			"Secrets are never accepted as CLI flags: pass them via interactive echo-disabled prompts, stdin, or --from-file.\n" +
+			"Passwords, tokens, Secure Notes, and SSH keys are never accepted as CLI flags: pass them via interactive\n" +
+			"echo-disabled prompts, stdin, or --from-file.\n" +
 			"Use --vault or NOOK_VAULT to pick a Vault file, and -k/--passkey or NOOK_UNLOCK=passkey to unlock with a Passkey.",
 		Example: `  # Initialize a Vault and add a generated Login
   nook init
