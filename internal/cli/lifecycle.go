@@ -153,7 +153,7 @@ func newPurgeCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 								len(targets),
 							)
 						}
-						return promptYesNo(cmd.ErrOrStderr(), cmd.InOrStdin(), prompt)
+						return promptYesNo(cmd.Context(), cmd.ErrOrStderr(), cmd.InOrStdin(), prompt)
 					}
 				}
 

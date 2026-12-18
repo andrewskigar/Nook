@@ -88,7 +88,7 @@ func TestReadSecretMultiLineAndFile_EnforceSizeCapAndRejectDir(t *testing.T) {
 func TestPromptYesNo_NoReadAheadAndEnforcesSizeCap(t *testing.T) {
 	var errOut bytes.Buffer
 	r := strings.NewReader("yes\nremaining")
-	ok, err := promptYesNo(&errOut, r, "Continue? ")
+	ok, err := promptYesNo(t.Context(), &errOut, r, "Continue? ")
 	if err != nil || !ok {
 		t.Fatalf("promptYesNo = (%v, %v), want (true, nil)", ok, err)
 	}
@@ -98,7 +98,7 @@ func TestPromptYesNo_NoReadAheadAndEnforcesSizeCap(t *testing.T) {
 	}
 
 	over := strings.Repeat("y", maxConfirmLineBytes+1) + "\n"
-	if _, err := promptYesNo(&errOut, strings.NewReader(over), "Continue? "); !errors.Is(err, secret.ErrTooLarge) {
+	if _, err := promptYesNo(t.Context(), &errOut, strings.NewReader(over), "Continue? "); !errors.Is(err, secret.ErrTooLarge) {
 		t.Fatalf("oversized confirmation err = %v, want secret.ErrTooLarge", err)
 	}
 }
@@ -192,4 +192,29 @@ func TestRunCancelableTerminalRead_RestoresStateAndWipesOnCancel(t *testing.T) {
 			t.Fatal("expected terminal state restored even when blocked reader ignores cancel")
 		}
 	})
+}
+
+func TestPromptYesNo_ReturnsWhenCancelledWhileWaiting(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	stdin, typed := io.Pipe()
+	t.Cleanup(func() { _ = typed.Close() })
+
+	result := make(chan error, 1)
+	go func() {
+		_, err := promptYesNo(ctx, io.Discard, stdin, "Continue? ")
+		result <- err
+	}()
+	// The pipe hands this over only once the prompt is reading, and without a newline it keeps waiting for more.
+	if _, err := typed.Write([]byte("y")); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("still waiting for an answer after cancellation")
+	}
 }

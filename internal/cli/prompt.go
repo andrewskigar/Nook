@@ -330,7 +330,11 @@ func readBoundedSecret(r io.Reader, limit secret.SizeLimit, what string) (*secre
 }
 
 // promptYesNo prints prompt to errOut and reads a bounded confirmation line directly from r without read-ahead.
-func promptYesNo(errOut io.Writer, r io.Reader, prompt string) (bool, error) {
+// It returns as soon as ctx is cancelled. A read from r cannot be interrupted, so that read is then left to end on its own.
+func promptYesNo(ctx context.Context, errOut io.Writer, r io.Reader, prompt string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	if errOut != nil {
 		if _, err := fmt.Fprint(errOut, prompt); err != nil {
 			return false, err
@@ -340,6 +344,31 @@ func promptYesNo(errOut io.Writer, r io.Reader, prompt string) (bool, error) {
 		return false, errors.New("standard input is not available")
 	}
 
+	type answer struct {
+		yes bool
+		err error
+	}
+	ch := make(chan answer, 1)
+	go func() {
+		yes, err := readYesNo(r)
+		ch <- answer{yes: yes, err: err}
+	}()
+
+	select {
+	case a := <-ch:
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		return a.yes, a.err
+	case <-ctx.Done():
+		if errOut != nil {
+			_, _ = fmt.Fprintln(errOut)
+		}
+		return false, ctx.Err()
+	}
+}
+
+func readYesNo(r io.Reader) (bool, error) {
 	var (
 		buf        []byte
 		one        [1]byte

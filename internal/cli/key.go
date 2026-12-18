@@ -293,7 +293,7 @@ func newKeyRemoveCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Comman
 							target.ShortID(),
 							target.Kind,
 						)
-						return promptYesNo(cmd.ErrOrStderr(), cmd.InOrStdin(), prompt)
+						return promptYesNo(cmd.Context(), cmd.ErrOrStderr(), cmd.InOrStdin(), prompt)
 					}
 				}
 
