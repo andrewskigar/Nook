@@ -306,7 +306,24 @@ func TestPasswordPolicy_EntropyBits(t *testing.T) {
 
 	// Default character policy: 26 + 26 + 10 + 28 = 90 chars, length 24.
 	defChar := secret.DefaultCharacterPolicy()
-	assertApprox("default char", defChar.EntropyBits(), 24*math.Log2(90))
+	assertApprox("default char", defChar.EntropyBits(), enumeratedEntropyBits([]int{26, 26, 10, 28}, 24))
+
+	// With a single class nothing is constrained, so every password is equally likely.
+	digits, err := secret.NewCharacterPolicy(secret.CharacterPolicy{Length: 12, Digits: true})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	assertApprox("single class", digits.EntropyBits(), 12*math.Log2(10))
+
+	// The shortest password loses the most to the guaranteed classes, and the longest must not underflow.
+	for _, length := range []int{secret.MinCharacterLength, secret.MaxCharacterLength} {
+		policy := secret.DefaultCharacterPolicy()
+		policy.Characters.Length = length
+		unconstrained := float64(length) * math.Log2(90)
+		if got := policy.EntropyBits(); got >= unconstrained || got < unconstrained-1.5 {
+			t.Fatalf("length %d: got %.3f bits, want a little under %.3f", length, got, unconstrained)
+		}
+	}
 
 	// Lowercase + digits with ExcludeAmbiguous: (26-2) + (10-2) = 32 chars, length 16.
 	reducedChar, err := secret.NewCharacterPolicy(secret.CharacterPolicy{
@@ -318,7 +335,7 @@ func TestPasswordPolicy_EntropyBits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	assertApprox("reduced char exclude ambiguous", reducedChar.EntropyBits(), 16*math.Log2(32))
+	assertApprox("reduced char exclude ambiguous", reducedChar.EntropyBits(), enumeratedEntropyBits([]int{24, 8}, 16))
 
 	// Default 5-word passphrase: 5 * log2(7776).
 	defPass := secret.DefaultPassphrasePolicy()
@@ -353,4 +370,46 @@ func TestPasswordPolicy_EntropyBits(t *testing.T) {
 	assertApprox("zero policy", zeroPolicy.EntropyBits(), 0)
 	invalidChar := secret.PasswordPolicy{Kind: secret.PolicyKindCharacters, Characters: secret.CharacterPolicy{Length: 4, Lowercase: true}}
 	assertApprox("invalid char policy", invalidChar.EntropyBits(), 0)
+}
+
+// enumeratedEntropyBits computes the entropy of a password with at least one character of every class directly from its
+// definition: it sums -p*log2(p) over every way to divide length among the classes.
+func enumeratedEntropyBits(sizes []int, length int) float64 {
+	alphabet := 0
+	for _, n := range sizes {
+		alphabet += n
+	}
+	logFactorial := func(n int) float64 {
+		lg, _ := math.Lgamma(float64(n + 1))
+		return lg
+	}
+	// log of 1 / (length!/(length-k)! * n_1...n_k * alphabet^(length-k)), the part all passwords share.
+	k := len(sizes)
+	shared := logFactorial(length-k) - logFactorial(length) - float64(length-k)*math.Log(float64(alphabet))
+	for _, n := range sizes {
+		shared -= math.Log(float64(n))
+	}
+
+	var bits, total float64
+	var divide func(class, left int, logPasswords, logChance float64)
+	divide = func(class, left int, logPasswords, logChance float64) {
+		if class == k {
+			if left == 0 {
+				chance := math.Exp(logPasswords + logChance)
+				total += chance
+				bits -= chance * logChance / math.Ln2
+			}
+			return
+		}
+		for count := 1; count <= left; count++ {
+			divide(class+1, left-count,
+				logPasswords-logFactorial(count)+float64(count)*math.Log(float64(sizes[class])),
+				logChance+math.Log(float64(count)))
+		}
+	}
+	divide(0, length, logFactorial(length), shared)
+	if math.Abs(total-1) > 1e-9 {
+		panic("the chances of all passwords must add up to 1")
+	}
+	return bits
 }

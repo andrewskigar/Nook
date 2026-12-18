@@ -148,14 +148,7 @@ func (p PasswordPolicy) EntropyBits() float64 {
 	}
 	switch p.Kind {
 	case PolicyKindCharacters:
-		alphabetSize := 0
-		for _, cls := range characterClasses(p.Characters) {
-			alphabetSize += len(cls)
-		}
-		if alphabetSize == 0 {
-			return 0
-		}
-		return float64(p.Characters.Length) * math.Log2(float64(alphabetSize))
+		return characterEntropyBits(characterClasses(p.Characters), p.Characters.Length)
 	case PolicyKindPassphrase:
 		words := effWords()
 		if len(words) == 0 {
@@ -169,6 +162,48 @@ func (p PasswordPolicy) EntropyBits() float64 {
 	default:
 		return 0
 	}
+}
+
+// characterEntropyBits returns the Shannon entropy of what generateCharacters produces. Because one character of every
+// class is guaranteed, that is a little less than length * log2(alphabet).
+//
+// Let k be the number of classes, n_i the size of class i, N their sum, and c_i how many characters of class i a password
+// has. The k guaranteed characters end up at random positions, so a password comes up with probability
+//
+//	(c_1 * ... * c_k) / (length * (length-1) * ... * (length-k+1) * n_1 * ... * n_k * N^(length-k))
+//
+// and the entropy is the mean of -log2 of that.
+func characterEntropyBits(classes []string, length int) float64 {
+	alphabetSize := 0
+	for _, cls := range classes {
+		alphabetSize += len(cls)
+	}
+	free := length - len(classes)
+	bits := float64(free) * math.Log2(float64(alphabetSize))
+	for i, cls := range classes {
+		size := float64(len(cls))
+		bits += math.Log2(float64(length-i)) + math.Log2(size) - meanLog2Count(free, size/float64(alphabetSize))
+	}
+	return bits
+}
+
+// meanLog2Count returns the mean of log2(1+x), where x counts the successes in n trials that each succeed with chance p.
+func meanLog2Count(n int, p float64) float64 {
+	if p >= 1 {
+		return math.Log2(float64(1 + n))
+	}
+	logFactorial := func(v int) float64 {
+		lg, _ := math.Lgamma(float64(v + 1))
+		return lg
+	}
+	var mean float64
+	for x := range n + 1 {
+		// In logarithms, because the plain powers underflow for long passwords.
+		logChance := logFactorial(n) - logFactorial(x) - logFactorial(n-x) +
+			float64(x)*math.Log(p) + float64(n-x)*math.Log1p(-p)
+		mean += math.Exp(logChance) * math.Log2(float64(1+x))
+	}
+	return mean
 }
 
 // Generate creates a new secret wrapped in a zeroing Bytes container using entropy.
