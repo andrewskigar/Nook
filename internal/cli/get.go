@@ -84,7 +84,7 @@ func newGetCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 					if fieldSet {
 						label = strings.ToLower(strings.TrimSpace(flags.field))
 					}
-					return copyToClipboard(cmd.Context(), deps, cmd.ErrOrStderr(), clipboardCopyOptions{
+					return copyToClipboard(cmd.Context(), deps.Clipboard, deps.Sleep, cmd.ErrOrStderr(), clipboardCopyOptions{
 						Value:         target.CloneBytes(),
 						Sensitive:     target.IsSensitive(),
 						ErrSubject:    label,

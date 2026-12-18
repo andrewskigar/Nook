@@ -147,7 +147,7 @@ func newGenerateCommand(deps Dependencies) *cobra.Command {
 			roundedEntropy := math.Round(out.EntropyBits*10) / 10
 
 			if flags.clip {
-				return copyToClipboard(cmd.Context(), deps, cmd.ErrOrStderr(), clipboardCopyOptions{
+				return copyToClipboard(cmd.Context(), deps.Clipboard, deps.Sleep, cmd.ErrOrStderr(), clipboardCopyOptions{
 					Value:         out.Secret.CloneBytes(),
 					Sensitive:     true,
 					ErrSubject:    "secret",

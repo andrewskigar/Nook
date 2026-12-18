@@ -115,20 +115,17 @@ func TestDefaultSleepAndWaitAndClearClipboard_Synctest(t *testing.T) {
 
 		// Verify value is wiped before Sleep starts and AfterWrite runs before Sleep.
 		var errOut bytes.Buffer
-		err := copyToClipboard(t.Context(), Dependencies{
-			Clipboard: clip,
-			Sleep: func(_ context.Context, _ time.Duration) error {
-				sleepRan = true
-				for i, b := range raw {
-					if b != 0 {
-						t.Fatalf("expected value byte %d wiped before Sleep, got %d", i, b)
-					}
+		err := copyToClipboard(t.Context(), clip, func(_ context.Context, _ time.Duration) error {
+			sleepRan = true
+			for i, b := range raw {
+				if b != 0 {
+					t.Fatalf("expected value byte %d wiped before Sleep, got %d", i, b)
 				}
-				if !afterWriteRan {
-					t.Fatal("expected AfterWrite to run before Sleep")
-				}
-				return nil
-			},
+			}
+			if !afterWriteRan {
+				t.Fatal("expected AfterWrite to run before Sleep")
+			}
+			return nil
 		}, &errOut, clipboardCopyOptions{
 			Value:         raw,
 			Sensitive:     true,
@@ -148,14 +145,12 @@ func TestDefaultSleepAndWaitAndClearClipboard_Synctest(t *testing.T) {
 		cleared = false
 		raw2 := []byte("secret-stderr-fail")
 		wantWriteErr := errors.New("broken pipe")
-		err = copyToClipboard(t.Context(), Dependencies{
-			Clipboard: funcClipboard(func([]byte, bool) (func() (bool, error), error) {
-				return func() (bool, error) {
-					cleared = true
-					return true, nil
-				}, nil
-			}),
-		}, errWriter{err: wantWriteErr}, clipboardCopyOptions{
+		err = copyToClipboard(t.Context(), funcClipboard(func([]byte, bool) (func() (bool, error), error) {
+			return func() (bool, error) {
+				cleared = true
+				return true, nil
+			}, nil
+		}), nil, errWriter{err: wantWriteErr}, clipboardCopyOptions{
 			Value:         raw2,
 			Sensitive:     true,
 			ErrSubject:    "password",

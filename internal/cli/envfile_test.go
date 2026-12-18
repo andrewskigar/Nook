@@ -171,25 +171,21 @@ func TestPromptHelpersAndExitCodeError(t *testing.T) {
 	}
 	fileSec.Zero()
 
-	// resolveVaultPath delegates to vaultpath.Resolve using deps.Getenv and deps.UserHomeDir.
-	p, err := resolveVaultPath(Dependencies{
-		Getenv: func(string) string { return "/tmp/env.nook" },
-	}, "  /tmp/explicit.nook ")
+	// resolveVaultPath delegates to vaultpath.Resolve using the injected lookups.
+	p, err := resolveVaultPath("  /tmp/explicit.nook ", func(string) string { return "/tmp/env.nook" }, nil)
 	if err != nil || p != filepath.Clean("/tmp/explicit.nook") {
 		t.Fatalf("resolveVaultPath flag = %q, %v", p, err)
 	}
-	p, err = resolveVaultPath(Dependencies{
-		Getenv: func(k string) string {
-			if k == vaultpath.EnvVar {
-				return "/tmp/env.nook"
-			}
-			return ""
-		},
-	}, "")
+	p, err = resolveVaultPath("", func(k string) string {
+		if k == vaultpath.EnvVar {
+			return "/tmp/env.nook"
+		}
+		return ""
+	}, nil)
 	if err != nil || p != filepath.Clean("/tmp/env.nook") {
 		t.Fatalf("resolveVaultPath env = %q, %v", p, err)
 	}
-	if defPath, err := resolveVaultPath(Dependencies{Getenv: func(string) string { return "" }}, ""); err != nil || defPath == "" {
+	if defPath, err := resolveVaultPath("", func(string) string { return "" }, nil); err != nil || defPath == "" {
 		t.Fatalf("resolveVaultPath default = %q, %v", defPath, err)
 	}
 }

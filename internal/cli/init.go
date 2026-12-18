@@ -55,12 +55,12 @@ func newInitCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 				return errors.New("flag --passkey-label requires --with-passkey")
 			}
 
-			vaultPath, err := resolveVaultPath(deps, rootOpts.vaultPath)
+			vaultPath, err := resolveVaultPath(rootOpts.vaultPath, deps.Getenv, deps.UserHomeDir)
 			if err != nil {
 				return err
 			}
 
-			masterPw, err := acquireNewMasterPassword(cmd.Context(), deps, cmd.InOrStdin(), flags.passwordStdin)
+			masterPw, err := acquireNewMasterPassword(cmd.Context(), deps.Prompter, cmd.InOrStdin(), flags.passwordStdin)
 			if err != nil {
 				return err
 			}
@@ -126,9 +126,9 @@ func newInitCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 	return cmd
 }
 
-func acquireNewMasterPassword(ctx context.Context, deps Dependencies, stdin io.Reader, fromStdin bool) (vault.MasterPassword, error) {
+func acquireNewMasterPassword(ctx context.Context, prompter SecretPrompter, stdin io.Reader, fromStdin bool) (vault.MasterPassword, error) {
 	if fromStdin {
 		return readMasterPassword(stdin)
 	}
-	return promptConfirmedMasterPassword(ctx, deps.Prompter, "Enter Master Password: ", "Confirm Master Password: ")
+	return promptConfirmedMasterPassword(ctx, prompter, "Enter Master Password: ", "Confirm Master Password: ")
 }

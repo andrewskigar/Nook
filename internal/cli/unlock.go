@@ -32,10 +32,10 @@ func (u unlockFlags) fromStdin() bool {
 	return u.passwordStdin || u.masterPasswordStdin
 }
 
-func resolveVaultPath(deps Dependencies, flagValue string) (string, error) {
+func resolveVaultPath(flagValue string, getenv func(string) string, userHomeDir func() (string, error)) (string, error) {
 	path, err := vaultpath.Resolve(flagValue, vaultpath.Env{
-		Getenv:      deps.Getenv,
-		UserHomeDir: deps.UserHomeDir,
+		Getenv:      getenv,
+		UserHomeDir: userHomeDir,
 	})
 	if errors.Is(err, vaultpath.ErrNoDefault) {
 		return "", fmt.Errorf("%w; specify --vault or %s", err, vaultpath.EnvVar)
@@ -106,7 +106,7 @@ func resolveUnlockInput(
 	stdinReader io.Reader,
 	masterFromStdin bool,
 ) (app.UnlockVaultInput, error) {
-	vaultPath, err := resolveVaultPath(deps, rootOpts.vaultPath)
+	vaultPath, err := resolveVaultPath(rootOpts.vaultPath, deps.Getenv, deps.UserHomeDir)
 	if err != nil {
 		return app.UnlockVaultInput{}, err
 	}

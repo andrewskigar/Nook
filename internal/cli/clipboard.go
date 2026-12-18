@@ -44,17 +44,23 @@ type clipboardCopyOptions struct {
 // copyToClipboard writes opts.Value to the OS clipboard, immediately wipes opts.Value, runs opts.AfterWrite
 // (e.g., to zero Entry secrets and close the VaultSession before waiting), prints the status message, and
 // guarantees clearFn runs whenever ClearAfter > 0 (even on stderr write failure, Ctrl+C, or SIGTERM).
-func copyToClipboard(ctx context.Context, deps Dependencies, errOut io.Writer, opts clipboardCopyOptions) error {
+func copyToClipboard(
+	ctx context.Context,
+	clip Clipboard,
+	sleep func(context.Context, time.Duration) error,
+	errOut io.Writer,
+	opts clipboardCopyOptions,
+) error {
 	defer wipeBytes(opts.Value)
 
-	if deps.Clipboard == nil {
+	if clip == nil {
 		if opts.AfterWrite != nil {
 			opts.AfterWrite()
 		}
 		return errors.New("clipboard is not available")
 	}
 
-	clearFn, err := deps.Clipboard.Write(opts.Value, opts.Sensitive)
+	clearFn, err := clip.Write(opts.Value, opts.Sensitive)
 	wipeBytes(opts.Value)
 	if opts.AfterWrite != nil {
 		opts.AfterWrite()
@@ -73,7 +79,7 @@ func copyToClipboard(ctx context.Context, deps Dependencies, errOut io.Writer, o
 	}
 
 	if opts.ClearAfter > 0 {
-		return waitAndClearClipboard(ctx, errOut, deps.Sleep, opts.ClearAfter, clearFn)
+		return waitAndClearClipboard(ctx, errOut, sleep, opts.ClearAfter, clearFn)
 	}
 	return nil
 }

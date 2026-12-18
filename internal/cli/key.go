@@ -129,7 +129,7 @@ func newKeyAddPasskeyCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Co
 				return errors.New("nook application is not configured")
 			}
 
-			vaultPath, err := resolveVaultPath(deps, rootOpts.vaultPath)
+			vaultPath, err := resolveVaultPath(rootOpts.vaultPath, deps.Getenv, deps.UserHomeDir)
 			if err != nil {
 				return err
 			}
@@ -200,7 +200,7 @@ func newKeyChangePasswordCommand(deps Dependencies, rootOpts *rootOptions) *cobr
 				return errors.New("nook application is not configured")
 			}
 
-			vaultPath, err := resolveVaultPath(deps, rootOpts.vaultPath)
+			vaultPath, err := resolveVaultPath(rootOpts.vaultPath, deps.Getenv, deps.UserHomeDir)
 			if err != nil {
 				return err
 			}
@@ -217,10 +217,10 @@ func newKeyChangePasswordCommand(deps Dependencies, rootOpts *rootOptions) *cobr
 			)
 			if usePasskey {
 				cred = app.PasskeyCredential{Selector: passkeySelector}
-				newPw, err = acquireNewMasterPassword(cmd.Context(), deps, cmd.InOrStdin(), flags.passwordStdin)
+				newPw, err = acquireNewMasterPassword(cmd.Context(), deps.Prompter, cmd.InOrStdin(), flags.passwordStdin)
 			} else {
 				var currentPw vault.MasterPassword
-				currentPw, newPw, err = acquireRotatedMasterPasswords(cmd.Context(), deps, cmd.InOrStdin(), flags.passwordStdin)
+				currentPw, newPw, err = acquireRotatedMasterPasswords(cmd.Context(), deps.Prompter, cmd.InOrStdin(), flags.passwordStdin)
 				cred = app.MasterPasswordCredential{Password: currentPw}
 			}
 			if err != nil {
@@ -329,11 +329,11 @@ func newKeyRemoveCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Comman
 }
 
 // acquireRotatedMasterPasswords reads the current Master Password, then the new one.
-func acquireRotatedMasterPasswords(ctx context.Context, deps Dependencies, stdin io.Reader, fromStdin bool) (current, next vault.MasterPassword, err error) {
+func acquireRotatedMasterPasswords(ctx context.Context, prompter SecretPrompter, stdin io.Reader, fromStdin bool) (current, next vault.MasterPassword, err error) {
 	if fromStdin {
 		current, err = readMasterPassword(stdin)
 	} else {
-		current, err = promptMasterPassword(ctx, deps.Prompter, "Enter Current Master Password: ",
+		current, err = promptMasterPassword(ctx, prompter, "Enter Current Master Password: ",
 			"interactive secret prompter is not configured; use --password-stdin")
 	}
 	if err != nil {
@@ -343,7 +343,7 @@ func acquireRotatedMasterPasswords(ctx context.Context, deps Dependencies, stdin
 	if fromStdin {
 		next, err = readMasterPassword(stdin)
 	} else {
-		next, err = promptConfirmedMasterPassword(ctx, deps.Prompter, "Enter New Master Password: ", "Confirm New Master Password: ")
+		next, err = promptConfirmedMasterPassword(ctx, prompter, "Enter New Master Password: ", "Confirm New Master Password: ")
 	}
 	if err != nil {
 		current.Zero()
