@@ -2,13 +2,16 @@ package cli_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"path/filepath"
 	"testing"
 
 	"github.com/andrewskigar/nook/internal/cli"
 	"github.com/andrewskigar/nook/internal/domain/entry"
+	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/secretio"
 )
 
 func TestCLI_StrictFlagValidationAndFailFastPreUnlock(t *testing.T) {
@@ -121,6 +124,23 @@ func TestUpdateCommand_ReportsProblemsBeforePromptingForSecret(t *testing.T) {
 				t.Fatal("prompted for a Secret before reporting the problem")
 			}
 		})
+	}
+}
+
+// noTerminal stands in for the terminal prompter of a process without one, such as a cron job.
+type noTerminal struct{}
+
+func (noTerminal) PromptSecret(context.Context, string) (*secret.Bytes, error) {
+	return nil, secretio.ErrNoTerminal
+}
+
+func TestExecute_WithoutATerminalNamesTheStdinFlags(t *testing.T) {
+	h := newCLIVaultHarness(t, "master-pass")
+	var out, errOut bytes.Buffer
+	err := cli.Execute(t.Context(), []string{"list"}, h.deps("", &out, &errOut, noTerminal{}, nil))
+	want := "standard input is not an interactive terminal; use --password-stdin or --master-password-stdin"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
 	}
 }
 

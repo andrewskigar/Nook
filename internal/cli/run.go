@@ -9,6 +9,7 @@ import (
 
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/secretio"
 )
 
 // ExitCodeError signals that a subprocess launched by `nook run` exited with a non-zero status code.
@@ -143,7 +144,7 @@ func runUnlock(
 	if _, _, err := resolveUnlockPreference(rootOpts, deps.Getenv, true); err != nil {
 		return nil, nil, err
 	}
-	line, err := readSecretLine(cmd.InOrStdin())
+	line, err := secretio.ReadLine(cmd.InOrStdin())
 	if err != nil {
 		return nil, nil, err
 	}

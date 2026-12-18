@@ -18,8 +18,12 @@ import (
 	"github.com/andrewskigar/nook/internal/keyslot"
 	"github.com/andrewskigar/nook/internal/passkey"
 	"github.com/andrewskigar/nook/internal/sshkey"
+	"github.com/andrewskigar/nook/internal/terminal"
 	"github.com/andrewskigar/nook/internal/vaultfile"
 )
+
+// cli looks for this one at run time and falls back to single-line prompts without it, so check it here.
+var _ cli.MultiLineSecretPrompter = (*terminal.Prompter)(nil)
 
 // version is stamped at release time via -ldflags "-X main.version=...".
 var version = "dev"
@@ -78,7 +82,7 @@ func run() int {
 	err := cli.Execute(ctx, os.Args[1:], cli.Dependencies{
 		App:         nook,
 		Clipboard:   clipboard.NewOS(),
-		Prompter:    cli.NewTerminalPrompter(os.Stdin, os.Stderr),
+		Prompter:    terminal.NewPrompter(os.Stdin, os.Stderr),
 		Clock:       clock,
 		Getenv:      os.Getenv,
 		Environ:     os.Environ,

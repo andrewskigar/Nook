@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"time"
@@ -9,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/andrewskigar/nook/internal/app"
+	"github.com/andrewskigar/nook/internal/secretio"
 )
 
 // Clipboard is the narrow port used by CLI commands that copy values to the OS clipboard.
@@ -77,7 +80,11 @@ func Execute(ctx context.Context, args []string, deps Dependencies) error {
 	root.SetIn(deps.In)
 	root.SetOut(deps.Out)
 	root.SetErr(deps.Err)
-	return root.ExecuteContext(ctx)
+	err := root.ExecuteContext(ctx)
+	if errors.Is(err, secretio.ErrNoTerminal) {
+		return fmt.Errorf("%w; use --password-stdin or --master-password-stdin", err)
+	}
+	return err
 }
 
 func newRootCommand(deps Dependencies) *cobra.Command {

@@ -13,6 +13,7 @@ import (
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/secretio"
 )
 
 const (
@@ -201,7 +202,7 @@ func (p secretPlan) acquireLoginPassword(ctx context.Context, stdin io.Reader, p
 
 func (p secretPlan) acquireSingleLineValue(ctx context.Context, stdin io.Reader, prompter SecretPrompter, promptLabel, missingPrompterMsg string) (*secret.Bytes, error) {
 	if p.source == sourceStdin {
-		return readSecretLine(stdin)
+		return secretio.ReadLine(stdin)
 	}
 	if prompter == nil {
 		return nil, errors.New(missingPrompterMsg)
@@ -211,10 +212,10 @@ func (p secretPlan) acquireSingleLineValue(ctx context.Context, stdin io.Reader,
 
 func (p secretPlan) acquireMultiLineValue(ctx context.Context, stdin io.Reader, prompter SecretPrompter, promptLabel string) (*secret.Bytes, error) {
 	if p.source == sourceFile {
-		return readSecretFile(p.fromFile)
+		return secretio.ReadFile(p.fromFile)
 	}
 	if p.source == sourceStdin {
-		return readSecretUntilEOF(stdin)
+		return secretio.ReadAll(stdin, secret.TextLimit, "multi-line secret from stdin")
 	}
 	return promptMultiLineSecret(ctx, prompter, promptLabel)
 }
@@ -225,7 +226,7 @@ func (p secretPlan) acquireSSHKeySource(ctx context.Context, stdin io.Reader, pr
 		err     error
 	)
 	if p.passphraseStdin {
-		sshPass, err = readSecretLine(stdin)
+		sshPass, err = secretio.ReadLine(stdin)
 	} else if p.promptPassphrase {
 		if prompter == nil {
 			return nil, errors.New("interactive secret prompter is not configured; use --passphrase-stdin")

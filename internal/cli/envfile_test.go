@@ -146,31 +146,6 @@ func TestPromptHelpersAndExitCodeError(t *testing.T) {
 	}
 	sec.Zero()
 
-	// readSecretUntilEOF strips trailing CRLF cleanly.
-	eofSec, err := readSecretUntilEOF(strings.NewReader("line1\r\nline2\r\n"))
-	if err != nil {
-		t.Fatalf("readSecretUntilEOF: %v", err)
-	}
-	if got := eofSec.UnsafeString(); got != "line1\r\nline2" {
-		t.Fatalf("readSecretUntilEOF = %q, want %q", got, "line1\r\nline2")
-	}
-	eofSec.Zero()
-
-	// readSecretFile rejects missing file and reads real file cleanly.
-	dir := t.TempDir()
-	if _, err := readSecretFile(filepath.Join(dir, "absent.key")); err == nil {
-		t.Fatal("expected error reading missing secret file")
-	}
-	fPath := filepath.Join(dir, "note.txt")
-	if err := os.WriteFile(fPath, []byte("secret-file-body\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	fileSec, err := readSecretFile(fPath)
-	if err != nil || fileSec.UnsafeString() != "secret-file-body" {
-		t.Fatalf("readSecretFile = %q, %v", fileSec.UnsafeString(), err)
-	}
-	fileSec.Zero()
-
 	// resolveVaultPath delegates to vaultpath.Resolve using the injected lookups.
 	p, err := resolveVaultPath("  /tmp/explicit.nook ", func(string) string { return "/tmp/env.nook" }, nil)
 	if err != nil || p != filepath.Clean("/tmp/explicit.nook") {

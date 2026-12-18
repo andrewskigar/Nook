@@ -37,7 +37,7 @@ flowchart TB
     end
 
     subgraph Driving["Driving Adapters (Inbound)"]
-        CLI["internal/cli (Cobra CLI, TTY Prompter)"]
+        CLI["internal/cli (Cobra CLI)"]
         Future["Future HTTP Service / Desktop GUI Adapters"]
     end
 
@@ -63,6 +63,8 @@ flowchart TB
         APasskey["internal/passkey (Windows webauthn.dll PRF)"]
         APath["internal/vaultpath (Vault file location)"]
         AClip["internal/clipboard (Win32 / POSIX Clipboard)"]
+        ATerm["internal/terminal (echo-off prompts)"]
+        ASecIO["internal/secretio (size-limited, wiping reads of Secrets)"]
         AIdent["internal/identityfile (OpenSSH identity files: transactional keypair writes)"]
         AProc["internal/childprocess (child processes for nook run: signals, exit codes, output masking)"]
         AOwnerFS["internal/ownerfs (Unix 0600/0700 & Windows protected DACL)"]
@@ -75,11 +77,15 @@ flowchart TB
     Main --> ASSH
     Main --> APasskey
     Main --> AClip
+    Main --> ATerm
     Main --> AIdent
     Main --> AProc
 
     CLI --> Nook
     CLI --> AClip
+    CLI --> ATerm
+    CLI --> ASecIO
+    ATerm --> ASecIO
     CLI --> APath
     Future -.-> Nook
 
@@ -186,14 +192,16 @@ nook/
     │   └── vault/                    # Header, KeySlot (Argon2 & Passkey params), checked MasterPassword, last-slot lockout guard
     ├── app/                          # Actions on Nook & VaultSession (one file each); each port is declared beside the code that uses it
     │                                 # Every other package is an adapter, named for what it provides:
-    ├── cli/                          # Driving Cobra CLI adapter, echo-off TTY prompter, formatters
+    ├── cli/                          # Driving Cobra CLI adapter, formatters
     ├── childprocess/                 # Child process launcher for nook run: Ctrl+C and SIGTERM handling, exit codes, streaming output masker
     ├── clipboard/                    # Zero-cgo Win32 (concealed history/cloud) & POSIX conditional-clear clipboard adapter
     ├── identityfile/                 # OpenSSH identity file writer for SSH Key Export (transactional keypair writes)
     ├── keyslot/                      # Argon2id & Passkey PRF Key Slot wrapping of the Vault Key
     ├── ownerfs/                      # Cross-platform owner-only file & directory creation (Unix 0600/0700, Windows protected DACL)
     ├── passkey/                      # Zero-cgo Windows webauthn.dll PRF adapter & non-Windows fallback
+    ├── secretio/                     # Reads Secrets from stdin, files, and terminals: size-limited, no read-ahead, buffers wiped
     ├── sshkey/                       # OpenSSH private key generation & parsing (x/crypto/ssh kept out of the domain)
+    ├── terminal/                     # Echo-off prompts on the OS terminal, restored on cancellation
     ├── vaultfile/                    # The Vault file: pure-Go SQLite WAL, Entry sealing, and the UnlockedVault scopes
     │   └── entrycodec/               # Versioned plaintext Entry format (pinned per-kind shapes, string-free secrets)
     └── vaultpath/                    # Canonical Vault file location (explicit path, NOOK_VAULT, OS default) for any driving adapter

@@ -63,6 +63,8 @@ linters:
               desc: only cmd/nook may import an adapter
             - pkg: github.com/andrewskigar/nook/internal/sshkey$
               desc: only cmd/nook may import an adapter
+            - pkg: github.com/andrewskigar/nook/internal/terminal$
+              desc: only cmd/nook may import an adapter
             - pkg: github.com/andrewskigar/nook/internal/vaultfile$
               desc: only cmd/nook may import an adapter
         entrycodec:

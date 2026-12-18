@@ -12,6 +12,7 @@ import (
 
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/secretio"
 	"github.com/andrewskigar/nook/internal/vaultpath"
 )
 
@@ -142,7 +143,7 @@ func resolveUnlockCredential(ctx context.Context, deps Dependencies, rootOpts *r
 }
 
 func readMasterPassword(stdin io.Reader) (vault.MasterPassword, error) {
-	raw, err := readSecretLine(stdin)
+	raw, err := secretio.ReadLine(stdin)
 	if err != nil {
 		return vault.MasterPassword{}, err
 	}
