@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/childprocess"
 )
 
@@ -52,6 +53,22 @@ func TestLaunch_CancelInterruptsChildAndLetsItShutDown(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	exit, err := childprocess.NewLauncher().Launch(ctx, helper(cancelOnWrite{cancel}, io.Discard, "trap-interrupt"))
+	if err != nil || exit.Code != 7 {
+		t.Fatalf("got %+v, err=%v, want the child's own shutdown exit code 7", exit, err)
+	}
+}
+
+type writerFunc func(p []byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+func TestLaunch_SIGTERMStopsChildEvenAfterCtrlC(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	onReady := writerFunc(func(p []byte) (int, error) {
+		cancel(app.ErrInterrupted)
+		return len(p), syscall.Kill(os.Getpid(), syscall.SIGTERM) // this process stands in for nook
+	})
+	exit, err := childprocess.NewLauncher().Launch(ctx, helper(onReady, io.Discard, "trap-interrupt"))
 	if err != nil || exit.Code != 7 {
 		t.Fatalf("got %+v, err=%v, want the child's own shutdown exit code 7", exit, err)
 	}

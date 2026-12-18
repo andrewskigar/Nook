@@ -39,8 +39,28 @@ func main() {
 	os.Exit(run())
 }
 
+// signalContext returns a context that SIGTERM and Ctrl+C cancel, the latter with app.ErrInterrupted as its cause.
+func signalContext() (context.Context, context.CancelFunc) {
+	termCtx, stopTerm := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	ctx, cancel := context.WithCancelCause(termCtx)
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	go func() {
+		select {
+		case <-interrupts:
+			cancel(app.ErrInterrupted)
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, func() {
+		signal.Stop(interrupts)
+		cancel(nil)
+		stopTerm()
+	}
+}
+
 func run() int {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signalContext()
 	defer stop()
 
 	clock := app.SystemClock{}

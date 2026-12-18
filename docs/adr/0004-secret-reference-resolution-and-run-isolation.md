@@ -12,4 +12,5 @@
 
 - Entry titles containing `/` cannot be addressed by title in a `nook://<selector>/<field>` reference and must be referenced by UUIDv7 or unique ID prefix.
 - Child processes launched under default masking receive piped stdout/stderr (so `isatty()` is false) and must be invoked with `--no-masking` when interactive TTY behavior or automatic terminal color is required.
+- Ctrl+C does not stop the child: the terminal already sends it the interrupt, and an interactive program may handle it and keep running. Nook waits for the child to exit, and stops it only on SIGTERM.
 - No Vault Key or HKDF subkey remains in memory while the child process runs, and commands with zero `nook://` references skip unlocking the Vault entirely.

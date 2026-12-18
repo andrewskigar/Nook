@@ -2,6 +2,7 @@ package childprocess_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/childprocess"
@@ -152,5 +154,52 @@ func TestLaunch_FlushFailureIsReportedWithoutHidingExitCode(t *testing.T) {
 				t.Errorf("exit %d: got %+v, err=%v, want the code and the flush failure", code, exit, err)
 			}
 		}
+	}
+}
+
+func TestLaunch_CtrlCLeavesTheChildRunning(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	stdin, typed := io.Pipe()
+	stdout, printed := io.Pipe()
+	p := helper(printed, io.Discard, "cat")
+	p.Stdin = stdin
+
+	type result struct {
+		exit app.ChildProcessExit
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		exit, err := childprocess.NewLauncher().Launch(ctx, p)
+		_ = printed.Close()
+		done <- result{exit, err}
+	}()
+	echo := func(line string) {
+		t.Helper()
+		if _, err := io.WriteString(typed, line); err != nil {
+			t.Fatalf("write to child: %v", err)
+		}
+		got := make([]byte, len(line))
+		if _, err := io.ReadFull(stdout, got); err != nil || string(got) != line {
+			t.Fatalf("child echoed %q, err=%v, want %q", got, err, line)
+		}
+	}
+
+	echo("before\n")
+	cancel(app.ErrInterrupted)
+	time.Sleep(200 * time.Millisecond) // long enough for a wrongly stopped child to be gone
+	echo("after\n")
+	_ = typed.Close()
+	if r := <-done; r.err != nil || r.exit.Code != 0 {
+		t.Fatalf("got %+v, want the child's own clean exit", r)
+	}
+}
+
+func TestLaunch_StartsNothingOnceInterrupted(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(app.ErrInterrupted)
+	var stdout bytes.Buffer
+	if _, err := childprocess.NewLauncher().Launch(ctx, helper(&stdout, io.Discard, "echo-both")); !errors.Is(err, context.Canceled) || stdout.Len() != 0 {
+		t.Fatalf("stdout=%q err=%v, want context.Canceled and no child", stdout.String(), err)
 	}
 }

@@ -13,6 +13,10 @@ import (
 	"github.com/andrewskigar/nook/internal/domain/id"
 )
 
+// ErrInterrupted is the cancellation cause of a context that ended because the user pressed Ctrl+C. The terminal sends
+// that interrupt to every process attached to it, so a child process has already received its own.
+var ErrInterrupted = errors.New("interrupted by the user")
+
 // EnvVar is one environment variable of a child process.
 type EnvVar struct {
 	Name  string
@@ -197,8 +201,9 @@ type ChildProcessExit struct {
 }
 
 // ProcessLauncher is the narrow consumer-defined port that runs child processes.
-// Launch waits for the child and reports a non-zero exit code as a result, not an error. It owns and wipes Mask
-// before the child starts.
+// Launch waits for the child and reports a non-zero exit code as a result, not an error. Cancelling ctx stops the child,
+// unless the cause is ErrInterrupted: then the child decides what its own interrupt means, and Launch keeps waiting.
+// It owns and wipes Mask before the child starts.
 type ProcessLauncher interface {
 	Launch(ctx context.Context, p ChildProcess) (ChildProcessExit, error)
 }

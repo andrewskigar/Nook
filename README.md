@@ -64,7 +64,7 @@ flowchart TB
         APath["internal/vaultpath (Vault file location)"]
         AClip["internal/clipboard (Win32 / POSIX Clipboard)"]
         AIdent["internal/identityfile (OpenSSH identity files: transactional keypair writes)"]
-        AProc["internal/childprocess (child processes for nook run: interrupts, exit codes, output masking)"]
+        AProc["internal/childprocess (child processes for nook run: signals, exit codes, output masking)"]
         AOwnerFS["internal/ownerfs (Unix 0600/0700 & Windows protected DACL)"]
     end
 
@@ -187,7 +187,7 @@ nook/
     ├── app/                          # Actions on Nook & VaultSession (one file each); each port is declared beside the code that uses it
     │                                 # Every other package is an adapter, named for what it provides:
     ├── cli/                          # Driving Cobra CLI adapter, echo-off TTY prompter, formatters
-    ├── childprocess/                 # Child process launcher for nook run: interrupt forwarding, exit codes, streaming output masker
+    ├── childprocess/                 # Child process launcher for nook run: Ctrl+C and SIGTERM handling, exit codes, streaming output masker
     ├── clipboard/                    # Zero-cgo Win32 (concealed history/cloud) & POSIX conditional-clear clipboard adapter
     ├── identityfile/                 # OpenSSH identity file writer for SSH Key Export (transactional keypair writes)
     ├── keyslot/                      # Argon2id & Passkey PRF Key Slot wrapping of the Vault Key

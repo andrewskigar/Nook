@@ -39,7 +39,8 @@ func newRunCommand(deps Dependencies, rootOpts *rootOptions) *cobra.Command {
 			"Resolved sensitive Secret Fields are masked as [REDACTED] on child stdout and stderr by default;\n" +
 			"pass --no-masking when running an interactive TUI or tool requiring direct TTY stdio.\n" +
 			"With --master-password-stdin or --password-stdin, line 1 of stdin is consumed for the Master Password\n" +
-			"(and discarded even when zero nook:// references exist) while remaining stdin passes to <command>.",
+			"(and discarded even when zero nook:// references exist) while remaining stdin passes to <command>.\n\n" +
+			"Ctrl+C goes to <command>, which decides whether to exit; Nook waits for it. SIGTERM stops <command>.",
 		Example: `  # Inject a Login password and username inline
   nook run -e DB_USER="nook://Prod DB/username" -e DB_PASS="nook://Prod DB" -- ./migrate.sh
 
