@@ -89,18 +89,9 @@ func (s *VaultSession) check(ctx context.Context) error {
 	return v.Check(ctx)
 }
 
-// removeKeySlot revokes a Key Slot. The Vault re-checks the last-slot lockout rule in its own transaction.
-func (s *VaultSession) removeKeySlot(ctx context.Context, slotID id.UUID) error {
-	v, err := s.unlocked(ctx)
-	if err != nil {
-		return err
-	}
-	return v.RemoveKeySlot(ctx, slotID)
-}
-
 // resolveReadable resolves selector against Entry Metadata only (no Secret is decrypted)
 // and enforces the secret-readability rule (Active and Archived allowed, Trashed rejected).
-func resolveReadable(ctx context.Context, r EntryReader, selector string) (entry.Metadata, error) {
+func resolveReadable(ctx context.Context, r VaultReader, selector string) (entry.Metadata, error) {
 	metas, err := r.ListMetadata(ctx)
 	if err != nil {
 		return entry.Metadata{}, err
@@ -108,32 +99,29 @@ func resolveReadable(ctx context.Context, r EntryReader, selector string) (entry
 	return entry.ResolveMetadataSelector(metas, selector, entry.Metadata.EnsureSecretReadable)
 }
 
-// EntryReader reads Entries inside any scope of an UnlockedVault.
-type EntryReader interface {
+// VaultReader reads Entries and Key Slots inside any scope of an UnlockedVault.
+type VaultReader interface {
 	// ListMetadata decrypts every Entry's Metadata and no Secret.
 	ListMetadata(ctx context.Context) ([]entry.Metadata, error)
 	// LoadMetadata decrypts one Entry's Metadata, reporting entry.ErrEntryNotFound when it no longer exists.
 	LoadMetadata(ctx context.Context, entryID id.UUID) (entry.Metadata, error)
 	// OpenEntry decrypts the Secret belonging to meta. The caller must invoke Entry.Zero().
 	OpenEntry(ctx context.Context, meta entry.Metadata) (*entry.Entry, error)
-}
-
-// VaultReader is what an action can do inside a read scope.
-type VaultReader interface {
-	EntryReader
 	ListKeySlots(ctx context.Context) ([]vault.KeySlot, error)
 }
 
 // VaultWriter is what an action can do inside a write scope. Changes commit together when the scope succeeds.
 // Saving an Entry that no longer exists reports entry.ErrEntryNotFound.
 type VaultWriter interface {
-	EntryReader
+	VaultReader
 	InsertEntry(ctx context.Context, e *entry.Entry) error
 	// SaveMetadata replaces an Entry's Metadata and leaves its Secret untouched.
 	SaveMetadata(ctx context.Context, meta entry.Metadata) error
 	// SaveEntry replaces both an Entry's Metadata and its Secret.
 	SaveEntry(ctx context.Context, e *entry.Entry) error
 	DeleteEntries(ctx context.Context, ids []id.UUID) error
+	// DeleteKeySlot revokes a Key Slot. It does not judge whether the Vault can spare it: check that in the same scope.
+	DeleteKeySlot(ctx context.Context, slotID id.UUID) error
 }
 
 // UnlockedVault is an open Vault with its Entry subkeys derived: the persistence seam behind a VaultSession.
@@ -147,8 +135,6 @@ type UnlockedVault interface {
 	// Write runs fn in a scope whose reads and changes share one immediate write transaction.
 	// An error or panic from fn rolls everything back.
 	Write(ctx context.Context, fn func(w VaultWriter) error) error
-	// RemoveKeySlot revokes a Key Slot, re-checking the last-slot lockout rule in its own transaction.
-	RemoveKeySlot(ctx context.Context, slotID id.UUID) error
 	// Check reports why a scope could not start now, so an action can fail before asking the user anything.
 	Check(ctx context.Context) error
 	// Close waits for running scopes, zeroes the Entry subkeys, and releases the Vault file.

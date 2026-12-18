@@ -201,7 +201,7 @@ func (s *VaultSession) UpdateEntry(ctx context.Context, in UpdateEntryInput) (en
 
 // findUpdateTarget resolves the Entry to update and tries the Metadata changes on a copy, so that an inactive Entry
 // or a rejected change is reported before the user is asked for a Secret.
-func (s *VaultSession) findUpdateTarget(ctx context.Context, r EntryReader, in UpdateEntryInput) (entry.Metadata, error) {
+func (s *VaultSession) findUpdateTarget(ctx context.Context, r VaultReader, in UpdateEntryInput) (entry.Metadata, error) {
 	metas, err := r.ListMetadata(ctx)
 	if err != nil {
 		return entry.Metadata{}, err

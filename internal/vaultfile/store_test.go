@@ -12,6 +12,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/id"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
@@ -132,7 +133,7 @@ func TestStore_RefusesToOverwriteExistingVaultFile(t *testing.T) {
 	}
 }
 
-func TestStoreAndSession_AddReplaceListAndRemoveKeySlotsWithLockoutGuard(t *testing.T) {
+func TestStoreAndWriteScope_AddReplaceListAndDeleteKeySlots(t *testing.T) {
 	ctx := t.Context()
 	now := time.Date(2026, 12, 8, 14, 15, 0, 0, time.UTC)
 	vaultPath := filepath.Join(t.TempDir(), "slots.nook")
@@ -164,11 +165,6 @@ func TestStoreAndSession_AddReplaceListAndRemoveKeySlotsWithLockoutGuard(t *test
 	}
 	defer func() { _ = sess.Close() }()
 
-	// Cannot remove the sole KeySlot via Session.RemoveKeySlot.
-	if err := sess.RemoveKeySlot(ctx, slot1.ID); !errors.Is(err, vault.ErrLastKeySlot) {
-		t.Fatalf("expected ErrLastKeySlot removing sole slot, got %v", err)
-	}
-
 	// Replace Master Password slot with a new password; verify old slot is replaced cleanly.
 	pw2 := vaulttest.MasterPassword("master-pw-2")
 	defer pw2.Zero()
@@ -199,8 +195,11 @@ func TestStoreAndSession_AddReplaceListAndRemoveKeySlotsWithLockoutGuard(t *test
 		t.Fatalf("unexpected listed KeySlots: %+v", listed)
 	}
 
-	if err := sess.RemoveKeySlot(ctx, backupSlot.ID); err != nil {
-		t.Fatalf("RemoveKeySlot backupSlot failed: %v", err)
+	if err := sess.Write(ctx, func(w app.VaultWriter) error { return w.DeleteKeySlot(ctx, backupSlot.ID) }); err != nil {
+		t.Fatalf("DeleteKeySlot backupSlot failed: %v", err)
+	}
+	if wal, err := os.Stat(vaultPath + "-wal"); err == nil && wal.Size() != 0 {
+		t.Fatalf("revoked Key Slot may linger in a %d byte WAL", wal.Size())
 	}
 	afterRemove, err := listKeySlots(t, sess)
 	if err != nil || len(afterRemove) != 1 || afterRemove[0].ID != rotatedSlot.ID {

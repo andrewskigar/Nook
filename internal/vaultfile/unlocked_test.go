@@ -329,9 +329,6 @@ func TestUnlockedVault_ClosedGuards(t *testing.T) {
 	if err := uv.Check(ctx); !errors.Is(err, app.ErrSessionClosed) {
 		t.Fatalf("Check after Close: err = %v, want ErrSessionClosed", err)
 	}
-	if err := uv.RemoveKeySlot(ctx, tv.slot.ID); !errors.Is(err, app.ErrSessionClosed) {
-		t.Fatalf("RemoveKeySlot after Close: err = %v, want ErrSessionClosed", err)
-	}
 }
 
 // TestUnlockedVault_CloseWaitsForReadersAndWipesKeys runs readers against a concurrent Close: each read either

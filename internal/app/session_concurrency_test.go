@@ -17,6 +17,8 @@ import (
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/secret"
+	"github.com/andrewskigar/nook/internal/domain/vault"
+	"github.com/andrewskigar/nook/internal/domain/vault/vaulttest"
 )
 
 func TestVaultSession_PurgeAbortsWhenEntryRestoredDuringConfirm(t *testing.T) {
@@ -374,5 +376,33 @@ func TestVaultSession_RawSQLiteRowsContainOnlyOpaqueCiphertext(t *testing.T) {
 		if bytes.Contains(rawMeta, []byte(needle)) || bytes.Contains(rawSecret, []byte(needle)) {
 			t.Fatalf("plaintext %q appeared on disk in raw SQLite row", needle)
 		}
+	}
+}
+
+func TestVaultSession_RemoveKeySlotRechecksLockoutAfterConfirm(t *testing.T) {
+	ctx := t.Context()
+	h := newEntryTestHarness(t, time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC))
+	nook := app.New(app.Config{Store: h.store, Crypto: h.env, Passkeys: newFakePasskeyProvider(), Clock: h.clock})
+	if _, err := nook.AddPasskeySlot(ctx, app.AddPasskeySlotInput{
+		Path:       h.vaultPath,
+		Credential: app.MasterPasswordCredential{Password: vaulttest.MasterPassword("master-secret-123")},
+		Label:      "Spare",
+	}); err != nil {
+		t.Fatalf("AddPasskeySlot: %v", err)
+	}
+	sess, other := h.unlock(t), h.unlock(t)
+
+	_, err := sess.RemoveKeySlot(ctx, app.RemoveKeySlotInput{
+		Selector: vault.DefaultPasswordSlotLabel,
+		Confirm: func(vault.KeySlotSummary) (bool, error) {
+			_, err := other.RemoveKeySlot(ctx, app.RemoveKeySlotInput{Selector: "Spare"})
+			return true, err
+		},
+	})
+	if !errors.Is(err, vault.ErrLastKeySlot) {
+		t.Fatalf("err = %v, want ErrLastKeySlot", err)
+	}
+	if slots, err := sess.ListKeySlots(ctx); err != nil || len(slots) != 1 || slots[0].Label != vault.DefaultPasswordSlotLabel {
+		t.Fatalf("Key Slots = %+v, err=%v, want only the Master Password one", slots, err)
 	}
 }

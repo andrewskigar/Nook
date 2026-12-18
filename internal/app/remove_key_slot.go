@@ -26,7 +26,7 @@ func (in RemoveKeySlotInput) Validate() error {
 }
 
 // RemoveKeySlot resolves the target Key Slot, verifies removing it will not lock the Vault,
-// seeks confirmation if configured, and removes it.
+// seeks confirmation if configured, then re-verifies inside an IMMEDIATE write transaction before removing it.
 func (s *VaultSession) RemoveKeySlot(ctx context.Context, in RemoveKeySlotInput) (vault.KeySlotSummary, error) {
 	if err := in.Validate(); err != nil {
 		return vault.KeySlotSummary{}, err
@@ -57,8 +57,15 @@ func (s *VaultSession) RemoveKeySlot(ctx context.Context, in RemoveKeySlotInput)
 		}
 	}
 
-	if err := s.removeKeySlot(ctx, matched.ID); err != nil {
-		return vault.KeySlotSummary{}, err
-	}
-	return summary, nil
+	return s.write(ctx, func(w VaultWriter) (vault.KeySlotSummary, error) {
+		// Another session may have removed a Key Slot while the user was deciding.
+		slots, err := w.ListKeySlots(ctx)
+		if err != nil {
+			return vault.KeySlotSummary{}, err
+		}
+		if err := vault.EnsureCanRemoveSlot(slots, matched.ID); err != nil {
+			return vault.KeySlotSummary{}, err
+		}
+		return summary, w.DeleteKeySlot(ctx, matched.ID)
+	})
 }

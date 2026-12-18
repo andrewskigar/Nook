@@ -57,11 +57,11 @@ func (v *UnlockedVault) Read(ctx context.Context, fn func(r app.VaultReader) err
 		return err
 	}
 	defer v.mu.RUnlock()
-	return fn(readScope{q: v.db, cipher: v.cipher, db: v.db})
+	return fn(readScope{q: v.db, cipher: v.cipher})
 }
 
 // Write runs fn inside one SQLite BEGIN IMMEDIATE transaction. An error or panic from fn rolls everything back.
-// When Entries were deleted, the WAL is truncated so purged ciphertext does not linger in the -wal file.
+// When Entries or Key Slots were deleted, the WAL is truncated so what they held does not linger in the -wal file.
 func (v *UnlockedVault) Write(ctx context.Context, fn func(w app.VaultWriter) error) error {
 	if fn == nil {
 		return errors.New("write scope callback is required")
@@ -86,33 +86,6 @@ func (v *UnlockedVault) Write(ctx context.Context, fn func(w app.VaultWriter) er
 	if deleted {
 		checkpointWAL(ctx, v.db)
 	}
-	return nil
-}
-
-// RemoveKeySlot revokes slotID inside an IMMEDIATE ACID transaction while enforcing the last-slot lockout guard.
-func (v *UnlockedVault) RemoveKeySlot(ctx context.Context, slotID id.UUID) error {
-	if err := v.acquire(ctx); err != nil {
-		return err
-	}
-	defer v.mu.RUnlock()
-
-	err := withImmediateTx(ctx, v.db, func(tx *sql.Tx) error {
-		slots, err := queryKeySlots(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if err := vault.EnsureCanRemoveSlot(slots, slotID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM key_slots WHERE slot_id = ?`, slotID.String()); err != nil {
-			return fmt.Errorf("delete key slot %s: %w", slotID.String(), err)
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	checkpointWAL(ctx, v.db)
 	return nil
 }
 
@@ -162,13 +135,13 @@ func (v *UnlockedVault) acquire(ctx context.Context) error {
 	return nil
 }
 
-// entryRows turns Entry rows into Entries, whether they are read from the database or inside a write transaction.
-type entryRows struct {
+// readScope turns rows into Entries and Key Slots, whether they are read from the database or inside a write transaction.
+type readScope struct {
 	q      sqlQueryer
 	cipher *entryCipher
 }
 
-func (r entryRows) ListMetadata(ctx context.Context) ([]entry.Metadata, error) {
+func (r readScope) ListMetadata(ctx context.Context) ([]entry.Metadata, error) {
 	rows, err := listMetadataRows(ctx, r.q)
 	if err != nil {
 		return nil, err
@@ -184,7 +157,7 @@ func (r entryRows) ListMetadata(ctx context.Context) ([]entry.Metadata, error) {
 	return items, nil
 }
 
-func (r entryRows) LoadMetadata(ctx context.Context, entryID id.UUID) (entry.Metadata, error) {
+func (r readScope) LoadMetadata(ctx context.Context, entryID id.UUID) (entry.Metadata, error) {
 	blob, err := loadCiphertext(ctx, r.q, selectMetaCiphertext, entryID)
 	if err != nil {
 		return entry.Metadata{}, err
@@ -192,7 +165,7 @@ func (r entryRows) LoadMetadata(ctx context.Context, entryID id.UUID) (entry.Met
 	return r.cipher.openMetadata(entryID, blob)
 }
 
-func (r entryRows) OpenEntry(ctx context.Context, meta entry.Metadata) (*entry.Entry, error) {
+func (r readScope) OpenEntry(ctx context.Context, meta entry.Metadata) (*entry.Entry, error) {
 	blob, err := loadCiphertext(ctx, r.q, selectSecretCiphertext, meta.ID)
 	if err != nil {
 		return nil, err
@@ -204,17 +177,12 @@ func (r entryRows) OpenEntry(ctx context.Context, meta entry.Metadata) (*entry.E
 	return entry.Rehydrate(meta, sec)
 }
 
-type readScope struct {
-	entryRows
-	db *sql.DB
-}
-
 func (r readScope) ListKeySlots(ctx context.Context) ([]vault.KeySlot, error) {
-	return queryKeySlots(ctx, r.db)
+	return queryKeySlots(ctx, r.q)
 }
 
 type writeScope struct {
-	entryRows
+	readScope
 	tx      *sql.Tx
 	deleted bool
 }
@@ -280,6 +248,14 @@ func (w *writeScope) DeleteEntries(ctx context.Context, ids []id.UUID) error {
 		}
 		w.deleted = true
 	}
+	return nil
+}
+
+func (w *writeScope) DeleteKeySlot(ctx context.Context, slotID id.UUID) error {
+	if _, err := w.tx.ExecContext(ctx, `DELETE FROM key_slots WHERE slot_id = ?`, slotID.String()); err != nil {
+		return fmt.Errorf("delete key slot %s: %w", slotID.String(), err)
+	}
+	w.deleted = true
 	return nil
 }
 
