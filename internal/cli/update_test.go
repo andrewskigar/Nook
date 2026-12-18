@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/cli"
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/secret"
@@ -156,4 +157,45 @@ func (p *callbackPrompter) PromptSecret(context.Context, string) (*secret.Bytes,
 		p.onPrompt()
 	}
 	return secret.NewString("unexpected"), nil
+}
+
+func TestUpdateCommand_PasswordStdinIsTheMasterPassword(t *testing.T) {
+	ctx := t.Context()
+	h := newCLIVaultHarness(t, "master-pass")
+	run := func(stdin string, args ...string) (string, error) {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		prompter := &callbackPrompter{onPrompt: func() { t.Errorf("%v prompted although stdin held the answer", args) }}
+		err := cli.Execute(ctx, args, h.deps(stdin, &out, &errOut, prompter, nil))
+		return out.String(), err
+	}
+	expectPassword := func(want string) {
+		t.Helper()
+		got, err := run("master-pass\n", "get", "GitHub", "--field", "password", "-n", "--password-stdin")
+		if err != nil || got != want {
+			t.Fatalf("stored password does not match the expected one, err=%v", err)
+		}
+	}
+
+	if _, err := run("master-pass\nsite-pw\n", "add", "GitHub", "--master-password-stdin", "--secret-stdin"); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if _, err := run("master-pass\n", "update", "GitHub", "--username", "octocat", "--password-stdin"); err != nil {
+		t.Fatalf("metadata-only update: %v", err)
+	}
+	expectPassword("site-pw")
+
+	if _, err := run("master-pass\nsite-pw-2\n", "update", "GitHub", "--password-stdin", "--secret-stdin"); err != nil {
+		t.Fatalf("rotate with --secret-stdin: %v", err)
+	}
+	expectPassword("site-pw-2")
+
+	// These used to rotate the password. They must fail rather than quietly skip the rotation.
+	if _, err := run("site-pw-3\n", "update", "GitHub", "--password-stdin"); !errors.Is(err, app.ErrNoUpdateFields) {
+		t.Fatalf("--password-stdin alone: err = %v, want ErrNoUpdateFields", err)
+	}
+	if _, err := run("master-pass\nsite-pw-3\n", "update", "GitHub", "--notes", "n", "--master-password-stdin", "--password-stdin"); err == nil {
+		t.Fatal("expected an error when both flags claim the Master Password")
+	}
+	expectPassword("site-pw-2")
 }

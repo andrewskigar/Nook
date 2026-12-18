@@ -55,6 +55,7 @@ func bindSecretFlags(f *pflag.FlagSet, sf *secretFlags, isUpdate bool) {
 		f.BoolVar(&sf.promptSecret, "prompt-secret", false, "Prompt interactively (hidden) for a replacement Entry Secret")
 		f.BoolVarP(&sf.generate, "generate", "g", false, "Generate a replacement Entry Secret inline (login or ssh-key)")
 		f.BoolVar(&sf.secretStdin, "secret-stdin", false, "Read replacement Entry Secret from standard input")
+		f.BoolVar(&sf.passwordStdin, "password-stdin", false, "Read Master Password from standard input (use --secret-stdin for a replacement Entry Secret)")
 	} else {
 		f.StringSliceVar(&sf.scopes, "scope", nil, "API Token permission scope (repeatable, case-preserving)")
 		f.StringVar(&sf.expiresAt, "expires-at", "", "API Token expiration (RFC3339, YYYY-MM-DD, or positive duration like 24h / 30d)")
@@ -63,10 +64,10 @@ func bindSecretFlags(f *pflag.FlagSet, sf *secretFlags, isUpdate bool) {
 		f.StringVar(&sf.fromFile, "from-file", "", "Read multi-line Secret content from a local file (secure-note or ssh-key)")
 		f.BoolVarP(&sf.generate, "generate", "g", false, "Generate the Entry Secret inline (login or ssh-key)")
 		f.BoolVar(&sf.secretStdin, "secret-stdin", false, "Read Entry Secret from standard input")
+		f.BoolVar(&sf.passwordStdin, "password-stdin", false, "Read Entry Secret from stdin (or Master Password when combined with --generate or --from-file)")
 	}
 	f.BoolVar(&sf.promptPassphrase, "prompt-passphrase", false, "Prompt interactively (hidden) for an SSH Key passphrase")
 	f.BoolVar(&sf.passphraseStdin, "passphrase-stdin", false, "Read SSH Key passphrase from standard input")
-	f.BoolVar(&sf.passwordStdin, "password-stdin", false, "Read Entry Secret from stdin (or Master Password when combined with --generate or --from-file)")
 	f.BoolVar(&sf.masterPasswordStdin, "master-password-stdin", false, "Read Master Password from standard input (line 1 when also piping --secret-stdin)")
 	bindPolicyFlags(f, &sf.policyFlags)
 }
@@ -96,6 +97,9 @@ func prepareSecretInput(f *pflag.FlagSet, sf secretFlags, now time.Time, isUpdat
 		if f.Changed("expires-at") && sf.clearExpires {
 			return secretInputPlan{}, errors.New("cannot combine --expires-at and --clear-expires")
 		}
+		if sf.passwordStdin && sf.masterPasswordStdin {
+			return secretInputPlan{}, errors.New("--password-stdin and --master-password-stdin both read the Master Password; use --secret-stdin for a replacement Entry Secret")
+		}
 	}
 	if sf.promptPassphrase && sf.passphraseStdin {
 		return secretInputPlan{}, errors.New("flags --prompt-passphrase and --passphrase-stdin are mutually exclusive")
@@ -105,7 +109,9 @@ func prepareSecretInput(f *pflag.FlagSet, sf secretFlags, now time.Time, isUpdat
 	}
 
 	wantsInteractivePrompt := sf.promptPassword || sf.promptSecret
-	wantsStdinSecret := sf.secretStdin || (sf.passwordStdin && !sf.generate && sf.fromFile == "")
+	// For an existing Entry, --password-stdin is the Master Password, as in every other command that takes a selector.
+	passwordStdinIsSecret := sf.passwordStdin && !isUpdate && !sf.generate && sf.fromFile == ""
+	wantsStdinSecret := sf.secretStdin || passwordStdinIsSecret
 
 	sourceModes := 0
 	if wantsInteractivePrompt {
@@ -127,7 +133,7 @@ func prepareSecretInput(f *pflag.FlagSet, sf secretFlags, now time.Time, isUpdat
 		if sf.fromFile != "" && sf.generate {
 			return secretInputPlan{}, errors.New("flags --from-file and --generate are mutually exclusive")
 		}
-		return secretInputPlan{}, errors.New("flags --prompt-secret/--prompt-password, --from-file, --secret-stdin/--password-stdin, and --generate are mutually exclusive")
+		return secretInputPlan{}, errors.New("flags --prompt-secret/--prompt-password, --from-file, --secret-stdin, and --generate are mutually exclusive")
 	}
 
 	if isUpdate {
@@ -165,7 +171,7 @@ func prepareSecretInput(f *pflag.FlagSet, sf secretFlags, now time.Time, isUpdat
 		hasAPITokenMetaChange: hasAPITokenMetaChange,
 		hasSSHMetaChange:      hasSSHMetaChange,
 		hasSecretChange:       hasSecretChange,
-		masterFromStdin:       sf.masterPasswordStdin || ((sf.generate || sf.fromFile != "") && sf.passwordStdin),
+		masterFromStdin:       sf.masterPasswordStdin || (sf.passwordStdin && !passwordStdinIsSecret),
 		parsedExpiresAt:       parsedExpAt,
 	}, nil
 }
@@ -343,7 +349,7 @@ func (p *secretInputPlan) acquireAPIToken(ctx context.Context, stdin io.Reader, 
 		stdin,
 		prompter,
 		promptLabel,
-		"interactive secret prompter is not configured; use --secret-stdin or --password-stdin",
+		"interactive secret prompter is not configured; use --secret-stdin",
 	)
 }
 
@@ -356,7 +362,7 @@ func (p *secretInputPlan) acquireLoginPassword(ctx context.Context, stdin io.Rea
 		stdin,
 		prompter,
 		promptLabel,
-		"interactive secret prompter is not configured; use --password-stdin, --secret-stdin, or --generate",
+		"interactive secret prompter is not configured; use --secret-stdin or --generate",
 	)
 	if err != nil {
 		return nil, err

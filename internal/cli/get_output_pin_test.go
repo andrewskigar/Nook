@@ -38,7 +38,7 @@ func newGetPinVault(t *testing.T) *getPinVault {
 	v.run(t, "master-pass\nlogin-pw-1\n", "add", "GitHub", "-u", "andrew@example.com", "--url", "https://github.com",
 		"-t", "dev", "--notes", "recovery codes in safe", "--master-password-stdin", "--password-stdin")
 	v.clk.now = v.clk.now.Add(time.Hour)
-	v.run(t, "master-pass\nlogin-pw-2\n", "update", "GitHub", "--master-password-stdin", "--password-stdin")
+	v.run(t, "master-pass\nlogin-pw-2\n", "update", "GitHub", "--master-password-stdin", "--secret-stdin")
 
 	// Multi-line Secure Note.
 	v.run(t, "master-pass\nline one\nline two\n", "add", "Backup Codes", "--kind", "secure-note",
