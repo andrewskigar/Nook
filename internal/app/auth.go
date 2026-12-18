@@ -13,6 +13,14 @@ import (
 	"github.com/andrewskigar/nook/internal/domain/vault"
 )
 
+var (
+	// ErrInvalidUnlockCredential reports that no enrolled Key Slot accepted the supplied Unlock Credential.
+	ErrInvalidUnlockCredential = errors.New("invalid unlock credential or corrupted key slot")
+
+	// ErrMissingUnlockCredential reports that an operation was asked to authenticate without any Unlock Credential.
+	ErrMissingUnlockCredential = errors.New("unlock credential is required")
+)
+
 // UnlockCredential is what a user presents to open a Key Slot: a MasterPasswordCredential or a PasskeyCredential.
 type UnlockCredential interface {
 	openKeySlot(ctx context.Context, n *Nook, header vault.Header, slots []vault.KeySlot) (*secret.Bytes, vault.KeySlot, error)
@@ -201,4 +209,32 @@ func (n *Nook) enrollPasskeyKeySlot(
 		Salt:         salt,
 	}
 	return n.crypto.WrapPasskeySlot(header, vaultKey, slotID, label, params, enrollment.PRFSecret, now)
+}
+
+// PasskeyRegistration describes an authenticator registration + initial PRF evaluation request.
+type PasskeyRegistration struct {
+	RPID        string
+	UserID      []byte
+	UserName    string
+	DisplayName string
+	Salt        []byte
+}
+
+// PasskeyEnrollment holds the newly registered FIDO2 Credential ID and evaluated 32-byte PRF secret.
+type PasskeyEnrollment struct {
+	CredentialID []byte
+	PRFSecret    *secret.Bytes
+}
+
+// PasskeyAssertion describes an assertion request evaluating a stored Passkey's per-slot 32-byte PRF salt.
+type PasskeyAssertion struct {
+	RPID         string
+	CredentialID []byte
+	Salt         []byte
+}
+
+// PasskeyProvider is the narrow consumer-defined port interfacing with FIDO2 / WebAuthn PRF authenticators.
+type PasskeyProvider interface {
+	Enroll(ctx context.Context, req PasskeyRegistration) (PasskeyEnrollment, error)
+	AssertPRF(ctx context.Context, req PasskeyAssertion) (*secret.Bytes, error)
 }

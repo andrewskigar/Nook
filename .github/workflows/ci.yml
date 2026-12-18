@@ -29,31 +29,6 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Verify zero external dependencies in Domain layer
-        shell: bash
-        run: |
-          bad=$(go list -f '{{range .Imports}}{{println .}}{{end}}' ./internal/domain/... \
-            | sort -u \
-            | grep '\.' \
-            | grep -v '^github\.com/andrewskigar/nook/internal/domain/' || true)
-          if [ -n "$bad" ]; then
-            echo "Forbidden external or non-domain imports detected in internal/domain:"
-            echo "$bad"
-            exit 1
-          fi
-
-      - name: Verify the application layer imports no adapters
-        shell: bash
-        run: |
-          bad=$(go list -f '{{range .Imports}}{{println .}}{{end}}' ./internal/app/... \
-            | sort -u \
-            | grep '^github\.com/andrewskigar/nook/internal/adapter/' || true)
-          if [ -n "$bad" ]; then
-            echo "Forbidden adapter imports detected in internal/app:"
-            echo "$bad"
-            exit 1
-          fi
-
       - name: Run go vet across target OSes
         shell: bash
         run: |
@@ -65,6 +40,8 @@ jobs:
       - name: Verify go fix modernizers are clean
         run: go fix -diff ./...
 
+      # Also enforces the dependency rule (depguard in .golangci.yml): the domain imports only the standard
+      # library, and the application layer imports only the standard library and the domain.
       - name: Run golangci-lint (Linux)
         uses: golangci/golangci-lint-action@v7
         with:

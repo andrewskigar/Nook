@@ -7,19 +7,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/andrewskigar/nook/internal/adapter/crypto"
-	"github.com/andrewskigar/nook/internal/adapter/vaultfile"
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
 	"github.com/andrewskigar/nook/internal/domain/vault/vaulttest"
+	"github.com/andrewskigar/nook/internal/keyslot"
+	"github.com/andrewskigar/nook/internal/vaultfile"
 )
 
 // authFixture is a Vault enrolled with a Master Password Key Slot ("master-pw-1") and one Passkey Key Slot ("Windows Hello").
 type authFixture struct {
 	path     string
 	store    *vaultfile.Store
-	env      *crypto.Envelope
+	env      *keyslot.Envelope
 	passkeys *fakePasskeyProvider
 	clk      *manualClock
 	nook     *app.Nook
@@ -30,7 +30,7 @@ func newAuthFixture(t *testing.T) *authFixture {
 	f := &authFixture{
 		path:  filepath.Join(t.TempDir(), "auth-vault.nook"),
 		store: vaultfile.NewStore(rand.Reader),
-		env: crypto.NewEnvelope(rand.Reader, crypto.WithArgon2Params(vault.Argon2Params{
+		env: keyslot.NewEnvelope(rand.Reader, keyslot.WithArgon2Params(vault.Argon2Params{
 			MemoryKiB:   vault.MinArgon2MemoryKiB,
 			Iterations:  1,
 			Parallelism: 1,

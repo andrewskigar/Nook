@@ -1,6 +1,6 @@
 # Isolate OpenSSH key parsing and generation behind an application port
 
-Nook keeps `internal/domain` strictly free of external dependencies while delegating OpenSSH private key generation, PEM validation, `bcrypt_pbkdf` passphrase encryption/decryption, public key formatting, and SHA-256 fingerprint derivation to `internal/adapter/crypto` via a narrow consumer-defined port in `internal/app`. `secret.SSHKey` enforces structural domain invariants and zeroing semantics on validated key material without importing `golang.org/x/crypto/ssh` into the domain core.
+Nook keeps `internal/domain` strictly free of external dependencies while delegating OpenSSH private key generation, PEM validation, `bcrypt_pbkdf` passphrase encryption/decryption, public key formatting, and SHA-256 fingerprint derivation to `internal/sshkey` via a narrow consumer-defined port in `internal/app`. `secret.SSHKey` enforces structural domain invariants and zeroing semantics on validated key material without importing `golang.org/x/crypto/ssh` into the domain core.
 
 ## Considered Options
 

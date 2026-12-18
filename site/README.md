@@ -19,7 +19,7 @@ python -m http.server 8000 --directory site
   unversioned archive names in [`.goreleaser.yaml`](../.goreleaser.yaml). Rename one, update the other.
 - **Version badge** (`#release-version` in `index.html`) defaults to `v0.1.0` and is stamped automatically with the
   latest GitHub Release tag at deploy time by `pages.yml` (dispatched automatically by `release.yml` on new releases).
-- **Claims must match the code.** Passkey unlock is Windows-only (`internal/adapter/passkey`);
+- **Claims must match the code.** Passkey unlock is Windows-only (`internal/passkey`);
   say so wherever it is mentioned.
 
 ## Brand

@@ -5,6 +5,7 @@ linters:
   enable:
     - contextcheck
     - copyloopvar
+    - depguard
     - errorlint
     - exhaustive
     - gocritic
@@ -19,6 +20,27 @@ linters:
     - unconvert
     - usestdlibvars
   settings:
+    # The dependency rule of the hexagon: the domain imports only the standard library and itself, and the
+    # application layer imports only the standard library and the domain. Every other package under internal/
+    # is an adapter, wired together in cmd/nook. Tests may import adapters to exercise the real Vault file.
+    depguard:
+      rules:
+        domain:
+          list-mode: strict
+          files:
+            - "**/internal/domain/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/andrewskigar/nook/internal/domain
+        app:
+          list-mode: strict
+          files:
+            - "**/internal/app/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/andrewskigar/nook/internal/domain
     exhaustive:
       default-signifies-exhaustive: false
     gosec:
@@ -39,17 +61,17 @@ linters:
       - path: _test\.go
         linters:
           - gosec
-      - path: internal/adapter/(childprocess/launcher|clipboard/clipboard_other)\.go
+      - path: internal/(childprocess/launcher|clipboard/clipboard_other)\.go
         linters:
           - gosec
         text: "G204"
       # G302 assumes os.Chmod targets a file (<= 0600), whereas createOwnerOnlyDir pins 0700 on a directory.
-      - path: internal/adapter/ownerfs/ownerfs_other\.go
+      - path: internal/ownerfs/ownerfs_other\.go
         linters:
           - gosec
         text: "G302"
         source: "privateDirMode"
-      - path: internal/adapter/cli/root\.go
+      - path: internal/cli/root\.go
         linters:
           - contextcheck
 

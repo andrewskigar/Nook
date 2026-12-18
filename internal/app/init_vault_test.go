@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/andrewskigar/nook/internal/adapter/crypto"
-	"github.com/andrewskigar/nook/internal/adapter/vaultfile"
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/vault"
 	"github.com/andrewskigar/nook/internal/domain/vault/vaulttest"
+	"github.com/andrewskigar/nook/internal/keyslot"
+	"github.com/andrewskigar/nook/internal/vaultfile"
 )
 
 type fixedClock struct {
@@ -21,9 +21,9 @@ type fixedClock struct {
 
 func (c fixedClock) Now() time.Time { return c.now }
 
-func newTestNook(now time.Time) (*app.Nook, *vaultfile.Store, *crypto.Envelope) {
+func newTestNook(now time.Time) (*app.Nook, *vaultfile.Store, *keyslot.Envelope) {
 	store := vaultfile.NewStore(rand.Reader)
-	env := crypto.NewEnvelope(rand.Reader, crypto.WithArgon2Params(vault.Argon2Params{
+	env := keyslot.NewEnvelope(rand.Reader, keyslot.WithArgon2Params(vault.Argon2Params{
 		MemoryKiB:   vault.MinArgon2MemoryKiB,
 		Iterations:  1,
 		Parallelism: 1,

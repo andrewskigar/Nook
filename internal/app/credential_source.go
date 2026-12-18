@@ -124,3 +124,9 @@ type acquirers struct {
 	entropy  io.Reader
 	sshCodec SSHKeyCodec
 }
+
+// SSHKeyCodec is the narrow consumer-defined port isolating OpenSSH private key parsing and generation (ADR-0003).
+type SSHKeyCodec interface {
+	GenerateEd25519(comment string, passphrase *secret.Bytes) (privateKey *secret.Bytes, publicKey, fingerprint string, err error)
+	ParsePrivateKey(privateKey, passphrase *secret.Bytes) (publicKey, fingerprint string, err error)
+}

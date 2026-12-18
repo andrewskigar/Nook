@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/andrewskigar/nook/internal/adapter/crypto"
-	"github.com/andrewskigar/nook/internal/adapter/vaultfile"
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
 	"github.com/andrewskigar/nook/internal/domain/vault/vaulttest"
+	"github.com/andrewskigar/nook/internal/keyslot"
+	"github.com/andrewskigar/nook/internal/vaultfile"
 )
 
 type fakePasskeyProvider struct {
@@ -69,7 +69,7 @@ func TestPasskeyActions_InitWithPasskeyMultiPasskeySelectionRevocationLockoutAnd
 	clk := &manualClock{now: t0}
 
 	store := vaultfile.NewStore(rand.Reader)
-	env := crypto.NewEnvelope(rand.Reader, crypto.WithArgon2Params(vault.Argon2Params{
+	env := keyslot.NewEnvelope(rand.Reader, keyslot.WithArgon2Params(vault.Argon2Params{
 		MemoryKiB:   vault.MinArgon2MemoryKiB,
 		Iterations:  1,
 		Parallelism: 1,

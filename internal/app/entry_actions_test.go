@@ -8,20 +8,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/andrewskigar/nook/internal/adapter/crypto"
-	"github.com/andrewskigar/nook/internal/adapter/identityfile"
-	"github.com/andrewskigar/nook/internal/adapter/vaultfile"
 	"github.com/andrewskigar/nook/internal/app"
 	"github.com/andrewskigar/nook/internal/domain/entry"
 	"github.com/andrewskigar/nook/internal/domain/secret"
 	"github.com/andrewskigar/nook/internal/domain/vault"
 	"github.com/andrewskigar/nook/internal/domain/vault/vaulttest"
+	"github.com/andrewskigar/nook/internal/identityfile"
+	"github.com/andrewskigar/nook/internal/keyslot"
+	"github.com/andrewskigar/nook/internal/sshkey"
+	"github.com/andrewskigar/nook/internal/vaultfile"
 )
 
 type entryTestHarness struct {
 	vaultPath string
 	store     *vaultfile.Store
-	env       *crypto.Envelope
+	env       *keyslot.Envelope
 	clock     *manualClock
 	nook      *app.Nook
 }
@@ -29,7 +30,7 @@ type entryTestHarness struct {
 func newEntryTestHarness(t *testing.T, now time.Time) entryTestHarness {
 	t.Helper()
 	store := vaultfile.NewStore(rand.Reader)
-	env := crypto.NewEnvelope(rand.Reader, crypto.WithArgon2Params(vault.Argon2Params{
+	env := keyslot.NewEnvelope(rand.Reader, keyslot.WithArgon2Params(vault.Argon2Params{
 		MemoryKiB:   vault.MinArgon2MemoryKiB,
 		Iterations:  1,
 		Parallelism: 1,
@@ -38,7 +39,7 @@ func newEntryTestHarness(t *testing.T, now time.Time) entryTestHarness {
 	nook := app.New(app.Config{
 		Store:         store,
 		Crypto:        env,
-		SSHKeys:       crypto.NewSSHKeyCodec(rand.Reader),
+		SSHKeys:       sshkey.NewCodec(rand.Reader),
 		IdentityFiles: identityfile.NewWriter(),
 		Clock:         clock,
 	})

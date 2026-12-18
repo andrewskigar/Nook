@@ -130,3 +130,22 @@ func (s *VaultSession) ExportSSHKey(ctx context.Context, in ExportSSHKeyInput) (
 		CreatedDir:     createdDir,
 	}, nil
 }
+
+// IdentityKeypairWrite describes one transactional OpenSSH identity file export.
+// PublicPath is empty when the caller opted out of writing <path>.pub; EnsureDir is non-empty when the
+// default SSH directory should be created owner-only if absent; Force replaces existing targets atomically.
+type IdentityKeypairWrite struct {
+	PrivatePath string
+	PrivateKey  []byte
+	PublicPath  string
+	PublicKey   []byte
+	EnsureDir   string
+	Force       bool
+}
+
+// IdentityFileWriter is the narrow consumer-defined port that persists OpenSSH identity files for SSH Key Export.
+// WriteKeypair enforces owner-only permissions on PrivatePath (and EnsureDir if created), refuses existing
+// targets unless Force is set, rolls back partial creates, and reports the created directory (if any).
+type IdentityFileWriter interface {
+	WriteKeypair(req IdentityKeypairWrite) (createdDir string, err error)
+}

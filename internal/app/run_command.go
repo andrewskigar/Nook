@@ -176,3 +176,29 @@ func formatEnv(env []EnvVar) []string {
 	}
 	return out
 }
+
+// ChildProcess describes one child process to run. Mask lists sensitive values to replace in Stdout and Stderr;
+// when it is empty the child gets the streams as they are.
+type ChildProcess struct {
+	Command string
+	Args    []string
+	Env     []string
+	Stdin   io.Reader
+	Stdout  io.Writer
+	Stderr  io.Writer
+	Mask    [][]byte
+}
+
+// ChildProcessExit reports how a child process ended. FlushErr is set when a child that exited non-zero also left
+// masked output that could not be written.
+type ChildProcessExit struct {
+	Code     int
+	FlushErr error
+}
+
+// ProcessLauncher is the narrow consumer-defined port that runs child processes.
+// Launch waits for the child and reports a non-zero exit code as a result, not an error. It owns and wipes Mask
+// before the child starts.
+type ProcessLauncher interface {
+	Launch(ctx context.Context, p ChildProcess) (ChildProcessExit, error)
+}

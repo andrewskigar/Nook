@@ -10,14 +10,15 @@ import (
 	"runtime/debug"
 	"syscall"
 
-	"github.com/andrewskigar/nook/internal/adapter/childprocess"
-	"github.com/andrewskigar/nook/internal/adapter/cli"
-	"github.com/andrewskigar/nook/internal/adapter/clipboard"
-	"github.com/andrewskigar/nook/internal/adapter/crypto"
-	"github.com/andrewskigar/nook/internal/adapter/identityfile"
-	"github.com/andrewskigar/nook/internal/adapter/passkey"
-	"github.com/andrewskigar/nook/internal/adapter/vaultfile"
 	"github.com/andrewskigar/nook/internal/app"
+	"github.com/andrewskigar/nook/internal/childprocess"
+	"github.com/andrewskigar/nook/internal/cli"
+	"github.com/andrewskigar/nook/internal/clipboard"
+	"github.com/andrewskigar/nook/internal/identityfile"
+	"github.com/andrewskigar/nook/internal/keyslot"
+	"github.com/andrewskigar/nook/internal/passkey"
+	"github.com/andrewskigar/nook/internal/sshkey"
+	"github.com/andrewskigar/nook/internal/vaultfile"
 )
 
 // version is stamped at release time via -ldflags "-X main.version=...".
@@ -45,8 +46,8 @@ func run() int {
 	clock := app.SystemClock{}
 	nook := app.New(app.Config{
 		Store:         vaultfile.NewStore(rand.Reader),
-		Crypto:        crypto.NewEnvelope(rand.Reader),
-		SSHKeys:       crypto.NewSSHKeyCodec(rand.Reader),
+		Crypto:        keyslot.NewEnvelope(rand.Reader),
+		SSHKeys:       sshkey.NewCodec(rand.Reader),
 		Passkeys:      passkey.NewOSProvider(),
 		IdentityFiles: identityfile.NewWriter(),
 		Processes:     childprocess.NewLauncher(),
